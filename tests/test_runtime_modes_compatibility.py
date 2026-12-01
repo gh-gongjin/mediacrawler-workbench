@@ -16,11 +16,18 @@ import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SERVER_DIR = REPO_ROOT / "server"
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
+
+# 仓库不附带 server/bin 下的 ffmpeg / node 二进制，这两个用例只在装了二进制的机器上有意义
+pytestmark = pytest.mark.skipif(
+    not (SERVER_DIR / "bin").is_dir(),
+    reason="仓库不附带内置 ffmpeg/node 二进制，跳过自包含环境断言",
+)
 
 from api.main import app
 import runtime

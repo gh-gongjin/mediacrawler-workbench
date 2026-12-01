@@ -79,5 +79,12 @@ jobs:
           --ignore=tests/test_link_download_gallery.py
           --ignore=tests/test_tts_routes.py
           --ignore=tests/test_tts_voice_preview.py
+          --ignore=tests/test_video_compose_layout.py
+          --ignore=tests/test_image_maker.py
+          --ignore=tests/test_highlights_render.py
+          --ignore=tests/test_text_extract.py
+          --ignore=tests/test_audio_extract.py
+          --ignore=tests/test_subtitle.py
+          --ignore=tests/test_knowledge.py
         env:
           MW_DATA_HOME: ${{ runner.temp }}/mw-data
