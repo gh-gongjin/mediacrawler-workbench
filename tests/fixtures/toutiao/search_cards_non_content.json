@@ -1,0 +1,35 @@
+[
+  {
+    "template_key": "67-toutiao_web",
+    "cell_type": 67,
+    "title": "合成样本：站外网页",
+    "group_id": "7700000000000000009"
+  },
+  {
+    "template_key": "76-undefined",
+    "cell_type": 76,
+    "title": "合成样本：热点榜"
+  },
+  {
+    "template_key": "26-video_oracle",
+    "cell_type": 26,
+    "title": "合成样本：视频合集"
+  },
+  {
+    "template_key": "26-hotsoon_video",
+    "cell_type": 26,
+    "title": "合成样本：热门合集"
+  },
+  {
+    "template_key": "26-user_cluster",
+    "cell_type": 60,
+    "name": "合成用户",
+    "screen_name": "合成用户",
+    "user_id": "93568123156",
+    "id": "93568123156",
+    "description": "合成用户简介",
+    "follow_count": 19,
+    "share_url": "http://m.toutiao.com/profile/5228110495493568123156/",
+    "avatar_url": "https://img.example.com/avatar.jpg"
+  }
+]

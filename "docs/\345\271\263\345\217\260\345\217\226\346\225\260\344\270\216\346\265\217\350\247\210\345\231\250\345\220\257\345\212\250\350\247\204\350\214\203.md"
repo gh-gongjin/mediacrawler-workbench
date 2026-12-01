@@ -1,0 +1,313 @@
+# 平台取数与浏览器启动规范
+
+> 适用范围：`server/api/services/*_resolver.py`、`server/media_platform/*/core.py` 里所有
+> 「先起浏览器、再拿平台数据」的路径（搜索、解析创作者、取详情、取流）。
+>
+> 一句话铁律：**取数浏览器一律有头、窗口挪到屏幕外；跨路径共用的启动参数只写一份；
+> 报错文案必须来自现场。**
+
+## 0. 这份规范是怎么来的
+
+2026-11-02 的 `06a92dd` 把抖音「按昵称解析创作者」用的浏览器从 `headless=False` 改成了 `True`。
+同一个文件上方 90 行处早就写着「抖音会给 headless 下发验证码中间页（HTTP 200 + 空 body）……
+`headless=True` 必被拦」——但那是**另一条**路径（`open_douyin_client`）的注释，
+两条路径各写了一份启动参数，于是其中一份被改坏之后，没有任何东西拦住它。
+
+用户看到的报错是「抖音搜索页没有发出用户搜索请求，**可能触发了安全验证**」。
+这句话把人往风控 / 登录 / 代理的方向带，真正的现场是：页面停在「验证码中间页」、
+`/aweme/v1/web/discover/search/` 一条请求都没发出。2026-11-08 由 `5d4ab37` 修复。
+
+## 1. 铁律一：抖音取数一律「有头 + 窗口在屏幕外」
+
+实测（同一份登录 profile、同一关键词「央视新闻」、同一台机器）：
+
+| 启动方式 | `page.title()` | `discover/search` 请求 | 结果 |
+|---|---|---|---|
+| `headless=True` | `验证码中间页` | **0 条** | 永远解析失败 |
+| `headless=False` | `发现更多精彩视频 - 抖音搜索` | 2 条，`search_channel=aweme_user_web`，200 JSON | 正常出候选 |
+
+- 唯一允许的写法：`server/api/services/douyin_resolver.py` 的模块级常量
+  `_DOUYIN_HEADFUL_ARGS`，经
+  `playwright.chromium.launch_persistent_context(headless=False, args=list(_DOUYIN_HEADFUL_ARGS), ...)` 使用。
+- 该常量 = `--window-position=-32000,-32000` + `--window-size=1024,760`
+  + `--disable-blink-features=AutomationControlled`；窗口坐标实测 `window.screenX/screenY = -32000`，
+  用户看不到、也不会抢焦点。
+- **禁止**把任一取数路径的 `headless` 改成 `True`。理由不管是「省内存」「不打扰用户」「CI 里想跑无头」
+  都不成立——省下来的那点资源，换来的是整条能力**静默失效**，而且报出来的错指向完全错误的方向。
+- **抖音整理（含手动）都不要走无头**：知识库同步、自动跟踪（`origin=auto` / `knowledge`）与
+  手动整理在抖音上由 `crawler_manager._resolve_headless` 直接返回有头（日志写明原因），
+  窗口仍由 `MW_HEADED_OFFSCREEN=1` 停在屏幕外。手动整理以前「有凭证就后台无头」，
+  每次都会先被验证码拦下再改有头重跑，任务列表因此并排出现一条 0/1、原因「—」的失败，
+  现在与自动追更一致直接从有头开始；用户显式选 `headless` 才不覆盖。
+  手动整理被接管的无头尝试会从任务列表删除（自动任务保留 `retried_headed` 记录供调度器收尾），
+  历史上这类空尝试由 `run_history.sweep_superseded()` 在启动时清理。
+- 不要用 `BrowserLauncher.launch_browser(headless=False)` 代替上面的写法：它会在有头分支追加
+  `--start-maximized`，窗口会**真的弹到屏幕上**，且没法传自定义参数。
+
+### 1.1 唯一例外：人机验证交给人
+
+「窗口在屏幕外」是为了不打扰用户，不是为了让窗口**永远不可操作**。抖音返回的「验证码中间页」/滑块
+必须真人拖完，藏着的窗口谁也没法完成，重试只会原地打转、重新扫码也没用（账号本来就是登着的）。
+
+- 唯一实现：`server/media_platform/douyin/human_verify.py`。检测到验证页 → CDP
+  `Browser.setWindowBounds` **最大化**窗口并 `bring_to_front` → **原地轮询**等验证消失
+  （最多 5 分钟，禁止 `goto`/`reload`，否则验证重置）→ 通过后把窗口收回 `(-32000, -32000)`。
+- **必须最大化，不要写死 left/top/width/height**：CDP 的绝对尺寸会被系统 DPI 放大，实测 150% 缩放
+  下请求 `1280×900` 得到 `2880×1466` 的物理窗口，大半落在屏幕外；Windows 与 Chrome 都会丢弃
+  屏幕外的真实鼠标输入，表现成「验证码窗口看得见、鼠标拖不动」。最大化后的窗口一定在工作区内。
+  个别窗口管理器不支持最大化时才退回 `REVEAL_BOUNDS`。
+- **禁止给取数路径加 `viewport=` 模拟**（有头一律 `no_viewport=True`）：viewport override 只作用于主框架，
+  验证码那种跨域 OOPIF 仍按真实 DPI 渲染（实测内部视口 570 vs 元素 380），父/子度量不一致时
+  指针事件停在 `<iframe>` 元素上、进不了验证页，同样是「鼠标拖不动」。去掉模拟后 iframe 内部视口
+  与元素尺寸一致（380×384），CDP 与真实 OS 鼠标的事件都能进到 `frame events` 并驱动滑块。
+  采集主流程 `media_platform/douyin/core.py::launch_browser` 的有头分支同样如此（无头分支不需要
+  人操作，保留原视口）；离屏 / 可见窗口的 `args` 统一取 `human_verify.HEADFUL_OFFSCREEN_ARGS` /
+  `HEADFUL_VISIBLE_ARGS`，`core.py` 与 `douyin_resolver.py` 都不许再抄字面量。
+- 接入点：采集链路（`DouYinClient._get_via_page`）与知识库昵称搜索
+  （`douyin_resolver.search_users_by_page`）共用这一套；搜索页每秒探测一次验证页，
+  一出现就显示窗口，不必等满 25 秒超时。`detect_human_verification` 只认真实验证页：
+  `rmc-nocaptcha` 是搜索页常驻的无感框架（不弹滑块），必须排除，否则每次正常搜索都会被
+  拖进「等人拖滑块」的死等；主文档标题 / 验证容器 / 真实验证 iframe 三种命中都算。
+- 无头模式没有可操作窗口：`DouYinClient` 抛 `DouYinHumanVerificationRequired`，`core.py` 落成
+  停止原因 `human_verification`，`crawler_manager` 自动改用有头模式重跑（用户显式选 `headless`
+  时不覆盖）。文案一律是「在弹出的窗口里拖动滑块」，**禁止**引导重新扫码。
+- 实测（真实 Chromium，Win32 `GetWindowRect`）：`(-32000,-32000,1024x720)` →
+  最大化后 `(-11,-11,2171,1379)`（2160×1440 屏内）→ `(-32000,-32000,1024x760)`，其它 Chrome 窗口不动。
+- 机械守卫：`tests/test_douyin_human_verify.py`（最大化 / 回退 / 无感框架不误判）、
+  `tests/test_douyin_search_browser_headful.py`（`no_viewport=True` 恰好两处、不许出现 `viewport={`；
+  离屏参数只在 `human_verify.py` 定义一次，`core.py` / `douyin_resolver.py` 只引用常量）。
+
+## 2. 铁律二：跨路径共用的启动参数只写一份
+
+- 事故形态就是「两份副本、改了一份」。凡是跨路径共用的取值（启动 args、viewport、
+  stealth 注入脚本、超时、UA），必须提成模块级常量，新路径只引用常量、不复抄字面量。
+- 机械检验：`tests/test_douyin_search_browser_headful.py::test_headful_args_are_defined_once`
+  与 `::test_headful_args_live_in_one_place` 会断言「`headless=True` 不出现在取数代码里」
+  「`--window-position` 只在 `human_verify.py` 定义一次」「`headless=False` / `no_viewport=True` 各恰好两处」
+  「`core.py` 与 `douyin_resolver.py` 都不写字面量、只引用常量」。
+  往任一取数路径里加新的浏览器启动时，这两条测试会立刻变红提醒你改它。
+
+### 2.1 复用别人的浏览器前先核对窗口形态
+
+`MW_TRACKING_BROWSER=reuse` 的语义是「本轮复用同一个跟踪浏览器」，**不代表**端口上那个实例
+就是本次想要的形态。2026-11-14 的事故正是：9222 上是一个 `--headless=new` 的实例，子进程命令行
+却写着 `--headless false`，`human_verify` 以为窗口能显示，`setWindowBounds` 对无头窗口「看似成功」，
+于是按有头进入 5 分钟盲等——屏幕上根本没有窗口，同步一直 0%。
+
+- `cdp_browser.launch_and_connect` 复用前读 `http://127.0.0.1:<marker 端口>/json/version` 的
+  `User-Agent`：含 `HeadlessChrome` 且与本次 `headless` 不一致 → 不复用、新起一个；读不到 UA 也不复用。
+- 复用端口取 `runtime/tracking_browser.json` 里上一轮的实际端口。默认端口被残留占位时
+  `find_available_port` 会顺延，写死默认端口会让每轮都新起浏览器，marker 被覆盖后旧进程也再关不掉。
+- 遗留的**无头**跟踪浏览器顺手按 marker 的 pid + 端口精确关掉（`close_tracking_browser` 自带
+  `--remote-debugging-port` 命令行校验）；**有头遗留不关**，那可能是用户正在用的窗口。
+- `human_verify.browser_is_headless(page)` 直接问 `navigator.userAgent`：`wait_for_human_verification`
+  开头命中无头就返回 False，`DouYinClient._wait_for_verification` 据此抛
+  `DouYinHumanVerificationRequired` 交给有头重跑。**「子进程参数写着有头」不是证据。**
+- 本机回环的 `/json/version` 请求一律 `make_async_client(trust_env=False)`：`NO_PROXY` 里出现
+  `[::1]` 时 httpx 建客户端就抛 `InvalidURL: Invalid port: ':1]'`（`tools/httpx_util.sanitize_no_proxy_env`
+  就是为它写的），不改就会把「读不到 UA」误判成「端口上没有浏览器」。
+- 机械守卫：`tests/test_cdp_browser.py`（复用 marker 端口 / 无头残留不复用并关闭 / 读不到 UA 不复用 /
+  有头遗留不关 / 回环请求不走环境代理）、`tests/test_douyin_human_verify.py`（无头不 park、复用到无头实例抛错）。
+
+## 3. 铁律三：报错文案必须来自现场，不许猜原因
+
+拿不到预期结果时，先读现场，再决定说什么：
+
+| 现场 | 允许的文案 |
+|---|---|
+| `page.title()` 含「验证码」 | 被判成自动化流量 / 人机校验，并带上真实标题 |
+| 标题正常、结果区空白、`page.frames` 里有 `rc-verifycenter` / `captcha`，且 `sid_guard` **未**过期 | **频控**：无感验证挂住了，搜索请求被拦下。明说「别连着点重试，隔几分钟再来」 |
+| 同上，但 `sid_guard` 显示**已过有效期** | **失效会话**：cookie 还在、服务端已不认。先把「重新扫码登录一次」写成第一条建议，再说还有频控的可能 |
+| 顶部 URL 已不在 `/search/` 下 | 被重定向，说明请求没走到搜索接口 |
+| 有标题、但目标请求 0 条 | 说明「没有发出请求」+ 真实标题 |
+| 请求到了、payload 命中风控标记 | 才允许说「触发安全验证」，并附 `douyin_search_block_reason()` 的 reason |
+| 接口 200 但 body 为空 | 说「空响应」并带 status，别说「没权限」 |
+
+反例（已修）：把「headless 被平台拦」一律写成「可能触发了安全验证」。
+实现见 `_search_page_stall_reason()`——超时后读一次页面标题再说人话。
+
+**同一句「被拦」有两个触发源，别只写一个。** 无感验证框架出现时，先查 `sid_guard`：
+
+- `sid_guard` 格式是 `hash|签发秒级时间戳|ttl 秒|人类可读到期时间`，四段都能直接算，
+  `platform_auth.sid_guard_expired(cookies)` 就是这段解析的公开口径，不要另写一份。
+- 过期 ≠ cookie 消失。`sessionid` 还在、`document.cookie` 里也查得到，但服务端已经不认，
+  表现和匿名/频控难以区分；实测（2026-11-08 夜）重新扫码一次即恢复，且旧会话过期时更容易被拦。
+- 所以文案顺序是：**先「重新扫码登录一次」，再「隔几分钟重试」**。反过来会让人对着一个
+  已经失效的登录态反复等冷却。
+- 没过期就别提「有效期」三个字（会把用户引去白扫一次码）。
+
+> 排障提示：前端 `webui/src/components/favorites/FavoritesPage.tsx::postsError()` 目前把
+> **任何 503** 都渲染成标题「抖音登录态不可用，请先扫码登录」，真实原因写在它下面那行 detail 里。
+> 看到这句标题先读 detail —— 它可能是浏览器启动失败、profile 被占，也可能真是登录态问题。
+
+## 4. 取数浏览器上下文的标准形态
+
+```python
+async with async_playwright() as playwright:
+    owned = False
+    live = await find_live_profile_context(playwright, "dy")      # ① 优先附着运行中的浏览器
+    if live is not None:
+        _browser, context = live
+    else:
+        try:
+            context = await playwright.chromium.launch_persistent_context(  # ② 自启，必须有头
+                user_data_dir=str(profile), headless=False,
+                executable_path=browser_paths[0], args=list(_DOUYIN_HEADFUL_ARGS),
+                viewport={"width": 1280, "height": 800},
+            )
+            owned = True
+        except Exception as exc:
+            live = await find_live_profile_context(playwright, "dy")  # ③ 刚好被整理任务占了，再附一次
+            if live is None:
+                message, reason = _browser_error_message(exc)
+                raise ResolverUnavailable(message, reason) from exc
+            _browser, context = live
+        with contextlib.suppress(Exception):
+            await context.add_init_script(path=str(LIBS_DIR / "stealth.min.js"))
+
+    page = context.pages[0] if owned and context.pages else await context.new_page()
+    try:
+        yield page
+    finally:
+        with contextlib.suppress(Exception):
+            await page.close()
+        if owned:                                                 # ④ 只关自己起的那一个
+            with contextlib.suppress(Exception):
+                await context.close()
+```
+
+要点：
+
+- **附着到别人的浏览器时绝不关人家窗口**，只开、只关自己那张标签页（整理任务、自动跟踪都在用它）。
+- 自己起的浏览器直接复用自带的空白页，别再叠一张 `about:blank`。
+- profile 被占用时用 `ResolverUnavailable(..., reason="browser_busy")`，HTTP 映射为 **409**，
+  文案说「正被占用，稍后重试」，别说「需要重新扫码登录」。
+- 新平台在没有实测依据之前，一律按本形态实现，**默认有头**。
+
+## 5. 登录态判定口径
+
+- **正确**：用 `context.cookies()` 按 **cookie 名**精确比对
+  `server/api/services/login_probe.py::LOGIN_COOKIE_NAMES`
+  （抖音 = `sessionid` / `sid_guard` / `sessionid_ss`）。
+- **错误**：`document.cookie.includes('sessionid')`。实测在**未登录**的页面上该判断也返回 true ——
+  cookie 名里根本没有 `sessionid`，命中的是 `csrf_session_id` 之类的取值。
+  这会把「没登录」误判成「已登录」，正是「已登录却说要登录」那类问题的镜像。
+- **页面标记不能单独当判据**：`localStorage.HasUserLogin` 是页面 JS 事后写的，浏览器刚拉起来
+  在 `domcontentloaded` 时刻还没写完，立刻读就会把「已登录」判成「请先扫码登录」。
+  正确顺序是：先看 cookie（`_has_login_cookie()`）→ 没有就 `wait_for_function` 等最多 6 秒 →
+  等完**重新取一次 cookie** 再下结论（见 `_login_cookies()`）。
+
+## 5.1 取数 profile 必须跟随「默认账号」
+
+这是同一类症状的另一半原因，而且更隐蔽：
+
+- 扫码登录把 cookie 写进**账号目录** `browser_data/cdp_<platform>__<account_id>_user_data_dir`；
+  无账号的旧目录 `cdp_<platform>_user_data_dir` 里可能**一个人都没登录过**。
+- 取数路径（按昵称解析、读作品列表、读详情）没有账号参数可传，必须用
+  `platform_auth.default_account_id(platform)` 决定 profile；
+  直接 `profile_dir("dy")` 会永远打开那个空的旧目录，于是「明明登录了，还让你扫码」。
+- `default_account_id()` 是**只读**的：默认账号健康就用它，不健康退到第一个健康账号，
+  全都不健康才回到默认账号（让报错说的是用户正在用的那个号）。
+  **不要**在这里改用 `pick_account_for_run()` —— 那个会写轮换游标，是采集任务的语义。
+- 采集任务走的是另一条路（`resolve_crawl_login()` → `pick_account_for_run()`），
+  两条路必须指向同一个账号，否则会出现「采集能跑、收藏页说没登录」的割裂。
+
+## 5.2 登录 cookie 得「注入」，而且两条取数路径都要注入
+
+profile 目录对了还可能栽在第三层：**扫码凭证存在 `platform_auth` 的账号记录里，浏览器
+profile 的 Cookies 库却可能是空的**（扫码那台机器、profile 被清理过、或换过设备）。
+采集任务一直靠 `inject_configured_cookies()` 把凭证灌进 context，取数路径早期没做，
+于是 `context.cookies()` 里一个登录 cookie 都没有，照样报「请先扫码登录」。
+
+- 统一入口：`douyin_resolver._ensure_login_cookies(context)`。**只写一份**，
+  `open_douyin_client()`（接口）与 `open_douyin_search_browser()`（搜索页）都调它。
+- 时机：搜索页必须在**开页之前**补，否则第一个搜索请求就是匿名的；接口路径在拿 client 之前。
+- 已有登录 cookie 就不注入，别覆盖用户当下的登录态。
+- 注入失败**不允许**把取数整个带崩：记一条 warning，交给后面的 `_login_cookies()`
+  给「请先扫码登录」这种能照着做的话。
+- 机械守卫：`test_both_fetch_paths_share_the_cookie_helper`（两个入口都得引用它）与
+  `test_cookie_injection_is_written_once`（模块里只允许一处 `inject_configured_cookies(` 调用）。
+
+> 事故记录（2026-11-09）：远端只给 `open_douyin_client()` 补了注入，搜索路径漏了，
+> 结果「收藏创作者按昵称搜」这条路仍然提示扫码登录。属于「两份副本、改了一份」的老毛病，
+> 所以这次直接把注入收成一个函数，并用两条源码级断言把它焊住。
+
+## 6. 改动验收清单
+
+动了取数浏览器相关代码，提交前必须逐条过：
+
+1. `./.venv/Scripts/python.exe -m pytest tests/test_douyin_search_browser_headful.py tests/test_douyin_account_profile.py -q`
+   → **30 passed**；
+2. 变异电池：把修复点逐个改坏，确认断言真的会红（浏览器启动 5/5、账号 / 登录判定 / 凭证过期 / cookie 注入 15/15，脚本见 §7）；
+3. 真机验证：真实浏览器 + 真实平台跑一次受影响入口，**不碰用户正在运行的服务**；
+4. 全量 `pytest tests/` 的失败数不得高于当时基线（2026-11-09 拉取后基线 9）；
+5. 后端改动需重启服务才生效 —— **不要替用户重启 8080**，只提醒。
+
+## 7. 复现取证：最小脚本
+
+不改任何代码，把下列片段存成 `tmp/probe.py` 即可对比两种启动方式。
+判据以 §1 的表格为准，脚本只是取证手段（`tmp/` 不入库）。
+
+```python
+import asyncio, urllib.parse
+from playwright.async_api import async_playwright
+
+async def main(headless: bool, keyword: str):
+    from api.services.douyin_resolver import _profile_dir
+    from tools.browser_launcher import BrowserLauncher
+
+    paths = BrowserLauncher().detect_browser_paths()
+    seen = []
+    async with async_playwright() as pw:
+        ctx = await pw.chromium.launch_persistent_context(
+            user_data_dir=str(_profile_dir()), headless=headless,
+            executable_path=paths[0],
+            args=[] if headless else ["--window-position=-32000,-32000"],
+        )
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        page.on("response", lambda r: seen.append(r.url.split("?")[0])
+                if "/aweme/v1/web/discover/search/" in r.url else None)
+        await page.goto("https://www.douyin.com/search/"
+                        + urllib.parse.quote(keyword) + "?type=user",
+                        wait_until="domcontentloaded", timeout=60000)
+        await asyncio.sleep(20)
+        print("title:", await page.title())
+        print("search requests:", len(seen))
+        await ctx.close()
+
+asyncio.run(main(True, "央视新闻"))    # 期望：title=验证码中间页，requests=0
+```
+
+排查顺序（照这个顺序走，别跳）：
+
+1. **看页面停在哪**：`await page.title()`。出现「验证码」= 被判自动化 → 先查启动参数，别去改 cookie、别换代理。
+2. **数请求**：监听 `discover/search` 的条数与 `search_channel`。0 条 = 页面没动；有请求但 4xx/空 body = 另一类问题。
+3. **看 frames**：`[f.url for f in page.frames]` 里有没有 `rc-verifycenter` / `captcha`。有 = 无感验证挂住了搜索，**这一条与启动方式无关**，有头也一样拦；此时任何「多试几次」都会让冷却更久。
+4. **看登录凭证有没有过期**：`platform_auth.sid_guard_expired(cookies)`。过期会话的表现与频控一致，但处理方式相反 —— 扫码就恢复，等冷却没用。
+5. **做对照实验**：同 profile、同关键词，只改一个变量（启动方式 / profile / 关键词）。一次只改一个。
+
+> 实测记录（2026-11-08 夜）：同一 profile、同一关键词，十分钟内从「2 条 `aweme_user_web` 请求」变成
+> 「标题正常、0 条请求、页面里挂着 `rc-verifycenter/rmc-nocaptcha`」。两个 profile（账号目录 / 无账号旧目录）
+> 同时复现，说明是**出口 IP / 频次**层面的风控，不是登录态也不是 headless。
+> 结论：这类判定要**一次判定、不要重试**；取证时也克制频率，别自己把冷却喂长。
+>
+> 当晚另一条补充：用户重新扫一次码后立刻恢复。事后读 `platform_auth.json` 证实扫码确实发生了
+> （新 `sid_guard` 签发于 23:54、TTL 60 天、`saved_scan_at` 23:55）。**但旧 cookie 已被覆盖，
+> 无法回滚证明它当时已经过期** —— 这是本轮证据的边界，如实记在这里：能确定的是「重新扫码会恢复」
+> 与「失效会话与频控在场面上不可区分」，不能确定的是「那一次一定是过期」。所以文案两个都写、
+> 但把扫码放前面，它可执行且成功率更高。
+
+## 8. 相关位置
+
+| 位置 | 作用 |
+|---|---|
+| `server/api/services/douyin_resolver.py` | `_DOUYIN_HEADFUL_ARGS`（引用 `human_verify` 的常量）、`_profile_dir`、`_has_login_cookie`、`_login_cookies`、`_stale_login`、`_ensure_login_cookies`、`open_douyin_client`、`open_douyin_search_browser`、`_search_page_stall_reason` |
+| `server/media_platform/douyin/human_verify.py` | `HEADFUL_OFFSCREEN_ARGS` / `HEADFUL_VISIBLE_ARGS`（唯一一份启动参数）、`PARK_BOUNDS`、`REVEAL_BOUNDS`、`detect_human_verification`、`reveal_window`、`wait_for_human_verification` |
+| `server/media_platform/douyin/core.py` | `launch_browser`（有头分支 `no_viewport=True`，`args` 取上面的常量） |
+| `server/api/services/platform_auth.py` | `default_account_id()`（取数用哪个账号）、`sid_guard_expired()`（凭证是否过期）、`pick_account_for_run()`（采集用）、`resolve_crawl_login()`、`LOGIN` 相关判据 |
+| `server/api/services/login_probe.py` | `find_live_profile_context`、`LOGIN_COOKIE_NAMES`、`profile_dir` |
+| `server/tools/browser_launcher.py` | `launch_browser`（通用启动器，有头会 `--start-maximized`） |
+| `server/tools/account_profile.py` | 多账号 profile 目录命名 |
+| `tests/test_douyin_search_browser_headful.py` | 浏览器启动铁律的机械守卫 |
+| `tests/test_douyin_account_profile.py` | 账号 profile 与登录判定的机械守卫 |
+| `tests/test_cdp_browser.py` | 跟踪浏览器复用形态（无头残留不复用 / marker 端口）的机械守卫 |

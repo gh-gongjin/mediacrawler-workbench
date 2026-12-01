@@ -1,0 +1,22 @@
+{
+  "err_no": 0,
+  "message": "success",
+  "data": {
+    "id_str": "7700000000000000001",
+    "group_id_str": "7000000000000000001",
+    "has_more": false,
+    "offset": 1,
+    "total_count": 1,
+    "data": [
+      {
+        "id": 7700000000000000004,
+        "id_str": "7700000000000000004",
+        "content": "示例二级回复",
+        "text": "示例二级回复",
+        "create_time": 1793329700,
+        "digg_count": 2,
+        "user": {"name": "示例评论者丁", "user_id": 1591738983525055}
+      }
+    ]
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "ancestors": [
+    {
+      "id": "117525052544496360",
+      "created_at": "2026-10-29T16:06:26.339Z",
+      "in_reply_to_id": null,
+      "sensitive": false,
+      "spoiler_text": "",
+      "visibility": "public",
+      "language": "en",
+      "url": "https://mastodon.social/@sample_author/117525052544496360",
+      "replies_count": 1,
+      "reblogs_count": 0,
+      "favourites_count": 2,
+      "content": "<p>Parent sample post</p>",
+      "tags": [],
+      "media_attachments": [],
+      "account": {
+        "id": "100001",
+        "username": "sample_author",
+        "acct": "sample_author",
+        "display_name": "Sample Author",
+        "url": "https://mastodon.social/@sample_author"
+      }
+    }
+  ],
+  "descendants": [
+    {
+      "id": "117525141761759792",
+      "created_at": "2026-10-29T16:29:07.687Z",
+      "in_reply_to_id": "117525052544496360",
+      "sensitive": false,
+      "spoiler_text": "",
+      "visibility": "public",
+      "language": "en",
+      "url": "https://mastodon.social/@sample_friend/117525141761759792",
+      "replies_count": 1,
+      "reblogs_count": 0,
+      "favourites_count": 1,
+      "content": "<p>First reply</p>",
+      "tags": [],
+      "media_attachments": [],
+      "account": {
+        "id": "100002",
+        "username": "sample_friend",
+        "acct": "sample_friend",
+        "display_name": "Sample Friend",
+        "url": "https://mastodon.social/@sample_friend"
+      }
+    },
+    {
+      "id": "117525160000000001",
+      "created_at": "2026-10-29T16:31:00.000Z",
+      "in_reply_to_id": "117525141761759792",
+      "sensitive": false,
+      "spoiler_text": "",
+      "visibility": "public",
+      "language": "en",
+      "url": "https://mastodon.social/@sample_other/117525160000000001",
+      "replies_count": 0,
+      "reblogs_count": 0,
+      "favourites_count": 0,
+      "content": "<p>Reply to the reply</p>",
+      "tags": [],
+      "media_attachments": [],
+      "account": {
+        "id": "100003",
+        "username": "sample_other",
+        "acct": "sample_other",
+        "display_name": "Sample Other",
+        "url": "https://mastodon.social/@sample_other"
+      }
+    }
+  ]
+}

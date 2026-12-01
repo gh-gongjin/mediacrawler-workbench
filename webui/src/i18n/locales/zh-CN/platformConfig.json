@@ -1,0 +1,177 @@
+{
+  "page": {
+    "title": "平台配置",
+    "description": "各平台的登录态集中存一份，采集时直接复用，不用每次扫码。",
+    "loading": "正在读取平台登录态…",
+    "empty": "没有可配置的平台",
+    "localOnly": "登录态只存在本机，不上传到任何服务器。"
+  },
+  "summary": {
+    "configured": "{{count}} 个平台已配置",
+    "incomplete": "{{count}} 个待完善"
+  },
+  "action": {
+    "checkAll": "重新校验全部",
+    "checking": "校验中…",
+    "check": "重新校验",
+    "delete": "删除登录态",
+    "saveCookie": "保存 Cookie",
+    "clear": "清空",
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "state": {
+    "saved": "已配置",
+    "incomplete": "待完善",
+    "expired": "已失效",
+    "missing": "未配置",
+    "scanning": "登录中",
+    "savedApiBlocked": "已登录 · 接口异常",
+    "savedBrowser": "已登录",
+    "notRequired": "无需登录"
+  },
+  "group": {
+    "domestic": "自媒体采集 · 国内",
+    "foreign": "自媒体采集 · 国外",
+    "video_site": "视频站"
+  },
+  "rail": {
+    "total": "共 {{count}} 个平台"
+  },
+  "card": {
+    "loginMethod": "登录方式",
+    "account": "账号",
+    "savedAt": "保存时间",
+    "lastChecked": "最后校验",
+    "profileState": "采集浏览器的登录态",
+    "storage": "保存位置",
+    "storageBrowser": "本机浏览器配置目录与本机配置里",
+    "storageLocal": "本机配置里",
+    "methodCookie": "粘贴 Cookie",
+    "methodBrowser": "浏览器登录",
+    "browserTitle": "浏览器登录",
+    "browserHint": "点开后会打开该平台的登录页；登录成功（会员账号也算）后，会话就留在本机浏览器配置里，采集时自动复用，不用再登一次。",
+    "browserNotRequired": "该平台按游客模式采集，不需要登录。",
+    "browserOpen": "打开浏览器登录",
+    "browserOpening": "正在打开浏览器…",
+    "browserOpened": "浏览器已打开，登录完切回本页会自动校验",
+    "browserOpenFailed": "打开浏览器失败：{{message}}",
+    "browserStatusTitle": "登录状态",
+    "browserStatusHint": "登录态保存在本机浏览器配置目录里；过期后这里会提示未登录，点「重新校验」可随时复读本机 Cookie 确认。",
+    "waysTitle": "配置方式",
+    "scanTitle": "扫码登录",
+    "scanBadge": "推荐",
+    "scanVideoSite": "视频站在下载页的浏览器里登录，会话留在那个浏览器里，这里不单独配置。",
+    "scanNoBrowser": "该平台采集时不启动浏览器，登录态就是一段 Cookie，只能粘贴。",
+    "scanCookieOnly": "该平台暂不支持在这里扫码登录；粘贴 Cookie 后每次采集自动带上，也可以在采集打开的窗口里手动登录。",
+    "scanPlanned": "点开后自动打开浏览器，扫码即保存；下次采集直接复用，不用再扫。",
+    "scanOpen": "打开扫码登录",
+    "scanBrowserTitle": "浏览器登录",
+    "scanBrowserHint": "点开后会打开该平台的登录页，在窗口里用你自己的账号登录完就好；登录态会自动识别并保存，不用手工复制 Cookie。",
+    "scanBrowserOpen": "打开登录窗口",
+    "scanWorking": "正在打开浏览器…",
+    "cookieTitle": "粘贴 Cookie",
+    "cookieHint": "从已登录的浏览器里复制整条 Cookie 粘进来，保存后每次采集自动带上。",
+    "cookiePlaceholder": "粘贴完整 Cookie 字符串…",
+    "accountPlaceholder": "账号备注（可选，方便自己区分）",
+    "cookieMeta": "{{length}} 字符 · 上次保存 {{time}}",
+    "cookieEmpty": "还没有保存过 Cookie",
+    "maskedHint": "框里是上次保存的掩码预览，粘上新的 Cookie 才会覆盖。",
+    "cookieUnsupported": "该平台只走浏览器登录，不支持粘贴 Cookie。",
+    "usageTitle": "采集时怎么用",
+    "neverChecked": "未校验"
+  },
+  "profile": {
+    "notApplicable": "该平台不用浏览器登录",
+    "unknown": "未检测",
+    "valid": "已登录",
+    "missing": "未登录"
+  },
+  "check": {
+    "cookieOk": "含登录凭据",
+    "cookieIncomplete": "缺登录凭据",
+    "cookieExpired": "登录态已失效",
+    "cookieUnknown": "无法离线判定",
+    "apiOk": "接口可用",
+    "apiBlocked": "接口不可用",
+    "apiUnknown": "接口未探测"
+  },
+  "options": {
+    "hint": "在此统一配置该平台采集时的浏览器窗口、起始页与保存格式；开始采集时将直接从配置中心读取。"
+  },
+  "usage": {
+    "source": "登录方式",
+    "sourceValue": "默认取这里存的登录态",
+    "manual": "采集页手动填的 Cookie",
+    "manualValue": "优先于这里",
+    "expired": "这里的登录态失效时",
+    "expiredValue": "采集页提示「去平台配置重新登录」",
+    "auto": "自动追更 / 定时采集",
+    "autoValue": "同样复用，不额外弹窗"
+  },
+  "accounts": {
+    "rename": "改名",
+    "renameTitle": "修改账号名称",
+    "renameDescription": "给 {{platform}} 的账号「{{account}}」换个好认的名字，登录态与采集配置不受影响。",
+    "title": "账号（{{count}}）",
+    "hint": "同一平台可以保存多个账号，采集时系统会自动在这些账号间轮换；也可以在采集页固定用某一个。每个账号各用一份独立的浏览器配置目录。",
+    "add": "新增账号",
+    "addTitle": "新增账号",
+    "addDescription": "为 {{platform}} 添加一个账号槽。可以现在粘贴 Cookie，也可以创建后用扫码登录补齐。",
+    "namePlaceholder": "账号名称（例如：主号 / 小号）",
+    "cookiePlaceholder": "粘贴该账号的完整 Cookie（可选）",
+    "addHint": "保存后默认账号不变；没有默认账号时，第一个账号会成为默认账号。",
+    "create": "创建账号",
+    "empty": "还没有账号。用下方的扫码登录或粘贴 Cookie 会创建第一个账号。",
+    "defaultTag": "默认",
+    "setDefault": "设为默认",
+    "check": "校验",
+    "delete": "删除",
+    "deleteTitle": "删除账号",
+    "deleteDescription": "删除后，{{platform}} 的这个账号（{{account}}）及其保存的登录态会一并移除，其他账号不受影响。"
+  },
+  "delete": {
+    "title": "删除登录态",
+    "description": "删除后，{{platform}} 的采集会回到打开浏览器扫码的方式。已保存的 Cookie 会从本机配置里移除。"
+  },
+  "scan": {
+    "title": "{{platform}} · 扫码登录",
+    "browserTitle": "{{platform}} · 浏览器登录",
+    "description": "浏览器已经打开到{{platform}}登录页，扫码后本页会自动识别并保存登录态；保存完成这个窗口会自动关闭。",
+    "browserDescription": "登录窗口已打开到{{platform}}登录页，在窗口里用你自己的账号登录即可；识别到登录态后会自动保存并关闭窗口。",
+    "qrAlt": "{{platform}} 登录二维码",
+    "qrPlaceholder": "正在取二维码…",
+    "keepWindow": "浏览器窗口在后台，别关",
+    "confirm": "我已扫码，保存登录态",
+    "browserConfirm": "我已登录，保存登录态",
+    "confirming": "正在检查…",
+    "notReady": "还没识别到登录凭据，确认扫码完成后再点一次",
+    "expired": "扫码登录会话已过期，请重新打开扫码登录",
+    "status": {
+      "starting": "正在打开浏览器",
+      "waiting": "等待扫码",
+      "saved": "已保存登录态",
+      "failed": "扫码登录失败",
+      "cancelled": "已取消"
+    }
+  },
+  "toast": {
+    "saved": "Cookie 已保存",
+    "saveFailed": "保存失败：{{message}}",
+    "deleted": "登录态已删除",
+    "deleteFailed": "删除失败：{{message}}",
+    "checked": "校验完成",
+    "checkedAll": "全部平台校验完成",
+    "checkFailed": "校验失败：{{message}}",
+    "scanSaved": "{{platform}} 登录态已保存",
+    "scanFailed": "扫码登录失败：{{message}}",
+    "accountCreated": "账号已创建",
+    "accountCreateFailed": "创建账号失败：{{message}}",
+    "accountUpdated": "账号已更新",
+    "accountUpdateFailed": "更新账号失败：{{message}}",
+    "accountDeleted": "账号已删除",
+    "accountDeleteFailed": "删除账号失败：{{message}}",
+    "defaultAccountSet": "已设为默认账号",
+    "defaultAccountFailed": "设置默认账号失败：{{message}}"
+  }
+}

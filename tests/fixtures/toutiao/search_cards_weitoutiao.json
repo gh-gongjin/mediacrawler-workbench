@@ -1,0 +1,31 @@
+[
+  {
+    "template_key": "50-undefined",
+    "cell_type": 50,
+    "id": "1865405456071000",
+    "content": "合成样本：一个学生用两周做出第一个小工具。\n第二段合成正文。",
+    "share_url": "https://www.toutiao.com/ugc/share/wap/thread/1865405456071000/?target_app=4916",
+    "pc_schema": "/a1865405456071000/",
+    "ttsearch_msite_url": "https://www.toutiao.com/a1865405456071000/?source=search_tab",
+    "source_url": "sslocal://thread_detail?fid=1697609142538000",
+    "source": "合成微头条作者",
+    "media_name": "合成微头条作者",
+    "user_id": "80000000004",
+    "publish_time": 1770000200,
+    "create_time": 1770000200,
+    "comment_count": 132,
+    "digg_count": 440,
+    "forward_count": 6,
+    "image_url": "https://img.example.com/ugc-1.jpg",
+    "image_list": [
+      "https://img.example.com/ugc-1.jpg"
+    ],
+    "raw_thread_data": {
+      "origin_type": 200,
+      "thread_base": {
+        "draft_status": 0,
+        "thread_id": 1865405456071000
+      }
+    }
+  }
+]

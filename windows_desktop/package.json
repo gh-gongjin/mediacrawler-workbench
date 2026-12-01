@@ -1,0 +1,72 @@
+{
+  "name": "mediacrawler-workbench-desktop",
+  "version": "1.1.0",
+  "private": true,
+  "description": "MediaCrawler Workbench — 全网内容采集与本地素材库（Windows 桌面端）",
+  "author": "龚进",
+  "license": "MIT",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "node scripts/dev.js",
+    "test": "node --test electron/ports.test.js electron/popout-bounds.test.js electron/popout-ipc.test.js",
+    "icon:build": "..\\.venv\\Scripts\\python.exe scripts/build_icon.py",
+    "install:deps": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install_deps.ps1",
+    "webui:build": "npm --prefix ../webui run build",
+    "sidecar:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_sidecar.ps1",
+    "dist:dir": "node scripts/build-dist.js --dir",
+    "dist:zip": "node scripts/build-dist.js zip",
+    "dist:nsis": "node scripts/build-dist.js nsis",
+    "dist": "node scripts/build-dist.js nsis zip"
+  },
+  "devDependencies": {
+    "electron": "^45.2.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.mediacrawler.workbench.desktop",
+    "productName": "MediaCrawler Workbench",
+    "copyright": "Copyright (c) 2026 龚进",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "sidecar",
+        "to": "sidecar"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-${version}-win-${arch}-portable.${ext}",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "MediaCrawler Workbench",
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

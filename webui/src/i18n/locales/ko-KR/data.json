@@ -1,0 +1,164 @@
+{
+  "page": {
+    "title": "수집 데이터 및 파일",
+    "description": "수집 배치별로 게시물과 댓글을 확인하고 원본 데이터 파일을 미리보기 및 다운로드할 수 있습니다."
+  },
+  "runs": {
+    "title": "수집 배치",
+    "all": "전체 배치",
+    "count": "{{value}}개 배치",
+    "untitled": "키워드 없음",
+    "legacy": "날짜별 보관",
+    "notesCount": "콘텐츠 {{value}}건",
+    "commentsCount": "댓글 {{value}}건",
+    "filesHint": "원본 파일은 날짜별로 저장되며 여러 배치가 포함될 수 있습니다."
+  },
+  "summary": {
+    "notes": "수집 콘텐츠",
+    "comments": "수집 댓글",
+    "files": "데이터 파일",
+    "latest": "최근 업데이트",
+    "never": "데이터 없음"
+  },
+  "tab": {
+    "notes": "콘텐츠 목록",
+    "files": "원본 파일"
+  },
+  "filter": {
+    "allPlatforms": "전체 플랫폼",
+    "searchNotes": "제목, 작성자, 키워드 또는 ID 검색",
+    "sort": "정렬",
+    "sortTime": "최신순",
+    "sortLikes": "좋아요순",
+    "clear": "필터 초기화"
+  },
+  "table": {
+    "note": "콘텐츠",
+    "author": "작성자",
+    "likes": "좋아요",
+    "comments": "댓글",
+    "collected": "저장",
+    "shares": "공유",
+    "keyword": "키워드",
+    "time": "게시 시간",
+    "platform": "플랫폼",
+    "actions": "작업",
+    "view": "상세",
+    "open": "원문 열기",
+    "file": "파일명",
+    "format": "형식",
+    "records": "레코드 수",
+    "size": "크기",
+    "modified": "수정 시각",
+    "delete": "삭제"
+  },
+  "favorite": {
+    "add": "즐겨찾기 추가",
+    "remove": "즐겨찾기 해제",
+    "added": "즐겨찾기에 저장되었습니다",
+    "removed": "즐겨찾기에서 해제되었습니다",
+    "failed": "즐겨찾기 업데이트 실패"
+  },
+  "pagination": {
+    "total": "총 {{count}}건",
+    "page": "{{page}} / {{pages}} 페이지",
+    "prev": "이전",
+    "next": "다음"
+  },
+  "empty": {
+    "title": "수집된 데이터가 없습니다",
+    "description": "첫 수집 작업을 실행하면 콘텐츠와 댓글이 여기에 표시됩니다.",
+    "go": "수집하러 가기",
+    "filtered": "일치하는 기록이 없습니다",
+    "filteredHint": "다른 키워드로 검색하거나 필터를 초기화해 보세요.",
+    "kind": {
+      "notes": "콘텐츠 기록이 없습니다",
+      "files": "데이터 파일이 없습니다"
+    },
+    "kindHint": {
+      "notes": "현재 범위에서 수집된 콘텐츠가 없습니다.",
+      "files": "수집 작업이 완료되면 데이터 파일이 생성됩니다."
+    }
+  },
+  "loading": "불러오는 중…",
+  "error": {
+    "title": "데이터를 불러오지 못했습니다",
+    "retry": "재시도"
+  },
+  "detail": {
+    "noteTitle": "콘텐츠 상세",
+    "content": "본문",
+    "tags": "태그",
+    "metrics": "반응 지표",
+    "media": "미디어",
+    "video": "동영상",
+    "videoDownload": "동영상 다운로드",
+    "comments": "댓글",
+    "commentsCaptured": "{{count}}개 수집됨",
+    "commentsError": "댓글을 불러오지 못했습니다",
+    "commentsEmpty": "이 게시물에 수집된 댓글이 없습니다",
+    "commentsEmptyHint": "수집 설정에서 댓글 수집을 활성화하거나 댓글 수 제한을 늘려보세요.",
+    "source": "원본 파일",
+    "original": "원문 링크 열기",
+    "raw": "전체 필드 (JSON)",
+    "noContent": "(내용 없음)",
+    "subCount": "답글",
+    "copyId": "ID 복사",
+    "id": "ID",
+    "showCreatorPosts": "작성자 작품 보기",
+    "followCreator": "작성자 팔로우",
+    "followed": "팔로잉",
+    "resolvingCreator": "작성자 확인 중…",
+    "watermark": "워터마크 추가",
+    "refreshCover": "표지 다시 수집",
+    "refreshingCover": "표지 다시 수집 중…",
+    "refreshCoverHint": "이 동영상의 표지만 다시 다운로드하며 동영상은 다시 받지 않습니다",
+    "publish": "게시",
+    "dragWindow": "창 이동",
+    "expand": "전체 보기",
+    "collapse": "접기",
+    "openFolder": "폴더 열기"
+  },
+  "delete": {
+    "title": "콘텐츠 삭제",
+    "description": "\"{{title}}\" 항목이 로컬 데이터 파일에서 영구 삭제됩니다.",
+    "noTitle": "(제목 없음)",
+    "loading": "삭제 항목 확인 중…",
+    "notes": "콘텐츠",
+    "noteCount": "{{value}}건",
+    "copies": "중복 사본 {{value}}건 포함",
+    "comments": "댓글",
+    "commentCount": "{{value}}건",
+    "commentCopies": "중복 기록 {{value}}건 포함",
+    "media": "미디어 파일",
+    "noMedia": "없음",
+    "files": "영향받는 파일",
+    "fileCount": "{{value}}개",
+    "afterward": "삭제 후 요약 및 목록이 자동으로 갱신됩니다.",
+    "cancel": "취소",
+    "confirm": "삭제",
+    "deleting": "삭제 중…",
+    "error": "삭제에 실패했습니다. 다시 시도해 주세요.",
+    "previewError": "삭제 범위를 확인할 수 없습니다.",
+    "retry": "재시도"
+  },
+  "batchDelete": {
+    "action": "배치 삭제",
+    "title": "수집 배치 삭제",
+    "description": "\"{{label}}\" 배치의 모든 콘텐츠, 댓글 및 로컬 미디어 파일이 영구 삭제됩니다.",
+    "otherBatchComments": "다른 배치에서 수집된 댓글 {{value}}건 포함",
+    "confirm": "배치 삭제",
+    "error": "배치 삭제 실패"
+  },
+  "file": {
+    "preview": "미리보기",
+    "download": "다운로드",
+    "previewTitle": "파일 미리보기",
+    "previewHint": "전체 {{total}}건 중 상위 {{shown}}건",
+    "searchPlaceholder": "파일 내 검색…",
+    "empty": "미리보기할 내용이 없습니다",
+    "unsupported": "이 형식은 미리보기를 지원하지 않습니다. 파일을 다운로드하여 확인하세요.",
+    "error": "미리보기 실패",
+    "records": "{{count}}건"
+  }
+}

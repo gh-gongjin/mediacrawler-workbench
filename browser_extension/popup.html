@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>MediaCrawler 取流</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <span class="brand">MediaCrawler 取流</span>
+      <span id="service" class="service">检测本机服务…</span>
+    </header>
+
+    <div class="toolbar">
+      <label class="check-all">
+        <input type="checkbox" id="select-all" />
+        <span>全选</span>
+      </label>
+      <button id="refresh" class="link" type="button">刷新</button>
+    </div>
+
+    <ul id="list" class="list"></ul>
+    <p id="empty" class="empty">当前页面还没有捕获到媒体。先在页面上把视频播一会儿，再点「刷新」。</p>
+
+    <footer class="footer">
+      <button id="submit" class="primary" type="button" disabled>送到MediaCrawler Workbench</button>
+      <button id="open-folder" type="button">打开下载目录</button>
+    </footer>
+    <p id="status" class="status" aria-live="polite"></p>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,177 @@
+{
+  "page": {
+    "title": "Platform configuration",
+    "description": "Keep each platform's login state in one place; crawls reuse it instead of asking for a scan every time.",
+    "loading": "Loading platform login states…",
+    "empty": "No platform to configure",
+    "localOnly": "Login state stays on this machine and is never uploaded."
+  },
+  "summary": {
+    "configured": "{{count}} platforms configured",
+    "incomplete": "{{count}} need attention"
+  },
+  "action": {
+    "checkAll": "Check all",
+    "checking": "Checking…",
+    "check": "Check again",
+    "delete": "Delete login state",
+    "saveCookie": "Save cookie",
+    "clear": "Clear",
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "state": {
+    "saved": "Configured",
+    "incomplete": "Incomplete",
+    "expired": "Expired",
+    "missing": "Not set",
+    "scanning": "Logging in",
+    "savedApiBlocked": "Logged in · API blocked",
+    "savedBrowser": "Logged in",
+    "notRequired": "No login needed"
+  },
+  "group": {
+    "domestic": "Social collection · domestic",
+    "foreign": "Social collection · foreign",
+    "video_site": "Video sites"
+  },
+  "rail": {
+    "total": "{{count}} platforms"
+  },
+  "card": {
+    "loginMethod": "Login method",
+    "account": "Account",
+    "savedAt": "Saved at",
+    "lastChecked": "Last checked",
+    "profileState": "Collection browser login",
+    "storage": "Stored in",
+    "storageBrowser": "Local browser profile and local config",
+    "storageLocal": "Local config",
+    "methodCookie": "Paste cookie",
+    "methodBrowser": "Browser login",
+    "browserTitle": "Browser login",
+    "browserHint": "Opening it brings up this platform's sign-in page; once you are signed in (a member account works too), the session stays in the local browser profile and every download reuses it.",
+    "browserNotRequired": "This platform is collected anonymously; no login is needed.",
+    "browserOpen": "Open browser login",
+    "browserOpening": "Opening the browser…",
+    "browserOpened": "Browser opened; switch back here after signing in and the status will be checked automatically",
+    "browserOpenFailed": "Could not open the browser: {{message}}",
+    "browserStatusTitle": "Login status",
+    "browserStatusHint": "The login state lives in the local browser profile. Once it expires this shows as not logged in; press Check to re-read the local cookies at any time.",
+    "waysTitle": "How to configure",
+    "scanTitle": "Scan to log in",
+    "scanBadge": "Recommended",
+    "scanVideoSite": "Video sites log in through the browser used by the download page, so there is nothing to configure here.",
+    "scanNoBrowser": "This platform never starts a browser; its login state is a cookie string, so paste one.",
+    "scanCookieOnly": "Scan login is not available here yet; a saved cookie is used on every crawl, and you can also sign in manually in the crawl window.",
+    "scanPlanned": "It opens a browser and saves the login state as soon as you scan; later crawls reuse it.",
+    "scanOpen": "Open scan login",
+    "scanBrowserTitle": "Browser sign-in",
+    "scanBrowserHint": "Opens this platform's sign-in page in a window; sign in with your own account and the login state is detected and saved automatically, no cookie copying needed.",
+    "scanBrowserOpen": "Open sign-in window",
+    "scanWorking": "Opening the browser…",
+    "cookieTitle": "Paste cookie",
+    "cookieHint": "Copy the whole cookie from a logged-in browser and paste it here; every later crawl then carries it.",
+    "cookiePlaceholder": "Paste the full cookie string…",
+    "accountPlaceholder": "Account note (optional, so you can tell them apart)",
+    "cookieMeta": "{{length}} characters · last saved {{time}}",
+    "cookieEmpty": "No cookie saved yet",
+    "maskedHint": "The box holds a masked preview of the last save; paste a new cookie to replace it.",
+    "cookieUnsupported": "This platform only logs in through the browser, so there is no cookie to paste.",
+    "usageTitle": "How crawls use it",
+    "neverChecked": "Not checked yet"
+  },
+  "profile": {
+    "notApplicable": "No browser login here",
+    "unknown": "Not checked",
+    "valid": "Logged in",
+    "missing": "Not logged in"
+  },
+  "check": {
+    "cookieOk": "Has login credential",
+    "cookieIncomplete": "Missing login credential",
+    "cookieExpired": "Login expired",
+    "cookieUnknown": "Cannot be checked offline",
+    "apiOk": "API reachable",
+    "apiBlocked": "API blocked",
+    "apiUnknown": "API not probed"
+  },
+  "options": {
+    "hint": "Configure browser window mode, start page, and output format for this platform; crawls automatically read these settings from here."
+  },
+  "usage": {
+    "source": "Login method",
+    "sourceValue": "Uses the state saved here by default",
+    "manual": "Cookie typed on the crawl page",
+    "manualValue": "Takes priority over here",
+    "expired": "When the state here expires",
+    "expiredValue": "The crawl page points to \"log in again in platform configuration\"",
+    "auto": "Auto tracking / scheduled crawls",
+    "autoValue": "Reuses it too, no extra prompt"
+  },
+  "delete": {
+    "title": "Delete login state",
+    "description": "After deleting, {{platform}} crawls fall back to opening a browser for a scan. The saved cookie is removed from the local config."
+  },
+  "accounts": {
+    "rename": "Rename",
+    "renameTitle": "Rename account",
+    "renameDescription": "Give this {{platform}} account (\"{{account}}\") a recognizable name. Its login state and crawl settings are unaffected.",
+    "title": "Accounts ({{count}})",
+    "hint": "A platform can hold several accounts; crawls rotate through them automatically. You can also pin one account on the crawl page. Each account keeps its own browser profile directory.",
+    "add": "Add account",
+    "addTitle": "Add account",
+    "addDescription": "Add an account slot for {{platform}}. Paste a cookie now or finish it later with scan login.",
+    "namePlaceholder": "Account name (e.g. main / alt)",
+    "cookiePlaceholder": "Paste this account's full cookie (optional)",
+    "addHint": "The default account stays unchanged; if there is none, the first account becomes the default.",
+    "create": "Create account",
+    "empty": "No accounts yet. Scan login or pasting a cookie below creates the first one.",
+    "defaultTag": "Default",
+    "setDefault": "Set default",
+    "check": "Check",
+    "delete": "Delete",
+    "deleteTitle": "Delete account",
+    "deleteDescription": "This removes {{account}} of {{platform}} together with its saved login state. Other accounts are unaffected."
+  },
+  "scan": {
+    "title": "{{platform}} · Scan login",
+    "browserTitle": "{{platform}} · Browser sign-in",
+    "description": "The browser is already on the {{platform}} login page. This page recognises the scan and saves the login state; the window closes once it is saved.",
+    "browserDescription": "The sign-in window is on the {{platform}} login page. Sign in with your own account there; the login state is saved automatically and the window closes.",
+    "qrAlt": "{{platform}} login code",
+    "qrPlaceholder": "Fetching the code…",
+    "keepWindow": "The browser window runs in the background, keep it open",
+    "confirm": "I scanned it, save the login state",
+    "browserConfirm": "I signed in, save the login state",
+    "confirming": "Checking…",
+    "notReady": "No login credential yet — scan first, then press it again",
+    "expired": "The scan login session expired, open scan login again",
+    "status": {
+      "starting": "Opening the browser",
+      "waiting": "Waiting for the scan",
+      "saved": "Login state saved",
+      "failed": "Scan login failed",
+      "cancelled": "Cancelled"
+    }
+  },
+  "toast": {
+    "saved": "Cookie saved",
+    "saveFailed": "Save failed: {{message}}",
+    "deleted": "Login state deleted",
+    "deleteFailed": "Delete failed: {{message}}",
+    "checked": "Check finished",
+    "checkedAll": "All platforms checked",
+    "checkFailed": "Check failed: {{message}}",
+    "scanSaved": "{{platform}} login state saved",
+    "scanFailed": "Scan login failed: {{message}}",
+    "accountCreated": "Account created",
+    "accountCreateFailed": "Failed to create account: {{message}}",
+    "accountUpdated": "Account updated",
+    "accountUpdateFailed": "Failed to update account: {{message}}",
+    "accountDeleted": "Account deleted",
+    "accountDeleteFailed": "Failed to delete account: {{message}}",
+    "defaultAccountSet": "Default account updated",
+    "defaultAccountFailed": "Failed to set default account: {{message}}"
+  }
+}

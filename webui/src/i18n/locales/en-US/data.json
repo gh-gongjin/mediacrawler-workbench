@@ -1,0 +1,164 @@
+{
+  "page": {
+    "title": "Collected data",
+    "description": "Browse collected notes by crawl batch; comments live inside each note. Raw files can be previewed and downloaded."
+  },
+  "runs": {
+    "title": "Crawl batches",
+    "all": "All batches",
+    "count": "{{value}} batches",
+    "untitled": "No keyword recorded",
+    "legacy": "By date",
+    "notesCount": "{{value}} notes",
+    "commentsCount": "{{value}} comments",
+    "filesHint": "Raw files are saved by date and may contain multiple batches."
+  },
+  "summary": {
+    "notes": "Notes",
+    "comments": "Comments",
+    "files": "Files",
+    "latest": "Last updated",
+    "never": "No data"
+  },
+  "tab": {
+    "notes": "Notes",
+    "files": "Files"
+  },
+  "filter": {
+    "allPlatforms": "All platforms",
+    "searchNotes": "Search title, author, keyword or ID",
+    "sort": "Sort",
+    "sortTime": "Newest",
+    "sortLikes": "Most liked",
+    "clear": "Clear filters"
+  },
+  "table": {
+    "note": "Note",
+    "author": "Author",
+    "likes": "Likes",
+    "comments": "Comments",
+    "collected": "Collected",
+    "shares": "Shares",
+    "keyword": "Keyword",
+    "time": "Time",
+    "platform": "Platform",
+    "actions": "Actions",
+    "view": "View",
+    "open": "Open original",
+    "file": "File",
+    "format": "Format",
+    "records": "Records",
+    "size": "Size",
+    "modified": "Modified",
+    "delete": "Delete"
+  },
+  "favorite": {
+    "add": "Favorite content",
+    "remove": "Remove favorite",
+    "added": "Saved — open Content in Favorites to view it",
+    "removed": "Removed from favorites",
+    "failed": "Could not update favorites. Try again later"
+  },
+  "pagination": {
+    "total": "{{count}} records",
+    "page": "Page {{page}} / {{pages}}",
+    "prev": "Previous",
+    "next": "Next"
+  },
+  "empty": {
+    "title": "No data yet",
+    "description": "Notes and comments will appear here after your first crawl.",
+    "go": "Go to crawl",
+    "filtered": "No matching records",
+    "filteredHint": "Try another keyword or clear the filters.",
+    "kind": {
+      "notes": "No notes yet",
+      "files": "No data files yet"
+    },
+    "kindHint": {
+      "notes": "No notes have been collected in this scope.",
+      "files": "Data files will be created after a crawl finishes."
+    }
+  },
+  "loading": "Loading…",
+  "error": {
+    "title": "Failed to load data",
+    "retry": "Retry"
+  },
+  "detail": {
+    "noteTitle": "Note detail",
+    "content": "Content",
+    "tags": "Tags",
+    "metrics": "Engagement",
+    "media": "Media",
+    "video": "Video",
+    "videoDownload": "Download video",
+    "comments": "Comments",
+    "commentsCaptured": "{{count}} captured",
+    "commentsError": "Failed to load comments",
+    "commentsEmpty": "No comments were captured for this note",
+    "commentsEmptyHint": "Enable comments when crawling, or raise the per-note comment limit.",
+    "source": "Source file",
+    "original": "Open original",
+    "raw": "All fields",
+    "noContent": "(No content)",
+    "subCount": "Replies",
+    "copyId": "Copy ID",
+    "id": "ID",
+    "showCreatorPosts": "View creator posts",
+    "followCreator": "Follow creator",
+    "followed": "Following",
+    "resolvingCreator": "Resolving creator…",
+    "watermark": "Add watermark",
+    "refreshCover": "Re-fetch cover",
+    "refreshingCover": "Re-fetching cover…",
+    "refreshCoverHint": "Re-downloads only this video's cover, not the whole video",
+    "publish": "Publish",
+    "dragWindow": "Drag window",
+    "expand": "Show full text",
+    "collapse": "Show less",
+    "openFolder": "Open folder"
+  },
+  "delete": {
+    "title": "Delete note",
+    "description": "\"{{title}}\" will be removed from your local data files. This cannot be undone.",
+    "noTitle": "(Untitled)",
+    "loading": "Checking what will be deleted…",
+    "notes": "Notes",
+    "noteCount": "{{value}}",
+    "copies": "Includes {{value}} historical copies, removed as well",
+    "comments": "Comments",
+    "commentCount": "{{value}}",
+    "commentCopies": "Includes {{value}} duplicate records",
+    "media": "Media files",
+    "noMedia": "None",
+    "files": "Data files affected",
+    "fileCount": "{{value}}",
+    "afterward": "Summary, batches and the file list refresh after deletion.",
+    "cancel": "Cancel",
+    "confirm": "Delete",
+    "deleting": "Deleting…",
+    "error": "Delete failed. Please try again.",
+    "previewError": "Could not determine what would be deleted.",
+    "retry": "Retry"
+  },
+  "batchDelete": {
+    "action": "Delete batch",
+    "title": "Delete batch",
+    "description": "All notes in \"{{label}}\" will be deleted, along with their comments and media files. This cannot be undone.",
+    "otherBatchComments": "Includes {{value}} comments collected in other batches",
+    "confirm": "Delete batch",
+    "error": "Failed to delete the batch. Please try again."
+  },
+  "file": {
+    "preview": "Preview",
+    "download": "Download",
+    "previewTitle": "File preview",
+    "previewHint": "First {{shown}} of {{total}} records",
+    "searchPlaceholder": "Search inside this file…",
+    "empty": "Nothing to preview in this file",
+    "unsupported": "Preview is not available for this format. Please download the file.",
+    "error": "Preview failed. Please download the file to inspect it.",
+    "records": "{{count}} records"
+  }
+}

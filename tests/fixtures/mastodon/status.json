@@ -1,0 +1,63 @@
+{
+  "id": "117525141761759792",
+  "created_at": "2026-10-29T16:29:07.687Z",
+  "in_reply_to_id": null,
+  "in_reply_to_account_id": null,
+  "sensitive": false,
+  "spoiler_text": "",
+  "visibility": "public",
+  "language": "en",
+  "uri": "https://mastodon.social/users/sample_author/statuses/117525141761759792",
+  "url": "https://mastodon.social/@sample_author/117525141761759792",
+  "replies_count": 2,
+  "reblogs_count": 5,
+  "favourites_count": 11,
+  "quotes_count": 0,
+  "edited_at": null,
+  "content": "<p>Sample post body with a <span class=\"h-card\"><a href=\"https://mastodon.social/@sample_friend\" class=\"u-url mention\">@<span>sample_friend</span></a></span> mention.</p>",
+  "text": "",
+  "reblog": null,
+  "application": {
+    "name": "Synthetic",
+    "website": null
+  },
+  "language": "en",
+  "mentions": [],
+  "tags": [
+    {
+      "name": "sampletag",
+      "url": "https://mastodon.social/tags/sampletag"
+    }
+  ],
+  "card": null,
+  "poll": null,
+  "media_attachments": [
+    {
+      "id": "117524916037778359",
+      "type": "image",
+      "url": "https://files.mastodon.social/cache/media_attachments/files/117/524/916/037/778/359/original/0000000000000001.jpg",
+      "remote_url": "https://cdn.example.org/media_attachments/files/0000000000000001.jpg",
+      "preview_url": "https://files.mastodon.social/cache/media_attachments/files/117/524/916/037/778/359/small/0000000000000001.jpg",
+      "description": "A synthetic photo",
+      "meta": {
+        "focus": { "x": 0.0, "y": 0.0 },
+        "original": { "width": 1080, "height": 1314, "size": "1080x1314", "aspect": 0.8219 },
+        "small": { "width": 435, "height": 529, "size": "435x529", "aspect": 0.8223 }
+      }
+    }
+  ],
+  "account": {
+    "id": "100001",
+    "username": "sample_author",
+    "acct": "sample_author",
+    "display_name": "Sample Author",
+    "url": "https://mastodon.social/@sample_author",
+    "uri": "https://mastodon.social/users/sample_author",
+    "created_at": "2026-10-01T00:00:00.000Z",
+    "note": "<p>Synthetic account used by offline tests.</p>",
+    "avatar": "https://files.mastodon.social/cache/avatars/sample.png",
+    "followers_count": 120,
+    "following_count": 80,
+    "statuses_count": 240
+  }
+}

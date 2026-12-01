@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+     xmlns:dc="http://purl.org/dc/elements/1.1/"
+     xmlns:content="http://purl.org/rss/1.0/modules/content/"
+     xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>示例工程通讯</title>
+    <link>https://example.com/feed</link>
+    <description>示例订阅摘要</description>
+    <image>
+      <url>https://example.com/cover.png</url>
+    </image>
+    <item>
+      <title>第一条示例条目</title>
+      <link>https://example.com/posts/1</link>
+      <guid>urn:example:post:1</guid>
+      <dc:creator>sample_writer</dc:creator>
+      <pubDate>Tue, 29 Oct 2026 08:30:00 +0000</pubDate>
+      <category>工程</category>
+      <category>测试</category>
+      <description><![CDATA[<p>带有<b>加粗</b>的摘要</p>]]></description>
+      <content:encoded><![CDATA[<p>正文第一段。</p>]]></content:encoded>
+      <enclosure url="https://example.com/media/1.png" type="image/png" />
+      <media:content url="https://example.com/media/1-clip.mp4" type="video/mp4" />
+    </item>
+    <item>
+      <title>第二条示例条目</title>
+      <link>https://example.com/posts/2</link>
+      <guid>urn:example:post:2</guid>
+      <author>someone@example.com (Sample Author)</author>
+      <pubDate>Mon, 28 Oct 2026 08:30:00 +0000</pubDate>
+      <description>只有摘要，没有正文</description>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,235 @@
+export type TtsTaskStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'canceled'
+export type TtsFormat = 'wav' | 'mp3'
+export type TtsRuntimeVariant = 'cpu' | 'cuda'
+export type TtsDownloadStatus = 'idle' | 'downloading' | 'completed' | 'failed'
+
+export interface TtsDownload {
+  status: TtsDownloadStatus
+  progress: number
+  bytes: number
+  expected_bytes: number
+  message: string
+  error: string | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface TtsRuntimeStatus {
+  ready: boolean
+  variant: TtsRuntimeVariant | null
+  python: string
+  version: string
+  /** 例如「CUDA · GTX 1660 · fp32」 */
+  device: string
+  installed_at: string | null
+  download: TtsDownload
+}
+
+export interface TtsModelsStatus {
+  ready: boolean
+  bytes: number
+  expected_bytes: number
+  missing: string[]
+  download: TtsDownload
+}
+
+export interface TtsGpu {
+  cuda: boolean
+  name: string
+  total_mb: number
+  free_mb: number
+}
+
+/** 参考音频质检；issues 是问题码，文案在前端翻译 */
+export interface TtsVoiceQuality {
+  score: number
+  level: 'good' | 'fair' | 'poor'
+  duration: number
+  sample_rate: number
+  channels: number
+  peak_dbfs: number
+  clip_ratio: number
+  silence_ratio: number
+  /** 没有停顿就量不出噪声底，此时为 null */
+  snr_db: number | null
+  issues: string[]
+}
+
+export interface TtsVoice {
+  id: string
+  name: string
+  duration: number
+  prompt_text: string
+  /** 数据目录内的相对路径（data/voices/…/ref.wav） */
+  ref_path: string
+  source: string
+  created_at: string
+  quality?: TtsVoiceQuality | null
+}
+
+export interface TtsTask {
+  id: string
+  status: TtsTaskStatus
+  stage: string
+  progress: number
+  text_preview: string
+  voice_id: string
+  voice_name: string
+  format: TtsFormat
+  speed: number
+  /** 语气指令；引擎不支持时为空 */
+  instruct?: string
+  sentence_total: number
+  sentence_done: number
+  current_sentence: string
+  output_path: string
+  output_name: string
+  output_size: number | null
+  duration: number
+  source_kind: 'download' | 'material' | null
+  source_ref: string | null
+  title: string
+  error: string | null
+  created_at: string
+  finished_at: string | null
+}
+
+export interface TtsStatusResponse {
+  runtime: TtsRuntimeStatus
+  models: TtsModelsStatus
+  gpu: TtsGpu
+  models_dir: string
+  runtimes_dir: string
+  voices: TtsVoice[]
+  task: TtsTask | null
+  active_task: TtsTask | null
+  /** 引擎是否支持语气指令；null 表示还没探测出来 */
+  instruct?: boolean | null
+}
+
+export interface TtsGeneratePayload {
+  text: string
+  voice_id: string
+  speed?: number
+  /** 语气指令，例如「用轻快的语气说」 */
+  instruct?: string
+  format?: TtsFormat
+  source_kind?: 'download' | 'material' | null
+  source_ref?: string | null
+  title?: string
+}
+
+export interface TtsVoiceCreatePayload {
+  name: string
+  /** 素材库内的相对路径（data/…） */
+  path: string
+  prompt_text?: string
+}
+
+export interface TtsVoicePreview {
+  voice_id: string
+  text: string
+  duration: number
+}
+
+/** 参考音频的峰值柱（已归一 0–1），画波形用 */
+export interface TtsVoiceWaveform {
+  voice_id: string
+  duration: number
+  peaks: number[]
+}
+
+/** 合成试听的实时进度；合成期间轮询 */
+export interface TtsVoicePreviewProgress {
+  voice_id: string
+  stage: 'idle' | 'loading' | 'synthesizing' | 'merging' | 'done' | 'failed'
+  done: number
+  total: number
+  percent: number
+  error: string | null
+}
+
+export interface TtsTasksResponse {
+  tasks: TtsTask[]
+}
+
+/** 同一个成品文件的其它尝试：失败、取消或旧版本 */
+export interface TtsOutputAttempt {
+  task_id: string
+  status: TtsTaskStatus
+  created_at: string
+  duration: number
+  size: number
+  error: string | null
+}
+
+/** 某个素材已落盘的合成成品；按输出文件去重 */
+export interface TtsOutput {
+  task_id: string
+  name: string
+  path: string
+  size: number
+  duration: number
+  format: TtsFormat
+  voice_id: string
+  voice_name: string
+  title: string
+  created_at: string
+  finished_at: string | null
+  versions: number
+  history: TtsOutputAttempt[]
+}
+
+export interface TtsOutputsResponse {
+  outputs: TtsOutput[]
+  active_task: TtsTask | null
+}
+
+export interface TtsSegment {
+  index: number
+  text: string
+  seconds: number
+  size: number
+}
+
+export interface TtsSegmentsResponse {
+  segments: TtsSegment[]
+}
+
+export interface TtsSegmentRegeneratePayload {
+  text: string
+}
+
+/** 发音词典条目；voice_id 为空是全局，否则只对该音色生效 */
+export interface TtsPronunciation {
+  id: string
+  from: string
+  to: string
+  voice_id: string
+  enabled: boolean
+  created_at: string
+}
+
+export interface TtsPronunciationPayload {
+  from: string
+  to: string
+  voice_id?: string
+  enabled?: boolean
+}
+
+export interface TtsPronunciationHit {
+  from: string
+  to: string
+  count: number
+}
+
+/** dry-run 结果：替换后的文本与每条命中次数，不产生任务 */
+export interface TtsPronunciationTest {
+  text: string
+  result: string
+  hits: TtsPronunciationHit[]
+}
+
+export interface TtsPronunciationsResponse {
+  entries: TtsPronunciation[]
+}

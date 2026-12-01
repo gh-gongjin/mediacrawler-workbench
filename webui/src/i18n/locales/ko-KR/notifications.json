@@ -1,0 +1,191 @@
+{
+  "notification": {
+    "crawlStarted": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · 수집 시작",
+      "body": "{{mode}} · 대상 {{targets}}개"
+    },
+    "crawlHumanVerify": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · 인증 필요",
+      "body": "브라우저 창을 화면에 표시했습니다. 창에서 슬라이더를 드래그해 인증하면 수집이 자동으로 계속됩니다"
+    },
+    "crawlFinished": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · 수집 완료",
+      "body": "콘텐츠 {{contents}} · 댓글 {{comments}} · {{elapsed_text}}"
+    },
+    "crawlFailed": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · 수집 실패",
+      "body": "{{reason_text}} · 콘텐츠 {{contents}} · 댓글 {{comments}}"
+    },
+    "crawlStopped": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · 수집 중지",
+      "body": "콘텐츠 {{contents}} · 댓글 {{comments}} 저장됨"
+    },
+    "downloadCompleted": {
+      "title": "{{platform}} · {{title}} · 다운로드 완료",
+      "body": "{{quality}} · {{size_text}}"
+    },
+    "downloadFailed": {
+      "title": "{{platform}} · {{title}} · 다운로드 실패",
+      "body": "{{title}}"
+    },
+    "downloadRejected": {
+      "title": "{{platform}} · {{title}} · 다운로드 거부",
+      "body": "{{title}} · {{reason_text}}"
+    },
+    "videoBatchCompleted": {
+      "title": "{{platform}} · {{title}} · 다운로드 완료",
+      "body": "{{total}}화 중 {{finished}}화 완료"
+    },
+    "videoBatchFailed": {
+      "title": "{{platform}} · {{title}} · 다운로드 실패",
+      "body": "{{total}}화 중 {{finished}}화 완료 · {{failed}}화 실패"
+    },
+    "watermarkCompleted": {
+      "title": "{{platform}} · {{title}} · 워터마크 제거 완료",
+      "body": "{{size_text}}"
+    },
+    "watermarkFailed": {
+      "title": "{{platform}} · {{title}} · 워터마크 제거 실패",
+      "body": "{{title}}"
+    },
+    "audioExtractCompleted": {
+      "title": "{{platform}} · {{title}} · 오디오 추출 완료",
+      "body": "{{size_text}}"
+    },
+    "audioExtractFailed": {
+      "title": "{{platform}} · {{title}} · 오디오 추출 실패",
+      "body": "{{title}}"
+    },
+    "videoComposeCompleted": {
+      "title": "{{platform}} · {{title}} · 동영상 생성 완료",
+      "body": "{{clips}}개 구간 · {{duration}} · {{size_text}}"
+    },
+    "videoComposeFailed": {
+      "title": "{{platform}} · {{title}} · 동영상 생성 실패",
+      "body": "{{title}}"
+    },
+    "ttsCompleted": {
+      "title": "{{platform}} · {{title}} · 음성 합성 완료",
+      "body": "{{duration}}초"
+    },
+    "subtitleCompleted": {
+      "title": "{{platform}} · {{title}} · 영어 자막 생성 완료",
+      "body": "재생 시 자동 로드"
+    },
+    "subtitleFailed": {
+      "title": "{{platform}} · {{title}} · 자막 생성 실패",
+      "body": "{{title}}"
+    },
+    "platformLoginExpired": {
+      "title": "{{platform}} 로그인이 만료되었습니다",
+      "body": "멤버십 콘텐츠를 계속 받으려면 다시 로그인하세요"
+    },
+    "trackingLoginPaused": {
+      "title": "{{platform}} 자동 추적이 일시 중지되었습니다",
+      "body": "로그인이 만료되어 이 플랫폼의 추적을 중지했습니다. 다시 로그인하면 자동으로 재개되며 다른 플랫폼은 계속 실행됩니다"
+    },
+    "trackingRiskPaused": {
+      "title": "{{platform}} 자동 추적이 6시간 동안 중지되었습니다",
+      "body": "플랫폼 리스크 컨트롤이 반복되어 {{time}} 후에 자동으로 재개됩니다. 다른 플랫폼은 계속 실행됩니다"
+    },
+    "textExtractCompleted": {
+      "title": "{{platform}} · {{title}} · 텍스트 추출 완료",
+      "body": "{{chars}}자"
+    },
+    "textExtractFailed": {
+      "title": "{{platform}} · {{title}} · 텍스트 추출 실패",
+      "body": "{{title}}"
+    },
+    "publishCompleted": {
+      "title": "{{platform}} 게시 완료",
+      "body": "{{title}} · 공개 범위 {{visibility}}"
+    },
+    "publishFailed": {
+      "title": "{{platform}} 게시 실패",
+      "body": "{{title}} · {{reason}}"
+    }
+  },
+  "panel": {
+    "title": "알림",
+    "bell": "알림",
+    "unreadCount": "{{count}}개 읽지 않음",
+    "markAllRead": "모두 읽음",
+    "settings": "알림 설정",
+    "retention": "최근 7일만 보관 · 알림은 이 기기에만 저장됩니다",
+    "loadingMore": "이전 알림을 불러오는 중…"
+  },
+  "tabs": {
+    "all": "전체",
+    "unread": "읽지 않음",
+    "error": "이상"
+  },
+  "empty": {
+    "all": "알림이 없습니다",
+    "unread": "읽지 않은 알림이 없습니다",
+    "error": "이상 알림이 없습니다",
+    "hint": "수집 및 다운로드 작업 시작·완료가 여기에 기록됩니다"
+  },
+  "settings": {
+    "title": "받을 알림",
+    "toast": "작업 완료 시 팝업",
+    "sound": "알림음",
+    "desktop": "데스크톱 알림",
+    "desktopHint": "데스크톱 앱 설치 후 사용 가능"
+  },
+  "categories": {
+    "crawl": "수집 작업",
+    "download": "다운로드 작업",
+    "account": "계정 및 할당량",
+    "publish": "게시 작업",
+    "system": "시스템 메시지"
+  },
+  "actions": {
+    "viewTask": "작업 보기",
+    "openFile": "파일 열기",
+    "retryDownload": "다시 다운로드",
+    "viewQueue": "대기열 보기",
+    "goLogin": "로그인"
+  },
+  "reason": {
+    "login_expired": "로그인 만료",
+    "login_required": "로그인 필요",
+    "risk_control": "플랫폼 리스크 컨트롤 차단",
+    "human_verification": "사람인증 필요",
+    "unavailable": "콘텐츠 사용 불가",
+    "blocked": "접근 차단됨",
+    "no_results": "결과를 수집하지 못함",
+    "error": "실행 오류",
+    "queue_closed": "대기열 닫힘",
+    "queue_full": "대기열 가득 참",
+    "capacity_reduced": "대기열 상한 축소",
+    "rejected": "대기열에서 거부됨"
+  },
+  "mode": {
+    "search": "검색",
+    "detail": "상세",
+    "creator": "크리에이터",
+    "feedCreator": "피드"
+  },
+  "target": {
+    "crawlFallback": "수집 작업",
+    "downloadFallback": "다운로드 작업",
+    "more": " 외 {{count}}개"
+  },
+  "duration": {
+    "minutes": "{{minutes}}분 {{seconds}}초",
+    "seconds": "{{seconds}}초"
+  },
+  "time": {
+    "justNow": "방금",
+    "minutesAgo": "{{count}}분 전",
+    "hoursAgo": "{{count}}시간 전",
+    "yesterday": "어제 {{time}}"
+  },
+  "group": {
+    "today": "오늘",
+    "yesterday": "어제"
+  },
+  "toast": {
+    "close": "닫기"
+  }
+}

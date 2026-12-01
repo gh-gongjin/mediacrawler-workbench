@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>示例 Atom 订阅</title>
+  <link href="https://example.org/atom" rel="alternate" />
+  <entry>
+    <id>tag:example.org,2026:1</id>
+    <title>Atom 条目一</title>
+    <link href="https://example.org/entries/1" rel="alternate" />
+    <link href="https://example.org/media/entry-1.jpg" rel="enclosure" type="image/jpeg" />
+    <author>
+      <name>sample_atom_writer</name>
+    </author>
+    <published>2026-10-27T10:15:00Z</published>
+    <category term="atom" />
+    <content type="html"><![CDATA[<p>Atom 正文</p>]]></content>
+  </entry>
+  <entry>
+    <id>tag:example.org,2026:2</id>
+    <title>Atom 条目二</title>
+    <link href="https://example.org/entries/2" rel="alternate" />
+    <published>2026-10-26T10:15:00Z</published>
+    <summary>Atom 摘要</summary>
+  </entry>
+</feed>

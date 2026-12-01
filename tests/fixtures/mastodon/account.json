@@ -1,0 +1,22 @@
+{
+  "id": "100001",
+  "username": "sample_author",
+  "acct": "sample_author",
+  "display_name": "Sample Author",
+  "locked": false,
+  "bot": false,
+  "created_at": "2026-10-01T00:00:00.000Z",
+  "note": "<p>Synthetic account used by offline tests.</p>",
+  "url": "https://mastodon.social/@sample_author",
+  "uri": "https://mastodon.social/users/sample_author",
+  "avatar": "https://files.mastodon.social/cache/avatars/sample.png",
+  "avatar_static": "https://files.mastodon.social/cache/avatars/sample.png",
+  "header": "https://files.mastodon.social/cache/headers/sample.png",
+  "header_static": "https://files.mastodon.social/cache/headers/sample.png",
+  "followers_count": 120,
+  "following_count": 80,
+  "statuses_count": 240,
+  "last_status_at": "2026-10-28",
+  "emojis": [],
+  "fields": []
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Usage notice",
+  "warning": "Please read the following before use",
+  "content": {
+    "line1": "This project is released under the MIT License for learning, research and commercial use",
+    "line2": "Do not use this project for any unlawful purpose or to infringe the rights of others",
+    "line3": "By using this project you agree to comply with applicable laws and platform terms",
+    "line4": "You are responsible for any consequences of misuse"
+  },
+  "license": "View full license",
+  "confirm": "I understand and agree",
+  "decline": "Disagree, exit",
+  "blocked": {
+    "title": "Access denied",
+    "description": "You did not accept the terms. Please close this tab."
+  }
+}

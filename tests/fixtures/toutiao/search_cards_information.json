@@ -1,0 +1,49 @@
+[
+  {
+    "template_key": "undefined-default",
+    "cell_type": null,
+    "title": "合成样本：程序员副业的第一桶金",
+    "abstract": "离线回归用的合成摘要，不含真实内容。",
+    "source": "合成作者",
+    "media_name": "合成作者",
+    "group_id": "7700000000000000001",
+    "item_id": "7700000000000000001",
+    "item_source_url": "/group/7700000000000000001/",
+    "share_url": "https://www.toutiao.com/group/7700000000000000001/",
+    "open_url": "http://www.toutiao.com/a7700000000000000001/",
+    "source_url": "http://www.toutiao.com/a7700000000000000001/",
+    "user_id": "80000000001",
+    "publish_time": "1770000000",
+    "create_time": "1770000000",
+    "comment_count": 3,
+    "digg_count": 12,
+    "read_count": 340,
+    "image_url": "https://img.example.com/cover-1.jpg",
+    "image_list": [
+      {
+        "url": "https://img.example.com/body-1.jpg"
+      }
+    ],
+    "has_video": false
+  },
+  {
+    "template_key": "undefined-default",
+    "cell_type": null,
+    "title": "合成样本：接单平台怎么选",
+    "abstract": "第二条合成资讯。",
+    "source": "合成作者二",
+    "media_name": "合成作者二",
+    "group_id": "7700000000000000003",
+    "item_id": "7700000000000000003",
+    "item_source_url": "/group/7700000000000000003/",
+    "share_url": "https://www.toutiao.com/group/7700000000000000003/",
+    "user_id": "80000000003",
+    "publish_time": "1770000300",
+    "comment_count": 0,
+    "digg_count": 4,
+    "read_count": 88,
+    "image_url": "https://img.example.com/cover-3.jpg",
+    "image_list": [],
+    "has_video": false
+  }
+]

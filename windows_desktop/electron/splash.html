@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>MediaCrawler Workbench</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0c10;
+        --fg: #faf9f5;
+        --muted: #8b8d96;
+        --accent: #f2b544;
+        --danger: #ff6b6b;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: radial-gradient(1200px 600px at 50% -10%, #1a1c24 0%, var(--bg) 60%);
+        color: var(--fg);
+        font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      body {
+        display: grid;
+        place-items: center;
+      }
+      .shell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 22px;
+        padding: 0 40px;
+        max-width: 560px;
+        text-align: center;
+      }
+      .mark {
+        width: 84px;
+        height: 84px;
+        filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.45));
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: 0.4px;
+      }
+      .sub {
+        margin: -12px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        color: var(--muted);
+        min-height: 20px;
+      }
+      .spinner {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 2px solid rgba(250, 249, 245, 0.18);
+        border-top-color: var(--accent);
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .error {
+        display: none;
+        width: 100%;
+        border: 1px solid rgba(255, 107, 107, 0.35);
+        background: rgba(255, 107, 107, 0.08);
+        border-radius: 12px;
+        padding: 16px 18px;
+        text-align: left;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .error.show {
+        display: block;
+      }
+      .error strong {
+        color: var(--danger);
+        display: block;
+        margin-bottom: 6px;
+      }
+      .error code {
+        display: block;
+        margin-top: 8px;
+        color: var(--muted);
+        font-size: 12px;
+        word-break: break-all;
+        -webkit-user-select: text;
+        user-select: text;
+      }
+      .hint {
+        font-size: 12px;
+        color: #5f626b;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <svg class="mark" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect width="64" height="64" rx="15" fill="#1C1C1A" />
+        <path d="M32 13v27" stroke="#FAF9F5" stroke-width="4.5" stroke-linecap="round" />
+        <path d="M16.5 17.5C16.5 29 32 30.5 32 40" stroke="#FAF9F5" stroke-width="4.5" stroke-linecap="round" />
+        <path d="M47.5 17.5C47.5 29 32 30.5 32 40" stroke="#FAF9F5" stroke-width="4.5" stroke-linecap="round" />
+        <rect x="14" y="46.5" width="36" height="5.5" rx="2.75" fill="#FAF9F5" />
+      </svg>
+      <h1>MediaCrawler Workbench</h1>
+      <p class="sub">全网内容采集与本地素材库</p>
+      <div class="status" id="status">
+        <span class="spinner" id="spinner"></span>
+        <span id="statusText">正在准备本地引擎…</span>
+      </div>
+      <div class="error" id="error">
+        <strong>启动失败</strong>
+        <span id="errorText"></span>
+        <code id="logPath"></code>
+      </div>
+      <p class="hint" id="hint" hidden>首次启动需要初始化本地数据，请稍候</p>
+    </div>
+    <script>
+      const statusEl = document.getElementById('status');
+      const statusText = document.getElementById('statusText');
+      const spinner = document.getElementById('spinner');
+      const errorEl = document.getElementById('error');
+      const errorText = document.getElementById('errorText');
+      const logPathEl = document.getElementById('logPath');
+      const hintEl = document.getElementById('hint');
+
+      window.setSplashStatus = (text) => {
+        statusText.textContent = text;
+      };
+      window.showSplashHint = () => {
+        hintEl.hidden = false;
+      };
+      window.showEngineError = (payload) => {
+        statusEl.style.display = 'none';
+        hintEl.style.display = 'none';
+        errorEl.classList.add('show');
+        errorText.textContent = payload.message;
+        logPathEl.textContent = payload.log ? '日志：' + payload.log : '';
+      };
+    </script>
+  </body>
+</html>

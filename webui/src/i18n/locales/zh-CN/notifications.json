@@ -1,0 +1,191 @@
+{
+  "notification": {
+    "crawlStarted": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 采集已开始",
+      "body": "{{mode}} · {{targets}} 个目标"
+    },
+    "crawlHumanVerify": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 需要你完成人机验证",
+      "body": "已把浏览器窗口显示出来：请在窗口里拖动滑块完成验证，完成后会自动继续采集"
+    },
+    "crawlFinished": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 采集完成",
+      "body": "内容 {{contents}} · 评论 {{comments}} · 耗时 {{elapsed_text}}"
+    },
+    "crawlFailed": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 采集失败",
+      "body": "{{reason_text}} · 内容 {{contents}} · 评论 {{comments}}"
+    },
+    "crawlStopped": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 采集已停止",
+      "body": "已保存内容 {{contents}} · 评论 {{comments}}"
+    },
+    "downloadCompleted": {
+      "title": "「{{platform}}」{{title}} · 下载完成",
+      "body": "{{quality}} · {{size_text}}"
+    },
+    "downloadFailed": {
+      "title": "「{{platform}}」{{title}} · 下载失败",
+      "body": "{{title}}"
+    },
+    "downloadRejected": {
+      "title": "「{{platform}}」{{title}} · 下载被拒绝",
+      "body": "{{title}} · {{reason_text}}"
+    },
+    "videoBatchCompleted": {
+      "title": "「{{platform}}」{{title}} · 下载完成",
+      "body": "成功 {{finished}} / {{total}} 集"
+    },
+    "videoBatchFailed": {
+      "title": "「{{platform}}」{{title}} · 下载失败",
+      "body": "成功 {{finished}} · 失败 {{failed}} / {{total}} 集"
+    },
+    "watermarkCompleted": {
+      "title": "「{{platform}}」{{title}} · 去水印完成",
+      "body": "{{size_text}}"
+    },
+    "watermarkFailed": {
+      "title": "「{{platform}}」{{title}} · 去水印失败",
+      "body": "{{title}}"
+    },
+    "audioExtractCompleted": {
+      "title": "「{{platform}}」{{title}} · 音频已提取",
+      "body": "{{size_text}}"
+    },
+    "audioExtractFailed": {
+      "title": "「{{platform}}」{{title}} · 音频提取失败",
+      "body": "{{title}}"
+    },
+    "videoComposeCompleted": {
+      "title": "「{{platform}}」{{title}} · 视频生成完成",
+      "body": "{{clips}} 段 · {{duration}} · {{size_text}}"
+    },
+    "videoComposeFailed": {
+      "title": "「{{platform}}」{{title}} · 视频生成失败",
+      "body": "{{title}}"
+    },
+    "ttsCompleted": {
+      "title": "「{{platform}}」{{title}} · 语音合成完成",
+      "body": "{{duration}} 秒"
+    },
+    "subtitleCompleted": {
+      "title": "「{{platform}}」{{title}} · 英文字幕已生成",
+      "body": "播放时自动加载"
+    },
+    "subtitleFailed": {
+      "title": "「{{platform}}」{{title}} · 字幕生成失败",
+      "body": "{{title}}"
+    },
+    "platformLoginExpired": {
+      "title": "「{{platform}}」登录已失效",
+      "body": "重新登录后才能继续下载会员内容"
+    },
+    "trackingLoginPaused": {
+      "title": "「{{platform}}」追更已暂停",
+      "body": "登录已失效，该平台暂停追更；重新登录后自动恢复，其他平台不受影响"
+    },
+    "trackingRiskPaused": {
+      "title": "「{{platform}}」追更已暂停 6 小时",
+      "body": "连续触发平台风控，将在 {{time}} 后自动恢复，其他平台不受影响"
+    },
+    "textExtractCompleted": {
+      "title": "「{{platform}}」{{title}} · 文字已提取",
+      "body": "{{chars}} 字"
+    },
+    "textExtractFailed": {
+      "title": "「{{platform}}」{{title}} · 文字提取失败",
+      "body": "{{title}}"
+    },
+    "publishCompleted": {
+      "title": "「{{platform}}」发布完成",
+      "body": "{{title}} · 可见性 {{visibility}}"
+    },
+    "publishFailed": {
+      "title": "「{{platform}}」发布失败",
+      "body": "{{title}} · {{reason}}"
+    }
+  },
+  "panel": {
+    "title": "通知",
+    "bell": "通知",
+    "unreadCount": "{{count}} 条未读",
+    "markAllRead": "全部已读",
+    "settings": "通知设置",
+    "retention": "仅保留最近 7 天 · 通知内容只保存在本机",
+    "loadingMore": "正在加载更早的通知…"
+  },
+  "tabs": {
+    "all": "全部",
+    "unread": "未读",
+    "error": "异常"
+  },
+  "empty": {
+    "all": "暂无通知",
+    "unread": "没有未读通知",
+    "error": "没有异常通知",
+    "hint": "采集与下载任务开始、结束时会记录在这里"
+  },
+  "settings": {
+    "title": "接收哪些通知",
+    "toast": "任务完成时弹提示",
+    "sound": "提示音",
+    "desktop": "桌面系统通知",
+    "desktopHint": "桌面端安装后可用"
+  },
+  "categories": {
+    "crawl": "采集任务",
+    "download": "下载任务",
+    "account": "账号与额度",
+    "publish": "发布任务",
+    "system": "系统消息"
+  },
+  "actions": {
+    "viewTask": "查看任务",
+    "openFile": "打开文件",
+    "retryDownload": "重试下载",
+    "viewQueue": "查看队列",
+    "goLogin": "去登录"
+  },
+  "reason": {
+    "login_expired": "登录已失效",
+    "login_required": "需要登录",
+    "risk_control": "平台风控拦截",
+    "human_verification": "需要人工完成验证",
+    "unavailable": "内容不可用",
+    "blocked": "访问被拦截",
+    "no_results": "没有采集到结果",
+    "error": "运行出错",
+    "queue_closed": "排队已关闭",
+    "queue_full": "队列已满",
+    "capacity_reduced": "排队上限已调小",
+    "rejected": "队列拒绝了任务"
+  },
+  "mode": {
+    "search": "搜索",
+    "detail": "详情",
+    "creator": "创作者",
+    "feedCreator": "订阅源"
+  },
+  "target": {
+    "crawlFallback": "采集任务",
+    "downloadFallback": "下载任务",
+    "more": " 等 {{count}} 个"
+  },
+  "duration": {
+    "minutes": "{{minutes}} 分 {{seconds}} 秒",
+    "seconds": "{{seconds}} 秒"
+  },
+  "time": {
+    "justNow": "刚刚",
+    "minutesAgo": "{{count}} 分钟前",
+    "hoursAgo": "{{count}} 小时前",
+    "yesterday": "昨天 {{time}}"
+  },
+  "group": {
+    "today": "今天",
+    "yesterday": "昨天"
+  },
+  "toast": {
+    "close": "关闭"
+  }
+}

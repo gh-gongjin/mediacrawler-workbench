@@ -1,0 +1,165 @@
+{
+  "app": {
+    "name": "MediaCrawler Workbench",
+    "subtitle": "Multi-platform content crawler & local media library"
+  },
+  "nav": {
+    "aria": "Main navigation",
+    "library": "Library",
+    "groupCrawl": "Content sources",
+    "discover": "Discover",
+    "crawl": "Social content",
+    "videoSites": "Video content",
+    "webCrawl": "Web content",
+    "pan": "Cloud drive",
+    "music": "Music content",
+    "groupContent": "My content",
+    "downloads": "Content results",
+    "favorites": "Favorites",
+    "knowledge": "Knowledge",
+    "ytInsights": "Performance",
+    "voices": "Voice library",
+    "compose": "Video generation",
+    "highlights": "Highlight Re-cut",
+    "imageMaker": "Image maker",
+    "publish": "Publish",
+    "groupTasks": "Jobs",
+    "tasks": "Tasks",
+    "logs": "Runtime log",
+    "groupSystem": "System",
+    "platformConfig": "Platform config",
+    "publishSettings": "Publish settings",
+    "models": "Model settings",
+    "settings": "Download settings",
+    "queuePaused": "Paused",
+    "queueFull": "Full",
+    "queuedCount": "{{count}} queued",
+    "platforms": "{{count}} platforms",
+    "sites": "{{count}} sites"
+  },
+  "brand": {
+    "crawlIdle": "Idle",
+    "crawlRunning": "Running",
+    "crawlStopping": "Stopping",
+    "crawlError": "Runtime error",
+    "downloadIdle": "Download idle",
+    "downloadActive": "Downloading {{count}}"
+  },
+  "boot": {
+    "loadingPage": "Loading page…",
+    "loadingEngine": "Loading dependencies…",
+    "engineDown": "Local engine is not responding",
+    "engineDownHint": "Make sure the service is running, then retry",
+    "engineFailed": "Failed to load dependencies",
+    "retry": "Retry"
+  },
+  "status": {
+    "idle": "Idle",
+    "running": "Running",
+    "stopping": "Stopping",
+    "error": "Error",
+    "active": "Running",
+    "downloading": "Active"
+  },
+  "platform": {
+    "xhs": "Xiaohongshu",
+    "dy": "Douyin",
+    "tt": "Toutiao",
+    "ks": "Kuaishou",
+    "bili": "Bilibili",
+    "wb": "Weibo",
+    "tieba": "Tieba",
+    "zhihu": "Zhihu",
+    "yt": "YouTube",
+    "qq": "Tencent Video",
+    "youku": "Youku",
+    "iqiyi": "iQIYI",
+    "mgtv": "Mango TV",
+    "migu": "Migu Video",
+    "sohu": "Sohu TV",
+    "hongguo": "Hongguo",
+    "local": "Local",
+    "rdt": "Reddit",
+    "bsy": "Bluesky",
+    "dvt": "Dev.to",
+    "mst": "Mastodon",
+    "ig": "Instagram",
+    "x": "X (Twitter)",
+    "tk": "TikTok",
+    "fb": "Facebook",
+    "feed": "RSS Feed",
+    "pan_quark": "Quark Drive",
+    "pan_uc": "UC Drive",
+    "unknown": "Unknown"
+  },
+  "theme": {
+    "label": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "Solar Auto"
+  },
+  "language": {
+    "label": "Language"
+  },
+  "footer": {
+    "notice": "Open source under MIT. Learning, research and commercial use permitted.",
+    "terms": "Usage notice",
+    "author": "Author",
+    "github": "GitHub",
+    "bilibili": "Bilibili",
+    "xhs": "Xiaohongshu",
+    "douyin": "Douyin"
+  },
+  "toast": {
+    "started": "Crawl started",
+    "startFailed": "Failed to start: {{message}}",
+    "stopped": "Crawl stopped",
+    "stopFailed": "Failed to stop: {{message}}",
+    "runRemoved": "Task record removed",
+    "runRemoveFailed": "Failed to remove: {{message}}",
+    "runRetried": "Crawl restarted",
+    "runRetryFailed": "Failed to retry: {{message}}",
+    "copyFailed": "Copy failed. Please select the text manually."
+  },
+  "action": {
+    "refresh": "Refresh",
+    "close": "Close",
+    "copy": "Copy",
+    "copied": "Copied",
+    "clear": "Clear",
+    "search": "Search",
+    "loading": "Loading…",
+    "retry": "Retry",
+    "cancel": "Cancel",
+    "today": "Today",
+    "prevMonth": "Previous month",
+    "nextMonth": "Next month"
+  },
+  "pagination": {
+    "label": "Pagination",
+    "first": "First page",
+    "prev": "Previous page",
+    "next": "Next page",
+    "last": "Last page",
+    "total": "{{count}} pages",
+    "goTo": "Page {{page}}"
+  },
+  "unit": {
+    "records": "records",
+    "files": "files",
+    "entries": "entries"
+  },
+  "api": {
+    "disconnected": "Cannot reach the local service"
+  },
+  "popout": {
+    "title": "Standalone Player",
+    "hint": "Drag the window title bar to move it to any display; the position is remembered",
+    "empty": "No media source to play",
+    "close": "Close window",
+    "back": "Back to workbench",
+    "entry": "Pop out to a window",
+    "busy": "Opening…",
+    "failed": "Failed, click to retry"
+  }
+}

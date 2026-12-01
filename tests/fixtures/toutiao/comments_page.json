@@ -1,0 +1,46 @@
+{
+  "has_more": true,
+  "message": "success",
+  "data": [
+    {
+      "cell_type": 1,
+      "comment": {
+        "id": 7700000000000000001,
+        "id_str": "7700000000000000001",
+        "text": "示例一级评论",
+        "create_time": 1793329416,
+        "digg_count": 4,
+        "reply_count": 2,
+        "user_id": 1591738983525052,
+        "user_name": "示例评论者甲",
+        "user_profile_image_url": "https://example.com/avatar-1.jpg",
+        "reply_list": [
+          {
+            "id": 7700000000000000002,
+            "id_str": "7700000000000000002",
+            "content": "示例内嵌回复",
+            "create_time": 1793329500,
+            "digg_count": 1,
+            "user": {"name": "示例评论者乙", "user_id": 1591738983525053}
+          }
+        ]
+      }
+    },
+    {
+      "cell_type": 1,
+      "comment": {
+        "id": 7700000000000000003,
+        "id_str": "7700000000000000003",
+        "text": "示例一级评论二",
+        "create_time": 1793329600,
+        "digg_count": 0,
+        "reply_count": 0,
+        "user_id": 1591738983525054,
+        "user_name": "示例评论者丙",
+        "reply_list": []
+      }
+    }
+  ],
+  "offset": 2,
+  "total_number": 45
+}

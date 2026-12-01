@@ -1,0 +1,33 @@
+[
+  {
+    "template_key": "video-undefined-default",
+    "title": "合成样本：副业接单的一天",
+    "abstract": "视频卡的合成摘要。",
+    "source": "合成视频号",
+    "media_name": "合成视频号",
+    "group_id": "7700000000000000002",
+    "item_id": "7700000000000000002",
+    "id": "7700000000000000002",
+    "item_source_url": "/group/7700000000000000002/",
+    "share_url": "https://toutiao.com/group/7700000000000000002/",
+    "open_url": "http://www.toutiao.com/a7700000000000000002/",
+    "source_url": "http://www.toutiao.com/a7700000000000000002/",
+    "user_id": "80000000002",
+    "publish_time": "1770000100",
+    "create_time": "1770000100",
+    "comment_count": 5,
+    "digg_count": 20,
+    "read_count": 900,
+    "play_count": 1200,
+    "image_url": "https://img.example.com/video-cover.jpg",
+    "image_list": [
+      {
+        "url": "https://img.example.com/video-cover.jpg",
+        "origin_height": 1080
+      }
+    ],
+    "has_video": true,
+    "video_duration": 958,
+    "video_duration_str": "15:58"
+  }
+]

@@ -1,0 +1,100 @@
+[
+  {
+    "ai_disclosure_label": "Not Disclosed",
+    "ai_disclosure_level": "not_disclosed",
+    "body_html": "<p>Sample comment 1</p>\n\n",
+    "children": [
+      {
+        "ai_disclosure_label": "Not Disclosed",
+        "ai_disclosure_level": "not_disclosed",
+        "body_html": "<p>Sample comment 11</p>\n\n",
+        "children": [],
+        "created_at": "2026-10-21T09:00:00Z",
+        "id_code": "smp011",
+        "type_of": "comment",
+        "user": {
+          "name": "Sample User 11",
+          "profile_image": "https://example.com/profile.jpg",
+          "profile_image_90": "https://example.com/profile-90.jpg",
+          "user_id": 200011,
+          "username": "sample_user11"
+        }
+      },
+      {
+        "ai_disclosure_label": "Not Disclosed",
+        "ai_disclosure_level": "not_disclosed",
+        "body_html": "<p>Sample comment 12</p>\n\n",
+        "children": [
+          {
+            "ai_disclosure_label": "Not Disclosed",
+            "ai_disclosure_level": "not_disclosed",
+            "body_html": "<p>Sample comment 121</p>\n\n",
+            "children": [],
+            "created_at": "2026-10-21T09:00:00Z",
+            "id_code": "smp121",
+            "type_of": "comment",
+            "user": {
+              "name": "Sample User 121",
+              "profile_image": "https://example.com/profile.jpg",
+              "profile_image_90": "https://example.com/profile-90.jpg",
+              "user_id": 200121,
+              "username": "sample_user121"
+            }
+          }
+        ],
+        "created_at": "2026-10-21T09:00:00Z",
+        "id_code": "smp012",
+        "type_of": "comment",
+        "user": {
+          "name": "Sample User 12",
+          "profile_image": "https://example.com/profile.jpg",
+          "profile_image_90": "https://example.com/profile-90.jpg",
+          "user_id": 200012,
+          "username": "sample_user12"
+        }
+      }
+    ],
+    "created_at": "2026-10-21T09:00:00Z",
+    "id_code": "smp001",
+    "type_of": "comment",
+    "user": {
+      "name": "Sample User 1",
+      "profile_image": "https://example.com/profile.jpg",
+      "profile_image_90": "https://example.com/profile-90.jpg",
+      "user_id": 200001,
+      "username": "sample_user1"
+    }
+  },
+  {
+    "ai_disclosure_label": "Not Disclosed",
+    "ai_disclosure_level": "not_disclosed",
+    "body_html": "<p>Sample comment 2</p>\n\n",
+    "children": [],
+    "created_at": "2026-10-21T09:00:00Z",
+    "id_code": "smp002",
+    "type_of": "comment",
+    "user": {
+      "name": "Sample User 2",
+      "profile_image": "https://example.com/profile.jpg",
+      "profile_image_90": "https://example.com/profile-90.jpg",
+      "user_id": 200002,
+      "username": "sample_user2"
+    }
+  },
+  {
+    "ai_disclosure_label": "Not Disclosed",
+    "ai_disclosure_level": "not_disclosed",
+    "body_html": "<p><a href=\"https://media2.dev.to/dynamic/image/width=800/https%3A%2F%2Fexample.com%2Fsample.png\"><img src=\"https://media2.dev.to/dynamic/image/width=800/https%3A%2F%2Fexample.com%2Fsample.png\" alt=\"name a private key\" loading=\"lazy\"></a></p>\n\n",
+    "children": [],
+    "created_at": "2026-10-21T09:00:00Z",
+    "id_code": "smp003",
+    "type_of": "comment",
+    "user": {
+      "name": "Sample User 3",
+      "profile_image": "https://example.com/profile.jpg",
+      "profile_image_90": "https://example.com/profile-90.jpg",
+      "user_id": 200003,
+      "username": "sample_user3"
+    }
+  }
+]

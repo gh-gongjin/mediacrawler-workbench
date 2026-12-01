@@ -1,0 +1,164 @@
+{
+  "page": {
+    "title": "采集数据",
+    "description": "按抓取批次查看已采集的笔记，评论随笔记一起查看；原始文件可预览和下载。"
+  },
+  "runs": {
+    "title": "抓取批次",
+    "all": "全部批次",
+    "count": "共 {{value}} 个批次",
+    "untitled": "未记录关键词",
+    "legacy": "按日期",
+    "notesCount": "{{value}} 条笔记",
+    "commentsCount": "{{value}} 条评论",
+    "filesHint": "原始文件按日期保存，可能包含多个批次。"
+  },
+  "summary": {
+    "notes": "笔记",
+    "comments": "评论",
+    "files": "数据文件",
+    "latest": "最近更新",
+    "never": "暂无数据"
+  },
+  "tab": {
+    "notes": "笔记",
+    "files": "文件"
+  },
+  "filter": {
+    "allPlatforms": "全部平台",
+    "searchNotes": "搜索标题、作者、关键词或 ID",
+    "sort": "排序",
+    "sortTime": "最新",
+    "sortLikes": "点赞最多",
+    "clear": "清除筛选"
+  },
+  "table": {
+    "note": "笔记",
+    "author": "作者",
+    "likes": "点赞",
+    "comments": "评论",
+    "collected": "收藏",
+    "shares": "分享",
+    "keyword": "关键词",
+    "time": "时间",
+    "platform": "平台",
+    "actions": "操作",
+    "view": "详情",
+    "open": "打开原文",
+    "file": "文件",
+    "format": "格式",
+    "records": "记录数",
+    "size": "大小",
+    "modified": "修改时间",
+    "delete": "删除"
+  },
+  "favorite": {
+    "add": "收藏内容",
+    "remove": "取消收藏",
+    "added": "已收藏，可在收藏页的「内容」中查看",
+    "removed": "已取消收藏",
+    "failed": "收藏操作失败，请稍后重试"
+  },
+  "pagination": {
+    "total": "共 {{count}} 条",
+    "page": "第 {{page}} / {{pages}} 页",
+    "prev": "上一页",
+    "next": "下一页"
+  },
+  "empty": {
+    "title": "还没有采集数据",
+    "description": "启动一次采集后，笔记和评论会自动归整到这里。",
+    "go": "去采集",
+    "filtered": "没有匹配的记录",
+    "filteredHint": "换个关键词或清除筛选试试。",
+    "kind": {
+      "notes": "暂无笔记记录",
+      "files": "暂无数据文件"
+    },
+    "kindHint": {
+      "notes": "当前范围内还没有采集到笔记。",
+      "files": "完成一次采集后会在这里生成数据文件。"
+    }
+  },
+  "loading": "加载中…",
+  "error": {
+    "title": "数据加载失败",
+    "retry": "重试"
+  },
+  "detail": {
+    "noteTitle": "笔记详情",
+    "content": "正文",
+    "tags": "标签",
+    "metrics": "互动数据",
+    "media": "媒体",
+    "video": "视频",
+    "videoDownload": "下载视频",
+    "comments": "评论",
+    "commentsCaptured": "已采集 {{count}} 条",
+    "commentsError": "评论加载失败",
+    "commentsEmpty": "这条笔记没有采集到评论",
+    "commentsEmptyHint": "采集时开启「抓取评论」，或调高每条笔记的评论上限。",
+    "source": "来源文件",
+    "original": "打开原链接",
+    "raw": "完整字段",
+    "noContent": "（无正文）",
+    "subCount": "回复",
+    "copyId": "复制 ID",
+    "id": "ID",
+    "showCreatorPosts": "查看创作者作品",
+    "followCreator": "关注创作者",
+    "followed": "已关注",
+    "resolvingCreator": "正在读取作者…",
+    "watermark": "添加水印",
+    "refreshCover": "重新采集封面",
+    "refreshingCover": "正在重采封面…",
+    "refreshCoverHint": "只重新下载这条视频的封面，不重下整个视频",
+    "publish": "发布",
+    "dragWindow": "拖动窗口",
+    "expand": "展开全文",
+    "collapse": "收起全文",
+    "openFolder": "打开文件夹"
+  },
+  "delete": {
+    "title": "删除笔记",
+    "description": "将从本地数据文件中移除「{{title}}」，此操作不可恢复。",
+    "noTitle": "（无标题）",
+    "loading": "正在统计删除范围…",
+    "notes": "笔记",
+    "noteCount": "{{value}} 条",
+    "copies": "含 {{value}} 份历史副本，将一并删除",
+    "comments": "评论",
+    "commentCount": "{{value}} 条",
+    "commentCopies": "含 {{value}} 条历史重复记录",
+    "media": "媒体文件",
+    "noMedia": "无",
+    "files": "涉及数据文件",
+    "fileCount": "{{value}} 个",
+    "afterward": "删除后会同步更新概览、批次和文件列表。",
+    "cancel": "取消",
+    "confirm": "删除",
+    "deleting": "正在删除…",
+    "error": "删除失败，请稍后重试。",
+    "previewError": "无法获取删除范围。",
+    "retry": "重试"
+  },
+  "batchDelete": {
+    "action": "删除批次",
+    "title": "删除批次",
+    "description": "将删除「{{label}}」中的全部笔记，以及它们的评论和媒体文件。此操作不可恢复。",
+    "otherBatchComments": "含 {{value}} 条在其他批次采集的评论",
+    "confirm": "删除批次",
+    "error": "删除批次失败，请稍后重试。"
+  },
+  "file": {
+    "preview": "预览",
+    "download": "下载",
+    "previewTitle": "文件预览",
+    "previewHint": "前 {{shown}} 条，共 {{total}} 条",
+    "searchPlaceholder": "在文件中搜索…",
+    "empty": "文件中没有可预览的内容",
+    "unsupported": "该格式暂不支持页面预览，请直接下载。",
+    "error": "预览失败，请下载文件查看。",
+    "records": "{{count}} 条"
+  }
+}

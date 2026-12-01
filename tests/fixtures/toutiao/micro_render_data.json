@@ -1,0 +1,52 @@
+{
+ "sessionConfig": {
+  "groupId": "7700000000000000093",
+  "articleType": "weitoutiao"
+ },
+ "articleInfo": {
+  "gid": "7700000000000000093",
+  "bizTag": "微头条",
+  "playUrlList": null,
+  "thread": {
+   "threadBase": {
+    "threadId": 7700000000000000093,
+    "userId": 0,
+    "content": "#示例话题#\n这是微头条的正文内容，第一行是话题标签。",
+    "title": "#示例话题#\n这是微头条的正文内容，第一行是话题标签。",
+    "createTime": 1793288920,
+    "status": 4,
+    "shareUrl": "https://m.toutiao.com/w/7700000000000000093/?app=&timestamp=1793347889&use_new_style=1",
+    "threadType": 200,
+    "largeImageList": [
+     {
+      "uri": "tos-cn-i-example/9d8525cc2ad74491a783d7713e333e23",
+      "url": "https://p3-sign.toutiaoimg.com/example/large.jpg?x-expires=1801094400&x-signature=FlAWFMAVtnvqYuyNtbVaYHnFWvw%3D",
+      "width": 816,
+      "height": 1024,
+      "type": 1
+     }
+    ],
+    "thumbImageList": [
+     {
+      "uri": "tos-cn-i-example/9d8525cc2ad74491a783d7713e333e23",
+      "url": "https://p3-sign.toutiaoimg.com/example/thumb.jpg?x-expires=1801094400&x-signature=vBhg8tWgtHcd%2F%2FcAmroVLLBq3go%3D",
+      "width": 640,
+      "height": 360,
+      "type": 1
+     }
+    ],
+    "imageCount": 1,
+    "diggList": [],
+    "user": {
+     "info": {
+      "userId": 101939673001,
+      "name": "示例作者",
+      "desc": "示例作者的简介，用于测试作者字段映射。",
+      "avatarUrl": "https://p3-sign.toutiaoimg.com/user-avatar/example"
+     }
+    }
+   }
+  }
+ },
+ "commentList": null
+}

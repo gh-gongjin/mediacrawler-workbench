@@ -1,0 +1,31 @@
+{
+  "has_more": false,
+  "message": "success",
+  "data": [
+    {
+      "cell_type": 0,
+      "group_id": "7000000000000000002",
+      "item_id": "7000000000000000002",
+      "title": "示例视频标题",
+      "create_time": 1793096100,
+      "publish_time": 1793096101,
+      "video_duration": 79,
+      "has_video": true,
+      "comment_count": 5,
+      "digg_count": 8,
+      "ugc_video_cover": {"url": "https://example.com/video-cover.jpg"},
+      "thumb_image_list": [
+        {"url": "https://example.com/video-thumb.jpg"}
+      ],
+      "video_detail_info": {
+        "detail_video_large_image": {"url": "https://example.com/video-large.jpg"}
+      },
+      "user_info": {
+        "name": "示例作者",
+        "user_id": "MS4wLjABAAAAexampleauthor0000000000000000000000000000000"
+      }
+    }
+  ],
+  "next": {"max_behot_time": 0},
+  "offset": 0
+}

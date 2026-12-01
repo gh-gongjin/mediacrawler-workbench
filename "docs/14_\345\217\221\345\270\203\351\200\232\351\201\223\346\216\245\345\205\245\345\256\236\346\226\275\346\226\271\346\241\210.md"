@@ -1,0 +1,852 @@
+# 14 发布通道接入实施方案（发布中心原型基线 · 双通道版）
+
+> 状态：**v2 已确认，M1–M4 已实现（离线断言 + 前端构建通过）**；M5 收尾待推进。实施记录见 §14（M1）、§15（M2）、§16（M3 + M4）。
+> 全部改动**未提交**，都在工作区；`webui/` 已于 M4 接线，`npm --prefix webui run build` 产物已同步到 `server/api/webui`。
+> **真实环境端到端上传仍未执行**（需要用户自己的 YouTube 登录态 / Cloud 项目凭据 / B站扫码，并重启服务加载新路由）。**发布功能默认可用，按平时的方式启动服务即可，不需要任何额外参数**；只有临时想禁掉时用 `MW_PUBLISH_ENABLED=0` 或 `--no-publish`。口径见 §19.6；测试步骤见 §16.5。
+>
+> **UI 基线**：2026-11-12 23:05 `5a4a232` 的 [`docs/prototypes/publish-center.html`](prototypes/publish-center.html)（`#publishSettingsPage` / `#publishCenterPage` 两段）。
+> **代码基线**：同日 23:56 `9a57b1c`「发布页与发布设置上线」，即当前运行页面。
+>
+> **修订记录**
+>
+> | 版本 | 时间 | 变更 |
+> |---|---|---|
+> | v1 | 2026-11-13 上午 | 单通道：YouTube Data API v3 + B站创作中心投稿；用户自建 Cloud 项目 + 本机回环 OAuth |
+> | **v2（本文）** | **2026-11-13 11:23** | **用户拍板「改回双通道」**：YouTube 恢复 `studio` 浏览器自动化 + `api_v3` 两条通道，B站仍单通道。UI 基线、导航分组、2 页签结构**不变**；定时发布、全局任务队列混排、文字稿合成视频仍不做 |
+> | v2 · M1 | 2026-11-13 12:xx | 凭据 / OAuth / 浏览器常量 + 7 个授权接口 + 3 通道就绪判定（§14） |
+> | v2 · M2 | 2026-11-13 13:xx | 三条上传通道实现 + 强制读回 + 前置检查 + 发布总闸（§15）；**总闸未开，页面零变化** |
+> | v2 · M3 | 2026-11-13 14:xx | 任务队列 + `POST /publish/tasks` 等 5 个端点 + 真实发布记录 + 移除 M3 闸门（§16.1） |
+> | v2 · M4 | 2026-11-13 14:xx | 前端接线：平台多选 / 通道单选 / 确认弹窗 / 发布记录 / 授权设置卡 + 三语文案（§16.2） |
+>
+> **与 `docs/13` 的关系**：`docs/13_发布方案_YouTube自动发布.md`（同日 07:56 `5ebe0aa`）的**YouTube 双通道设计被 v2 重新吸收**——平台/通道两层抽象、Studio 有头屏外实现、能力差异表、`LinkDownloadManager` 队列范式、AGENTS.md §4 铁律均作技术参考。但其 3 页签、定时发布、全局任务队列混排、文字稿 → TTS → 合成视频**仍不恢复**，也不得据此改回导航分组或页签结构。v2 是当前唯一范围与 UI 事实源。
+
+---
+
+## 0 速览
+
+| 层 | 内容 |
+|---|---|
+| **文档/原型交付物** | 本文 v2 + 校准后的 [`docs/prototypes/publish-center.html`](prototypes/publish-center.html)（发布设置双通道状态、发布页通道单选、确认弹窗与记录回显通道） |
+| **M1 已交付** | `credentials.py` / `oauth.py` / `browser_args.py` + 7 个授权接口 + 3 通道就绪判定（§14） |
+| **M2 已交付** | `channels/` 包（统一契约 + 三条通道实现）+ 强制读回 + 前置检查 + 发布总闸；发布测试 32 → **68 个**（§15） |
+| **M3 已交付** | `manager.py` + `publish_tasks.json` + 5 个任务端点 + `works.py` 的 `done` 接真实记录 + M3 闸门移除（§16.1） |
+| **M4 已交付** | 发布页多选/通道/确认弹窗/记录、发布设置授权卡、`lib/api.ts` / `hooks/usePublish.ts` / `types/publish.ts`、三语 `publish.json`；构建通过（§16.2） |
+| **后续交付物** | M5 收尾：真实环境端到端验收、总闸常开、守卫与构建复跑 |
+| **进度** | M1–M4 代码完成，发布测试 **44 passed**（总闸相关四组）；**发布功能默认开启**，按平时方式启动 `implemented_channels` 即为 3 |
+| **命令** | `./.venv/Scripts/python.exe -m pytest tests/test_publish_*.py -q`；`./.venv/Scripts/python.exe -m pytest tests/ -q`；`npm --prefix webui run build`（产物写 `server/api/webui`）；无头 Chrome 逐视图截图核对 |
+| **陷阱** | 见 §11；最要紧的四条：loopback 回调不能挂 `/api`、Studio 必须有头屏外且启动参数只定义一处、Studio 无法结构化读回可见性、OAuth verification 与 compliance audit 是两件事 |
+| **不变量** | 见 §12 |
+
+---
+
+## 1 范围
+
+### 1.1 本期做
+
+| 项 | 内容 |
+|---|---|
+| 平台 | **YouTube + 哔哩哔哩**；抖音 / 小红书 / 微信视频号保持「暂未开放」（原型 `pc-offline` 区） |
+| 通道 | YouTube **两条**：`studio`（Studio 浏览器自动化，复用采集登录态）+ `api_v3`（Data API v3，用户自建 Cloud 项目 OAuth）；B站创作中心投稿单通道，落**草稿箱**。共 3 条通道，**M2 代码已全部落地**，但真实 E2E 验收未做，总闸关闭时 `implemented_channels` 仍为 0 |
+| 授权 | 发布设置页 YouTube 卡内并列显示两条通道状态：Studio「已登录 / 未登录」+ API v3「已授权 / 未授权」（Cloud 项目、scope、令牌、配额、重新授权、撤销）；B站投稿凭据卡（SESSDATA + `bili_jct` / 扫码 / 粘 Cookie） |
+| 发布页 | 两页签（待发布 / 发布记录）、平台多选、**YouTube 通道单选**、确认弹窗显示所选通道、发布进行中与结束态、真实发布记录与筛选 |
+| 高级选项 | 转码 H.264/AAC 解禁；双语字幕上传**仅 `api_v3` 通道**可用，选 Studio 时禁用并说明原因 |
+| 凭据归属 | `api_v3`：用户自建 Google Cloud 项目，本机填 `client_id` / `client_secret`，loopback 回环授权，`refresh_token` 只落 `.runtime/publish_credentials.json`；`studio`：**不新增凭据**，只读 `.runtime/platform_auth.json` 的 `yt` Cookie |
+
+### 1.2 本期不做
+
+- **定时发布**：原型 `pc-switch-row.disabled` 明写「后续版本开放」，保持禁用，不接 `auto_tracking`。两条通道都不做。
+- Studio 通道的自定义封面、播放列表、字幕轨、定时字段：`docs/13:345` 能力表里 Studio 侧的 ✗ 维持 ✗，不因为「UI 上能看到」就承诺实现。
+- 文字稿 → TTS → 合成视频（`docs/13` 的 ③B / `compose.py`）；`libass` 实测因此本期不需要。
+- 全局任务队列混排：原型把发布记录放在**发布页内的页签**，不改 `nav.ts` / `NavRail` / `TasksPage`。
+- 素材库「发布」入口、发布完成后回写素材库状态、第二平台之后的扩展。
+- 可见性放开：默认 YouTube 私密 / B站草稿，公开需用户到平台手动操作（原型已定，同时规避 reused content 风险）。
+- **通道自动 failover**：一条通道失败只提示「切换通道重试」，绝不自动改用另一条重传（会产生重复作品）。
+
+---
+
+## 2 现状与差距（已核对代码）
+
+| 位置 | 原型目标 | 代码现状（文件:行） |
+|---|---|---|
+| 发布设置 · YouTube | 两条通道并列状态：Studio 登录态 / API v3 OAuth（账号、scope、令牌、配额、重新授权、撤销） | `PublishSettingsPage.tsx:42-129` 只读 `PlatformCard`：`auth.note` + `channel.reason` +「去平台配置」 |
+| 发布设置 · B站 | 扫码登录、SESSDATA、`bili_jct`、默认分区、草稿箱、重新扫码 / 粘 Cookie | 复用 `platform_auth` 采集凭证，只读，无 `bili_jct` 独立存储 |
+| 通道就绪 | 授权后 `ready=True`，`implemented_channels=3`，`channels[]` 逐条下发 | **M1 已改**：`channel_readiness()` 三层「实现 → 授权 → 阻断」；**M2 已改**：`implemented` 由 `channels.is_implemented()` 动态求值（代码注册 + 真实 E2E 总闸），`registry.py` 不再各写一份 `False` 字面量。当前总闸关闭仍 `implemented_channels=0`，闸门放行后即 3 |
+| 发布页 · 平台 | YouTube + B站可勾选多选，抖音 / 小红书置灰 | `PublishPage.tsx:137-140` `handlePlatformClick` 对 ready 直接 return，其余弹 toast，无选中态 |
+| 发布页 · 通道 | 选 YouTube 后出现通道单选区，联动字幕开关与确认弹窗 | 无此区域；平台卡写死 `<span class="pc-tag">API</span>` |
+| 发布页 · 提交 | 「发布到 2 个平台」→ 确认弹窗 → 进行中 / 结束态 | `:113 canPublish` 恒 false，`:657-665` 按钮 disabled，`:142-145` 只弹 toast |
+| 发布记录 | 3 条记录 + 全部 / 进行中 / 已完成 / 失败，每行显示「YouTube · Studio / API v3」 | `:681-712` 固定空态，无请求；`works.py:373-388` `done` 恒 0、`filter=done` 恒 `[]` |
+| 后端接口 | 授权、发起、查询、重试、撤销、Studio 登录态 | `routers/publish.py` 只有 3 个 GET（platforms / works / thumb），`services/publish/` 只有 `base.py` `registry.py` `works.py` `__init__.py` |
+| 导航 | 独立「发布」（内容组）与「发布设置」（系统组） | `nav.ts:13,18` 已有 `publish` / `publish-settings`，`App.tsx:356,367` 已挂载 → **无需改动** |
+
+---
+
+## 3 架构
+
+### 3.1 凭据分三处来源（Studio 是明确例外）
+
+| | 采集登录 | Studio 通道 | API v3 通道 | B站投稿 |
+|---|---|---|---|---|
+| 存储 | `.runtime/platform_auth.json`（`platform_auth.py:44,128`） | **无独立存储**，只读同一份 `yt` Cookie | **新增** `.runtime/publish_credentials.json` | 同 `publish_credentials.json` |
+| 内容 | Cookie 文本 / 扫码 profile 快照 | `platform_auth.get_cookies('yt', account_id)`（`:804`） | `client_id` / `client_secret` / `refresh_token` / `access_token` / `expiry` / `scope` / `account_name` | `SESSDATA` / `bili_jct` / `DedeUserID` / `checked_at` |
+| 谁用 | 采集、取数、解析 | 仅 Studio 发布通道 | 仅 API v3 发布通道 | 仅 B站投稿 |
+| 入口 | 平台配置页 | 平台配置页（沿用） | 发布设置页 | 发布设置页 |
+
+原型 `:1131` / `:1199` 明写「发布授权与采集登录分开管理」，`api_v3` 与 B站投稿遵守这条：**不得把 OAuth token 塞进 `platform_auth.json` 的 `cookies` 字段**，也不得让「去平台配置」按钮冒充 OAuth 入口。**Studio 通道是唯一例外**——它本来就复用采集登录态，这是「零配置」好处的来源，但必须只读：不写回、不改采集账号轮换游标（AGENTS.md §4：`pick_account_for_run()` 是采集语义，取数/发布只读 `default_account_id`）。
+
+### 3.2 通道就绪判定（改造 `channel_readiness`）
+
+现状 `implemented` 一个字段兼表「代码没写」和「不可用」，导致 `test_publish_registry.py:81` 断言「凭证齐全也不 ready」。改造后按**通道**判定：
+
+```
+channel.implemented         = 通道代码已落地（静态，registry.py 的规格）
+channel.credential_source   = 'platform_auth:yt' | 'publish_credentials:youtube' | 'publish_credentials:bilibili'
+channel.authorized          = 按 credential_source 取对应校验结果
+channel.ready               = implemented AND authorized AND 无阻断错误
+channel.capabilities        = {resumable, captions, custom_thumb, playlist, scheduled, zero_config}
+channel.reason              = 未实现 → "通道尚未接入"；未授权 → "尚未授权，去发布设置授权"；
+                             凭据失效 → "refresh_token 已失效，请重新授权"（Studio → "请到平台配置重新登录"；B站 → "请重新扫码"）
+platform.publish_ready      = 至少有一条 ready 通道（YouTube 两条任一就绪即可）
+implemented_channels       = 已落地通道数（3）
+```
+
+- Studio 的 `authorized` **不新写一份判据**：复用 `login_probe.LOGIN_COOKIE_NAMES['yt']`（`SAPISID` / `__Secure-3PAPISID` / `LOGIN_INFO`），按 AGENTS.md §4「只看 `context.cookies()` 的 cookie 名精确比对」；不读 `document.cookie.includes('sessionid')`、不先信 `localStorage.HasUserLogin`。
+- 平台/通道清单仍由 `registry.list_platforms()` 下发，前端不写死平台与通道。
+- **默认通道**：发布页默认选第一条 ready，顺序 `studio → api_v3`（零配置优先，与 `docs/13:478`「Studio 是推荐路径」一致）；用户可手动切换，切换只影响该次发布。
+
+### 3.3 任务模型
+
+状态机：`queued → preparing → uploading → verifying → succeeded`，任意阶段可转 `failed` / `canceled`；单并发；一次多平台拆成 N 条任务（某平台失败不影响其它平台、便于按平台重试）；**同一作品对 YouTube 只生成一条任务**（通道单选，不是两条）；`file_hash` 幂等键含 `platform + channel`，避免切通道后被误判重复；重启时把残留 `queued` / `uploading` 收编为 `failed` 或按会话续传。范式照 `server/api/services/link_download.py:747` 的 `LinkDownloadManager`，落 `paths.RUNTIME_DIR`。
+
+### 3.4 读回而非假设（Studio 是最大风险点）
+
+任务表同时存 `requested_visibility` 与 `actual_visibility`、`platform_item_id`、`platform_url`。
+
+- `api_v3`：读回 `status.privacyStatus` 与 `id`（结构化，可靠）。
+- B站：读回草稿 aid。
+- **`studio`：没有结构化接口**。方案是在上传完成后于 Studio 视频列表页读该条的状态标签（私密 / 公开）与作品链接；解析失败一律写 `actual_visibility = "unknown"` 并给黄色警示，**不许默认成功、不许静默显示成功**。这是双通道相对单通道新增的最大工程风险，M2 必须专门验收。
+- 三者不一致（如被强制私有、读回 unknown）都给黄色警示。
+
+---
+
+## 4 文件级清单
+
+### 4.1 新增（所有 `.py` 必须带 `tools/file_header_manager.py` 要求的版权头）
+
+| 路径 | 职责 |
+|---|---|
+| `server/api/services/publish/credentials.py` | API v3 / B站发布凭据读写、掩码、校验、token 刷新、撤销 |
+| `server/api/services/publish/oauth.py` | loopback HTTP server、PKCE / state、授权 URL、code 换 token |
+| `server/api/services/publish/manager.py` | 队列、任务持久化、幂等、重启收编、并发 |
+| `server/api/services/publish/browser_args.py` | **发布侧唯一一份有头屏外启动常量** `PUBLISH_HEADFUL_ARGS`（`--window-position=-32000,-32000` 等），YouTube Studio 与 B站投稿共用；与 `_DOUYIN_HEADFUL_ARGS` 独立 |
+| `server/api/services/publish/channels/youtube_studio.py` | Studio 浏览器自动化上传、Cookie 注入、可见性读回 |
+| `server/api/services/publish/channels/youtube_api.py` | resumable 上传、读回、配额、前置检查 |
+| `server/api/services/publish/channels/bilibili_studio.py` | 投稿上传 + 提交草稿 |
+| `tests/test_publish_credentials.py` | 凭据隔离、撤销清空、刷新失败不覆盖 |
+| `tests/test_publish_oauth.py` | loopback 端口 / state / PKCE / 回调 |
+| `tests/test_publish_tasks.py` | 拆单、幂等含通道、重启收编、取消重试 |
+| `tests/test_publish_provider_api.py` | resumable 分块与读回（httpx mock） |
+| `tests/test_publish_provider_studio.py` | Studio 上传流程与 `unknown` 读回（mock page） |
+| `tests/test_publish_browser_headful.py` | AGENTS.md §4 机械守卫，见 §10 |
+
+### 4.2 修改
+
+| 路径 | 动作 |
+|---|---|
+| `server/api/services/publish/base.py` | `auth_snapshot` / `auth_label` / `auth_note` 从「Cookie 登录」语义扩展为「授权或登录」；`channel_readiness` 按 §3.2 重写 |
+| `server/api/services/publish/registry.py` | 新增 `studio` ChannelSpec（共 3 条），逐条带 `capabilities` / `credential_source`；`implemented` 在对应实现落地后置 True；`unavailable_reason` 改授权引导；`_auth_index()` 按 `credential_source` 分别读 `platform_auth` 与 `credentials.py`；`NOTES` 同步 |
+| `server/api/services/publish/works.py` | `:373-388` `done` 计数与 `filter=done` 接真实发布记录 |
+| `server/api/routers/publish.py` | 追加 §5 的接口；router 已在 `main.py:153` 注册，**不必改 `main.py` / `routers/__init__.py`** |
+| `server/api/schemas/publish.py` | 新增授权、任务、发起发布、记录请求 / 响应模型（沿用现有 `BaseModel` + 中文 docstring 风格） |
+| `webui/src/lib/api.ts` | `publishApi`（`:502-510`）加授权、Studio 状态与任务方法 |
+| `webui/src/hooks/usePublish.ts` | 加 `usePublishAuth` / `usePublishTasks`（轮询） |
+| `webui/src/types/publish.ts` | 加 `PublishChannel` / `PublishAuthStatus` / `PublishTask` / `PublishRequest` |
+| `webui/src/components/publish/PublishSettingsPage.tsx` | 只读 `PlatformCard` → 双通道状态卡（Studio 行 + API v3 授权卡含配额条、重新授权、撤销、Cloud 项目凭据输入；B站扫码 / 粘 Cookie） |
+| `webui/src/components/publish/PublishPage.tsx` | 多选、**通道单选**、POST、确认弹窗带通道、进行中 / 结束态、输出固定文案、字幕开关按通道禁用 |
+| `webui/src/i18n/locales/{zh-CN,en-US,ko-KR}/publish.json` | 增补通道文案；`records.hint` 按原型 `:1398` 为「与下载、转写共用同一条任务队列」 |
+| `tests/test_publish_registry.py` | 见 §10 |
+| `apple_client/scripts/build_macos_dmg.sh` / `windows_desktop/scripts/build_sidecar.ps1` | **不改**：整目录拷贝 `server/`，新增模块自动带入与加固；仅当引入新第三方依赖才改 uv 依赖声明（httpx / playwright 已存在，预计不需要） |
+
+---
+
+## 5 API 契约
+
+| 端点 | 方法 | 请求 → 响应 | 说明 |
+|---|---|---|---|
+| `/api/publish/platforms` | GET | → 现有结构 + `channels[]`，每条含 `code` / `label` / `capabilities` / `credential_source` / `authorized` / `ready` / `reason` / `quota` / `account_name` | 前端不写死平台与通道 |
+| `/api/publish/auth/status` | GET | → `{youtube:{studio:{...}, api_v3:{...}}, bilibili:{...}}`，凭据只回掩码 | 发布设置页与发布页共用 |
+| `/api/publish/auth/youtube/studio/status` | GET | → `{authorized, account_name, checked_at, reason}` | 只读 `platform_auth`，不写任何文件 |
+| `/api/publish/auth/youtube/client` | POST | `{client_id, client_secret}` → `{ok, masked_client_id}` | 只写本机 `.runtime/`，不回显 secret |
+| `/api/publish/auth/youtube/start` | POST | → `{auth_url, state, expires_at}` | 起本机临时 loopback server 并打开系统浏览器 |
+| `http://127.0.0.1:<随机端口>/callback` | GET | `code` + `state` → 换 token 后自动关页 | **不在 `/api` 下**，见 §11 陷阱 1 |
+| `/api/publish/auth/youtube/revoke` | POST | → `{ok}` | 删除本机 `refresh_token`；**不撤销 Studio 通道** |
+| `/api/publish/auth/bilibili/save` | POST | `{cookies}` 或扫码会话 → 校验结果 | 必须同时含 `SESSDATA` 与 `bili_jct` |
+| `/api/publish/tasks` | POST | `{work_id, platforms[], channels:{youtube:'studio'\|'api_v3'}, title, desc, tags, options}` → `task_ids[]` | 一次多平台拆 N 条；校验通道 ready、文件本地就绪、时长、幂等 |
+| `/api/publish/tasks` | GET | `?status=` → 任务列表（含 `channel` 与 `channel_label`） | 发布记录页签 |
+| `/api/publish/tasks/{id}/retry` `/cancel` | POST | → 任务 | 复用范式；重试**沿用原通道**，不自动切换 |
+
+错误统一走 `PublishError` → `HTTPException(detail={"message","detail"})`（`routers/publish.py:53-62` 现有口径）。
+
+---
+
+## 6 数据模型
+
+`publish_credentials.json`（`.runtime/`，`version: 1`）——**Studio 通道在此文件不存任何字段**
+
+| 字段 | 说明 |
+|---|---|
+| `youtube.client_id` / `client_secret` | 用户自建 Cloud 项目的 OAuth 客户端（桌面应用类型），仅 `api_v3` 用 |
+| `youtube.refresh_token` / `access_token` / `expiry` | 令牌；撤销时只删 `refresh_token` 与 `access_token` |
+| `youtube.scope` / `account_name` / `channel_id` | 授权范围与展示信息 |
+| `youtube.quota_used` / `quota_reset_at` | 当日已用上传次数与太平洋时间重置点（仅 `api_v3`） |
+| `bilibili.sessdata` / `bili_jct` / `dede_user_id` / `checked_at` | 投稿凭据，`bili_jct` 缺失即判不可用 |
+
+`publish_tasks.json`（`.runtime/`）：`id` / `platform` / **`channel`** / `channel_label` / `capability_snapshot` / `work_id` / `file_path` / `file_hash` / `title` / `description` / `tags` / `platform_fields` / `requested_visibility` / `actual_visibility`（允许 `unknown`）/ `platform_item_id` / `platform_url` / `status` / `progress` / `error` / `retry_count` / `created_at` / `finished_at` / `upload_session_uri`（仅 `api_v3` 断点续传）。字段名保持平台无关。
+
+---
+
+## 7 OAuth loopback（仅 `api_v3` 通道）
+
+1. 发布设置 →「重新授权」→ 首次需填 `client_id` / `client_secret`（原型 `oauthModal` 已补该输入区）；说明引导：Google Cloud Console 启用 YouTube Data API v3 → 建 OAuth 客户端（桌面应用）→ 添加回环重定向 → 填回本机。
+2. 后端起 `127.0.0.1` 随机端口临时 HTTP server，生成 `state` + PKCE `code_verifier`，拼授权 URL（`access_type=offline`、`prompt=consent`），用系统浏览器打开。
+3. 回调校验 `state` → `code` 换 `access_token` / `refresh_token` → 落盘 → 关页 → 前端 `invalidateQueries` 刷新状态。
+4. `access_token` 约 1 小时过期，每次上传前用 `refresh_token` 换；刷新失败标「需重新授权」，**不覆盖已存 refresh_token**。
+5. 撤销 = 删除本机令牌（不调 Google revoke 也可，原型写「已上传的视频不受影响」）；**撤销只让 `api_v3` 不可用，Studio 通道仍在**。
+
+**scope**：`youtube.upload`（上传）+ `youtube.force-ssl`（字幕 / 播放列表，原型 `:1149` 与 `:1622` 已写）。两者都是受限 scope。
+
+**两个不同的审核状态，别混为一谈**：
+
+| 状态 | 影响 | 用户动作 |
+|---|---|---|
+| OAuth 同意屏 `Testing` → `Production` | Testing 下 refresh_token **7 天过期** | 自建项目在 Console 点「发布应用」即可让令牌持久，**不需要通过验证**（用户自行点过「Google 未验证此应用」警告） |
+| OAuth 应用验证 + YouTube API 合规审计 | 决定能否上传**公开**视频、能否提配额 | 需提交审核（数周，可能含 CASA）；本期默认私密，不阻塞 |
+
+`client_secret` 由用户自己填、只落本机，避免运营侧统一内置凭据带来的分发与配额归属问题；桌面端不做「不保存 Google 密码」之外的额外承诺。
+
+### 7.1 Studio 通道不需要上述任何一步
+
+`studio` 只依赖 `platform_auth` 的 `yt` 登录态；用户若已在平台配置页粘过 Cookie，发布设置里该通道直接显示「已登录」。这就是 `docs/13:478` 说的「零配置」，也是双通道相对单通道唯一无法被 API 侧替代的价值。
+
+---
+
+## 8 上传实现
+
+### 8.1 YouTube Data API v3（`api_v3`，httpx 直连，不引 `google-api-python-client`）
+
+- 开会话：`POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status`，带 `X-Upload-Content-Type` / `X-Upload-Content-Length`，从 `Location` 拿 session URI。
+- 分块 `PUT`（5MB 粒度，按 256KB 倍数对齐），`308` 继续、断点用空 `PUT` + `Content-Range: bytes */total` 查询已收字节。
+- 元数据：`status.privacyStatus` 显式写 `private`；`snippet.title/description/tags/categoryId` 来自表单。
+- 读回 `id` 与 `status.privacyStatus` 写 `platform_item_id` / `actual_visibility`。
+- **前置检查**：时长 > 15 分钟且账号未手机验证 → 提交前报错并给「去 YouTube Studio 完成手机验证」指引。
+- **配额（2026-06 起）**：`videos.insert` 属独立 **Video Uploads** 桶，**100 次/天、1 unit/次**；老资料「1600 units / 10,000 units 池」已过期。原型里的「5 / 6 条 · 10,000 units」已校准为 `18 / 100 条 · Video Uploads 独立桶`。配额是**项目级**，多用户自建项目各自计算；另有**频道级**每日上传上限，与项目配额独立，Studio 通道同样会撞。
+- 双语字幕：`captions.insert`（400 units，走通用桶），转码复用 `video_compose`。
+
+### 8.2 YouTube Studio 浏览器自动化（`studio`）
+
+**AGENTS.md §4 铁律在本期生效，不再是「若将来」**：
+
+- 启动参数**只定义一份** `PUBLISH_HEADFUL_ARGS`（`browser_args.py`），YouTube Studio 与 B站投稿共用；**不复制字面量**，也**不与** `_DOUYIN_HEADFUL_ARGS` 合并（窗口尺寸与用途不同，`docs/13:299`）。
+- 用 `launch_persistent_context(headless=False, args=PUBLISH_HEADFUL_ARGS)` 直接控。**不用** `BrowserLauncher.launch_browser(headless=False)`：它在有头分支追加 `--start-maximized`，窗口会真的弹到屏幕上（`browser_launcher.py:149-153`）。
+- 登录态从 `platform_auth.get_cookies("yt", account_id)` 取并注入 persistent context，且**开页之前**注入（否则第一个请求是匿名的）。注入失败只记 warning，不许把发布带崩。取数 profile 跟随默认账号，不调用会写轮换游标的 `pick_account_for_run()`。
+- 报错文案不许猜原因：超时或空结果先读现场（`page.title()`、目标请求条数、HTTP 状态），再决定说「被判成自动化」还是「触发安全验证」。
+- 机械守卫见 §10。
+
+流程：打开 Studio 上传页 → 选择本地文件 → 填标题 / 描述 / 标签 → 可见性选**私密** → 区分「保存草稿」与「发布」两个动作，确认最终落点 → 到视频列表页读回状态标签与作品链接 → 写 `actual_visibility`（解析失败写 `unknown`）。
+
+**已知局限（必须在 UI 如实告知）**：大文件不能断点续传，失败整体重传（`docs/13:312`、`:259`）；Studio UI 改版可能需要跟进选择器；可能撞验证码，需要人工过一次。本期不实现自定义封面 / 播放列表 / 字幕轨。
+
+**合规**：仅用于用户自己频道的自有内容上传，代码里不做规避检测的功能；官方对 Data API 自动化态度明确，浏览器自动化在 ToS 上更灰，发布页保留「我确认拥有该素材的发布权」勾选与 reused content 警示。
+
+### 8.3 B站创作中心投稿
+
+- 凭据必须同时含 `SESSDATA` 与 `bili_jct`；只有 `SESSDATA` 时 `auth.status` 判「凭证不完整」，提示重新扫码（现有 `settings.biliJct` 文案口径）。
+- 流程：上传分片 → 提交草稿（分区等 `platform_fields`）→ 读回 aid / 草稿状态。
+- 属逆向 Web 接口，平台改版风险高：失败文案要区分「凭据失效 → 重新扫码」「接口变更 → 待适配」，不许一律提示「等冷却」。
+- 若实现时走浏览器，必须与 Studio 共用 `PUBLISH_HEADFUL_ARGS`，不得另起一份常量。
+
+---
+
+## 9 分阶段与验收
+
+| 阶段 | 内容 | 验收标志 |
+|---|---|---|
+| **M1 凭据与授权 ✅ 已完成 2026-11-13** | `credentials.py` + `oauth.py` + `browser_args.py` + 授权/Studio 状态接口 + `base.py` / `registry.py` 判定改造（3 通道） | 发布设置能完成一次 API v3 授权与撤销；撤销后 `refresh_token` 被清除但 Studio 仍显示已登录；`GET /platforms` 返回 3 条通道各自的 `authorized` / `capabilities` / `credential_source`。后端链路已达成；**前端 UI 要到 M4 才接线**，所以「发布设置能完成一次授权」目前指接口层，见 §14 |
+| **M2 上传实现 ✅ 代码已完成 2026-11-13** | `channels/` 包（统一契约 + `youtube_studio.py` / `youtube_api.py` / `bilibili_studio.py`）+ 强制读回 + 前置检查 + 发布总闸 | **离线部分已达成**：68 个发布测试全绿、10/10 变异被杀死、本机 HTTP server 真跑分块/断点/读回、Studio DOM 流程与 `unknown` 读回全覆盖。**真实 10 秒视频传私密未执行**（需用户凭据），因此 `PUBLISH_ENABLED` 保持 `False`、`implemented_channels` 仍为 0；验收动作见 §15.5 |
+| **M3 任务与记录** | `manager.py` + `publish_tasks.json` + 任务接口 + `works.py` 接真实 `done` | 一次选两个平台生成**两条**任务（YouTube 只一条，带 `channel`）；切通道后同一文件不被幂等误拦；重启服务后任务不丢；发布记录按状态筛选并显示通道 |
+| **M4 前端接线** | 发布设置双通道状态卡、发布页通道单选 / 多选 / 提交 / 弹窗 / 进行态 / 记录、字幕开关联动、i18n 三语 | 与 `publish-center.html` 的 `#publishSettingsPage` / `#publishCenterPage` 逐项对齐；切到 Studio 时字幕开关禁用且有页面内说明（不只 toast）；刷新页面状态一致 |
+| **M5 守卫与测试** | 改旧断言、补新测试（含 §4 机械守卫）、跑全量与构建 | §10 全绿；`npm --prefix webui run build` 通过且产物同步 `server/api/webui`；无头 Chrome 逐视图截图核对 |
+
+---
+
+## 10 必须同步修改的守卫与命令
+
+`tests/test_publish_registry.py` 里以下断言会随 `implemented=True` / 3 通道 / 真实记录变红，**必须同批改**，不能删测试了事。
+
+> **M1 状态**：编号 `studio` / `api_v3` / `bili_studio` 三条通道、`credential_source` 逐条断言、新端点注册断言已在 M1 同批改完（32 个发布测试全绿）。
+>
+> **M2 状态（68 个发布测试全绿）**：`implemented_channels == 3` 已在 `test_publish_channels.py::test_gate_open_reaches_three_implemented_but_m3_still_blocks` 的**总闸开启态**里断言，同时默认态仍断言 `== 0`，两种状态都被守卫覆盖；`done` 计数两条**仍待 M3**（真实发布记录没落地）。`test_publish_browser_headful.py` 已补到 8 条：新增「Studio / B站引用同一常量对象」「每条浏览器启动路径都传共用 args」「headless 一律用 `PUBLISH_HEADFUL` 常量」三条 AST 守卫。
+
+| 行 | 现状断言 | 改法 |
+|---|---|---|
+| `:95-98` | `publish_ready is False`、`ready is False`、reason 含「尚未接入」 | 改为「未授权时 false 且给授权引导」+ 新增「已授权且实现存在时 true」；按通道逐条断言 |
+| `:100` | `implemented_channels == 0` | **M2 已处理**：默认态保持 `== 0`（总闸关闭），另在「总闸开启态」测试里断言 `== 3`；不准只删默认态断言 |
+| `:101` | `notice` 非空 | 改为「无任何就绪通道时给出提示」的场景化断言 |
+| `:203` / `:221` | `done: 0`、`filter=done → []` | 接真实发布记录后按 fixture 重写 |
+| `:258-267` | 只断言两个 GET 200，新增 POST 不会挂 | 保持，并补新端点注册断言 |
+
+新增 `tests/test_publish_browser_headful.py`（`docs/13:305-309` 四条，AGENTS.md §4 强制）：
+
+1. `headless=True` 不出现在 `services/publish/` 任何代码里；
+2. `PUBLISH_HEADFUL_ARGS` 只定义一处（全模块检索字面量 `--window-position` 出现次数为 1）；
+3. 窗口位置参数存在（`-32000,-32000`），且 Studio / B站两条路径引用同一常量对象；
+4. 与 `_DOUYIN_HEADFUL_ARGS` 不是同一对象，且 `BrowserLauncher.launch_browser` 未在发布模块被调用。
+
+其余新增测试：`test_publish_credentials.py`（凭据隔离 / 撤销只清 API 侧 / 刷新失败不覆盖）、`test_publish_oauth.py`（state / PKCE / 回调端口）、`test_publish_tasks.py`（拆单 / 幂等含通道 / 重启收编，**M3**）、`test_publish_provider_api.py` / `test_publish_provider_studio.py` / `test_publish_provider_bilibili.py` / `test_publish_channels.py`（**M2 已落，详见 §15.3**）。
+
+```bash
+./.venv/Scripts/python.exe -m pytest tests/test_publish_registry.py -q
+./.venv/Scripts/python.exe -m pytest tests/ -q
+npm --prefix webui run build
+```
+
+全量 pytest 失败数不得高于实施前基线；三语 `publish.json` 键集合一致目前**没有自动化 parity 测试**，需人工核对。
+
+---
+
+## 11 陷阱与风险
+
+1. **loopback 回调不能挂在 `/api/*`**：`main.py:167-202` 的 `lan_local_token_middleware` 对 `/api/*` 要求 `X-Local-Token`，系统浏览器回调不带该头。必须由独立临时 HTTP server 监听 `127.0.0.1:<随机端口>/callback`。
+2. **verification 与 compliance audit 是两件事**：官方 `videos.insert` reference 写「从未经身份验证的 API 项目上传的视频不受限于私享观看模式」，而 2026 年多方资料写「未通过 YouTube 合规审计的项目上传被强制 private 且不可申诉」——前者说 OAuth 验证状态，后者说 API 合规审计，不能当成同一句自相矛盾。→ 一律读回 `status.privacyStatus`，用 `requested/actual` 双字段展示，不假设、不静默成功。Studio 通道是绕开这把锁的唯一自动化途径，但本期默认私密，价值留到放开公开时兑现。
+3. **Testing 状态 refresh_token 7 天过期**，但解法是把同意屏**发布到 Production**，不必通过 OAuth 验证；通过验证是公开上传 / 受限 scope 的另一步。UI 提示要按这个口径，别把用户吓退。
+4. **Studio 无法结构化读回可见性**：只能从 Studio 列表页 DOM 读状态标签，解析失败写 `unknown` 并警示，不能默认成功。这是与「请求成功 ≠ 发布成功」不变量张力最大的一处。
+5. **AGENTS.md §4 铁律本期生效**：有头 + 屏外 `-32000,-32000`、启动参数只定义一份、Cookie 名精确比对、新增机械守卫测试（§10）。安装包不含模型权重（§3）、mac 打包仍走 `build_macos_dmg.sh` 的 `harden_app_bundle.py`（§1）。
+6. **Studio 大文件无断点续传**：失败整体重传，且可能已在平台留下一条重复作品；任务幂等键必须含 `channel`，且**禁止通道自动 failover**。
+7. **B站没有官方开放投稿 API**，创作中心提交属逆向接口，易随改版失效；`bili_jct` 缺失提示重新扫码，不要提示「等冷却」。
+8. **凭据是明文 JSON**：`.runtime/` 同目录其它 store 也是明文，本期沿用该口径（不擅自引入新加密方案）；`client_secret` / `refresh_token` / 注入的 Cookie 不得进日志、不得回显到前端、不得写入 `server/api/webui` 构建产物。
+9. **新增 `.py` 必须带版权头**（`.pre-commit-config.yaml` 的 `check-file-headers`）；新增第三方 Python 依赖要改 uv 依赖声明（本期用已有 httpx / playwright，预计不需要）。
+10. **视觉验证盲区**：无头 Chrome 用全新 profile 打开页面会被全屏登录页拦截（2026-11-13 日志已记录），原型与实现对齐需在用户已登录会话里刷新目视确认，不能只凭构建通过下结论。
+11. **reused content**：采集来的内容搬运发布可能被 YouTube 限制变现，默认私密 + 发布权确认勾选 + 选公开时警示，三者都不能省；浏览器自动化仅用于用户自己频道的自有内容，不做规避检测。
+12. **双通道带来的 UI 一致性风险**：撤销 API 授权不能让整个 YouTube 平台从发布页消失；平台级 `publish_ready` 必须是「任一通道 ready」，不是「全部 ready」。
+
+---
+
+## 12 不变量
+
+- 发布授权 ≠ 采集登录：`api_v3` 与 B站投稿凭据独立 store、独立页面入口；**`studio` 是唯一例外，只读复用采集 Cookie，不写回**。
+- 一次发布对同一平台只走一条通道；重试沿用原通道，不自动切换、不自动 failover。
+- 请求成功 ≠ 发布成功：`actual_visibility` 必须由平台读回；Studio 的 `unknown` 不算成功。
+- 平台与通道清单由后端下发，前端不写死平台与通道码。
+- `implemented` 只表「通道代码已落地」，可用性由 `authorized` 与凭据校验共同决定；`platform.publish_ready` = 任一通道 ready。
+- Studio 通道必须有头 + 屏外、启动参数全发布侧只定义一份、登录态按 cookie 名精确比对。
+- UI 以 2026-11-12 23:05 原型为准：2 页签 + 独立发布设置 + 通道选择区，导航分组与页签结构不动。
+- 本期不做定时发布、不做文字稿合成视频、不做全局任务队列混排、不做 Studio 的封面/播放列表/字幕能力。
+- **真实环境端到端验收通过前，`channels.PUBLISH_ENABLED` 保持 `False`**：离线断言全绿不等于真的往用户频道传过一条视频；总闸打开与 M3 闸门移除是两处独立动作。
+- 每次增量后：离线断言 → 源码改动 → 变异点核对 → 全量回归 → 真实环境端到端验证，全绿才推进。
+
+---
+
+## 13 剩余待确认（不阻塞开工）
+
+> **M2 已按建议落地的决策**：#1 默认 `studio`（`registry.py` 顺序即优先级）、#3 Studio 带 session URI 直接拒绝并提示改用 `api_v3`（不留阈值）、#8 视频成功 + 字幕失败给黄色警示不整条判失败（`youtube_api.py`）。若与实际期望不同，可一句话回退。
+
+1. ✅ 默认通道是否确认为 `studio`（M2 已按「零配置优先」实现）。
+2. Studio 通道读回 `unknown` 时，发布记录标「已完成但需人工确认」还是「待确认」，以及是否允许重试读回 —— **M2 已定数据语义**（`actual_visibility=unknown` + warning + `verified=False`），**UI 文案与重试读回待 M3/M4**。
+3. ✅ 大文件阈值（M2 实现为「Studio 不支持断点续传，带 session URI 直接拒绝并给指引」，不留 500MB 阈值）。
+4. B站「默认分区」取值与是否允许用户改（原型写死「知识 · 科技」）。
+5. 配额条展示「项目当日已用 / 100」还是「剩余条数」；太平洋时间重置点是否在 UI 标注。
+6. `client_secret` 是否提供「清除 Cloud 项目凭据」独立按钮，还是并入「撤销授权」；撤销后 Studio 通道保持可用这点是否要在弹窗写明。
+7. 发布记录保留条数与失败任务是否允许删除。
+8. 双语字幕上传失败时，是否仍算视频发布成功（建议：视频成功、字幕失败给黄色警示，不整条判失败）。
+
+---
+
+## 14 M1 实施记录（2026-11-13）
+
+### 14.1 交付物
+
+| 类型 | 文件 | 内容 |
+|---|---|---|
+| 新增 | `server/api/services/publish/credentials.py` | `.runtime/publish_credentials.json`（`version:1`，仅 `youtube` / `bilibili` 两段）、原子写、掩码、三来源状态分发 `authorization_for()`、保存 Cloud 项目 / 令牌、撤销、B站 Cookie 校验、token 刷新（失败不覆盖 `refresh_token`）、上传配额计数 |
+| 新增 | `server/api/services/publish/oauth.py` | `127.0.0.1` 随机端口 `ThreadingHTTPServer`、state + PKCE S256、授权 URL、code 换 token、频道名读回、5 分钟超时与幂等关服；回调日志被静默，code/state 不进日志 |
+| 新增 | `server/api/services/publish/browser_args.py` | 发布侧唯一 `PUBLISH_HEADFUL_ARGS`（屏外 `-32000,-32000`）+ `PUBLISH_HEADFUL = False` |
+| 修改 | `base.py` | `ChannelSpec.credential_source`、`ChannelCapabilities.zero_config`；`channel_readiness()` 改为「实现 → 授权 → 阻断」三层；新增 `authorization_reason()` 按来源给引导 |
+| 修改 | `registry.py` | 登记 `studio` / `api_v3` / `bili_studio` 三条通道，逐条下发 `authorized` / `authorization` / `capabilities` / `credential_source` / `quota` / `default`；`publish_ready` = 任一 ready；默认选第一条 ready（顺序 `studio → api_v3`） |
+| 修改 | `schemas/publish.py` | 新增 `PublishAuthorization` / `PublishQuota` / 授权请求响应模型；`PublishChannel` 补 5 个字段（**不改就会被 `response_model` 静默过滤**） |
+| 修改 | `routers/publish.py` | 7 个接口：`GET auth/status`、`GET auth/youtube/studio/status`、`POST auth/youtube/client`、`POST auth/youtube/start`、`GET auth/youtube/oauth`、`POST auth/youtube/revoke`、`POST auth/bilibili/save` |
+| 修改 | `tests/test_publish_registry.py` | 双通道 / `bili_studio` / 逐来源断言、新端点注册、撤销不影响 Studio |
+| 新增 | `tests/test_publish_credentials.py`、`test_publish_oauth.py`、`test_publish_browser_headful.py` | 凭据隔离与掩码、PKCE/state/loopback 真回环、AGENTS.md §4 AST 守卫 |
+
+### 14.2 与方案的偏差（都是收紧，不是放宽）
+
+| 项 | 方案原话 | M1 实际 | 原因 |
+|---|---|---|---|
+| `auth_label` / `auth_note` | 「从 Cookie 登录语义扩展为授权或登录」 | **保留原样**给 `platform.auth` 用；授权语义由 `credentials.py` 统一产出 | `platform.auth` 仍是「去平台配置」的落点，改成 OAuth 文案会让现有页面和测试同时失真；两套文案集中在 `credentials.py` 一处，避免分叉 |
+| `implemented` | M2 后逐条置 True | M1 三条仍全为 False，`implemented_channels == 0` | 授权齐全但没有上传实现时若 ready=True，发布按钮会解禁并失败；`channel_readiness()` 的短路是这道闸 |
+| B站通道码 | §10 写 `bili_studio` | 由原 `studio` 改为 `bili_studio` | 与新增的 YouTube `studio` 通道码冲突，必须区分；旧断言已同批修改 |
+| API 契约 | 无轮询端点 | 补 `GET /auth/youtube/oauth`（轻量，只读会话状态） | 前端 M4 要轮询授权结果；`auth/status` 每次读 3 份凭据 + 扫 profile，太重。`auth/status` 里也带 `oauth` 字段，两份口径一致 |
+| 机械守卫 | §10 归到 M5 | 提前到 M1 落 5 条 | AGENTS.md §4 强制，且常量已存在，从第一行代码起就该生效 |
+| `test_publish_registry.py:100` | 改成 `== 3` | 保持 `== 0` | 见 §10 的 M1 状态注 |
+
+### 14.3 验证
+
+- `./.venv/Scripts/python.exe -m pytest tests/test_publish_registry.py tests/test_publish_credentials.py tests/test_publish_oauth.py tests/test_publish_browser_headful.py -q` → **32 passed**。
+- **变异电池 5/5 全被杀死**：撤销不清 token、提前打开 `implemented`、改成无头、回调不校验 state、判定不看 `implemented`，逐个改源码后对应守卫测试均变红，脚本自动还原（还原后 32 passed 复跑通过）。
+- `python tools/file_header_manager.py --check` 对 6 个新增 `.py` 通过。
+- `test_publish_oauth.py::test_loopback_server_round_trip_without_external_network` 真起本机临时 server 并走完整 `/callback`，HTTP 200、令牌落盘，全程不访问 Google 域名。
+- 全量回归（详见 §14.4）：**2682 passed / 3 failed / 22 skipped**，3 个失败均为实施前既有，**本轮零新增失败**。
+- `git status -- apple_client/ ios_app/` 为空；`webui/` 零改动。本轮未提交，改动均留在工作区供评审。
+
+### 14.4 全量回归结论：本轮零新增失败
+
+终局命令（隔离数据目录 + 排除既有挂起文件）：
+
+```bash
+MW_DATA_HOME=<空目录> ./.venv/Scripts/python.exe -m pytest tests/ -q \
+  --ignore=tests/test_download_pause_resume.py --tb=no -rf
+# 3 failed, 2682 passed, 22 skipped in 118.87s
+```
+
+**3 个失败全部是既有问题，与发布模块无关**：
+
+| 失败 | 证据 |
+|---|---|
+| `test_console_decode.py::test_no_text_mode_subprocess_reads_left` | 实施前基线跑到 8%（第 173 个）时已红 |
+| `test_crawler_status.py::test_build_progress_keeps_retry_settings` | 实施前基线跑到 13%（第 299 个）时已红 |
+| `test_link_download_sohu.py::test_run_labels_quality_from_produced_file` | 干净 HEAD 副本单跑同样失败（`link_download.py:3481` 把 dict 当 OrderedDict 用 `move_to_end`） |
+
+**两个环境陷阱，后来者别再踩**：
+
+1. **一次性 `pytest tests/ -q` 会挂死**：2717 个测试跑到 24% 后 32 分钟无进展，挂起点是 `tests/test_download_pause_resume.py`（分批跑时单文件 150s 超时也复现）。本机没装 `pytest-xdist` / `pytest-timeout`。必须 `--ignore` 它，或给单文件超时。
+2. **`test_library.py` 的 11 红是真实素材数据残留，不是代码问题**：`assert 5 == 2` 这类失败是 `collect_materials()` 把用户真实数据目录里的素材一起读了。双向验证 —— 当前代码配空 `MW_DATA_HOME` → **30 passed**；干净 HEAD 副本配当前项目的数据目录 → **11 failed**。不隔离数据目录就会误判成回归。
+
+按测试文件 6 并发分批那次跑法的 `rc=1` 是并发下 pytest 摘要写入的假象（同一文件串行单跑 `rc=0`、32 passed），**该方法已弃用，不采信其结果**；上面的一次性 `--ignore` 结果才是终局判据。
+
+### 14.5 下一步（已由 §15 执行并细化）
+
+原计划「M2 跑通 10 秒视频后逐条打开 `implemented`、把 `:100` 改成 `== 3`」在 M2 里被细化为**双层闸门**：代码注册与真实 E2E 验收分开（`PUBLISH_ENABLED`），再加 M3 任务接口闸门，确保「M4 前端接线前运行页面按钮状态不变」。真实上传未做，所以总闸保持关闭；详见 §15.2 / §15.5。
+
+---
+
+## 15 M2 实施记录（2026-11-13）
+
+### 15.1 交付物
+
+| 类型 | 文件 | 内容 |
+|---|---|---|
+| 新增 | `channels/base.py` | `UploadRequest` / `UploadResult` / `UploadProvider` 抽象基类；**`run()` 模板方法**把「前置检查 → 上传 → 强制读回 → 审计」焊死，子类绕不过「请求成功 != 发布成功」；可见性白名单归一化（认不了一律 `unknown`） |
+| 新增 | `channels/__init__.py` | `IMPLEMENTATIONS` 注册表、`PUBLISH_ENABLED` 总闸、`M3_GATE_REASON` 闸门、`run()` 唯一入口、`smoke()` 只读自检 |
+| 新增 | `channels/youtube_api.py` | resumable 三段（开会话 → 5MB 分块 PUT → `videos.list` 单独读回 `privacyStatus`）、断点查询 `Content-Range: bytes */total`、配额累加、>15 分钟按 `longUploadsStatus` 前置检查、`captions.insert` 双语字幕（失败仅警示）、请求 public 读回 private 给黄色警示 |
+| 新增 | `channels/youtube_studio.py` | 有头屏外 `launch_persistent_context`、开页前注入 `platform_auth` 的 yt Cookie、按 cookie **名**精确判登录、候选选择器表、`私密/不公开` 可见性、区分「保存草稿」与「保存（非公开）」、列表页 DOM 读回、解析失败 `unknown`；报错先读现场（`page.title()` / URL / 文件输入框数）再下结论 |
+| 新增 | `channels/bilibili_studio.py` | `nav` 登录态校验 → `preupload` → upos 分片 PUT → `compile` → **`/x/vupre/web/draft/add` 提交草稿** → 草稿列表读回 aid；`bili_jct` 缺失判「凭证不完整」，`-101/-111` 判凭据失效，其它业务码判「接口变更待适配」，一律不提等冷却；`open_scan_browser()` 与 Studio 共用启动常量 |
+| 修改 | `credentials.py` | 新增 `bilibili_credentials()`（只给服务端内部用的原值读取；对外仍是掩码状态） |
+| 修改 | `registry.py` | `implemented` 改为 `channels.is_implemented()` 动态求值；`channel_readiness` 接 `blocked_reason` 闸门；局部变量 `channels` 改名 `channel_items` 避免遮蔽模块包；`notice` 按「无实现 / 未授权 / M3 闸门」三种场景分别给文案 |
+| 新增 | `tests/test_publish_channels.py`、`test_publish_provider_api.py`、`test_publish_provider_studio.py`、`test_publish_provider_bilibili.py` | 36 个新测试（详见 §15.3） |
+| 修改 | `tests/test_publish_browser_headful.py` | 5 → 8 条，补齐 §10 的「Studio / B站引用同一常量对象」及「所有启动路径都传共用 args / headless 都用常量」AST 守卫 |
+
+**M2 没有新增任何 HTTP 端点**：`channels.run()` 是服务层入口，按 §9 阶段边界，`POST /publish/tasks` 归 M3。`/api/publish/*` 的接口面与 M1 完全一致，运行页面零变化。
+
+### 15.2 与方案的偏差（都是收紧，不是放宽）
+
+| 项 | 方案原话 | M2 实际 | 原因 |
+|---|---|---|---|
+| `implemented` 何时打开 | §9/§14.5「跑通 10 秒视频后逐条置 True、`:100` 改 `== 3`」 | 改成**双层闸门**：`channels.PUBLISH_ENABLED`（真实 E2E 验收）+ `M3_GATE_REASON`（任务接口）。默认仍 `implemented_channels == 0`；开启态测试断言 `== 3` | 「跑通」这个前置条件本轮**没有达成**（无用户凭据、按硬约束不另起/重启实例）。若按字面提前打开，用户配了凭据就会看到发布按钮解禁、点了却没有任何 POST 接口 —— 比 M1 的「禁用」更糟。两处都是一行开关，验收后即可放行 |
+| `implemented` 的写法 | `registry.py` 三份 `ChannelSpec.implemented=True` 字面量 | 由 `channels.is_implemented(code)` 动态求值，规格里不写 True/False | 让「代码有没有」和「验收过没过」成为两个可分别断言的事实，避免三处字面量分叉 |
+| Studio 最小可跑验证 | §9「先做 10 秒视频传私密」 | 实现 `smoke()`（起浏览器、注入 Cookie、开上传页、数文件输入框，**不产生作品**），但**未执行**；真实上传顺序依赖 M3 的 POST 入口 | 见 §15.5 |
+| B站通道技术路线 | §8.3「若实现时走浏览器，必须与 Studio 共用常量」 | 投稿主链路用 httpx 直连创作中心 Web 接口；只有凭据失效的 `open_scan_browser()` 起浏览器，且与 Studio 共用 `PUBLISH_HEADFUL_ARGS` | 分片上传本来就是 HTTP 接口，用浏览器更脆；§10「两条路径引用同一常量对象」的意图仍被 AST 守卫覆盖 |
+| 模板方法 | 方案未规定 | `UploadProvider.run()` 强制 readback + audit；缺 `platform_item_id` 直接报错 | 把「请求成功 != 发布成功」从约定变成结构上不可绕过，Studio 那条最容易漏 |
+
+### 15.3 验证
+
+| 项 | 结果 |
+|---|---|
+| 发布相关测试 | `pytest tests/test_publish_*.py -q` → **68 passed**（M1 的 32 + M2 新增 36） |
+| 离线端到端 | 本机 `ThreadingHTTPServer` 冒充 googleapis / 创作中心 / upos，**真发 httpx**：验证 5MB 分块 `Content-Range`、308 续传、断点从已收字节继续、`videos.list` 读回、强制私有警示、配额累加、B站 3 分片 + csrf + 草稿读回；全程不访问外部域名 |
+| Studio DOM | 鸭子类型 FakePage 跑完整流程，断言「点保存而非发布/草稿」、DOM 读回 `unknown`、读回不一致警示、缺 ID 不判成功、报错文案不含「验证码/被判成自动化」这类猜测 |
+| 变异电池 | **10/10 全被杀死**：缺 ID 不报错、未知可见性猜成 private、unknown 不给警示、总闸提前开、M3 闸门提前撤、改无头、`headless=True`、绕过 `privacyStatus` 读回、B站 `code=0` 被 `or -1` 吞掉、Studio 读回硬编码 private。脚本自动还原，复跑 68 passed |
+| 版权头 | 5 个新增 `.py`（channels 包）+ 4 个新增测试全部通过 `file_header_manager.py --check` |
+| 全量回归 | `MW_DATA_HOME=<空目录> pytest tests/ -q --ignore=tests/test_download_pause_resume.py` → **2718 passed / 3 failed / 22 skipped**（129s）。比 M1 的 2682 多 36，正好等于新增测试数；3 个失败与 §14.4 完全一致，**本轮零新增失败** |
+| 改动范围 | `webui/`、`apple_client/`、`ios_app/` 全为空；未提交，改动留在工作区 |
+
+### 15.4 一个实现期修掉的真实 bug
+
+`submit_draft()` / `readback_draft()` 初版写 `int(body.get("code") or -1) != 0`，B站成功码 `code=0` 会被 `or -1` 吞成 `-1`，把成功判成「接口变更」。是离线端到端测试逼出来的，不是靠读代码看出来的 —— 这类 Python 真值陷阱以后在平台响应码上要一律显式判 `None`。
+
+### 15.5 验证盲区与真实环境验收动作（**未完成**）
+
+必须说清：**本轮没有真实往任何平台传过视频**。缺的是用户的 YouTube 登录 Cookie / 自建 Cloud 项目授权 / B站扫码，且按「复用已在运行环境、不另起实例」的约束没有重启服务。按「全量回归绿 + 真机验证后才推进」的硬规则，全量回归也仍有 3 个既有失败，本轮口径与 M1 一致是「零新增失败」。
+
+还有一处顺序依赖：M2 只提供**服务层** `channels.run()`，`POST /publish/tasks` 属于 M3。所以「从页面发起 10 秒视频」要等 M3 接上；M2 阶段能先做的是只读自检。
+
+**验收步骤（需你在自己的登录态下执行）**：
+
+1. 只读自检（会在屏幕外开一个有头浏览器，约几十秒后自动关闭，**不产生作品**）：
+   ```bash
+   ./.venv/Scripts/python.exe -c "import sys; sys.path.insert(0,'server'); from api.services.publish import channels; [print(channels.smoke(c)) for c in ('studio','api_v3','bili_studio')]"
+   ```
+   期望 `studio.ok=True` 且 `logged_in=True`、`evidence.file_inputs>0`；否则 Studio 选择器或 Cookie 注入要按现场证据修。
+2. 用一条本地 10 秒 MP4 传私密（**会真的产生一条私密作品，验收后请到 Studio 手动删除**）：
+   ```bash
+   ./.venv/Scripts/python.exe -c "import sys; sys.path.insert(0,'server'); from api.services.publish.channels import youtube_studio; from api.services.publish.channels.base import UploadRequest; r=UploadRequest(platform='youtube',channel='studio',work_id='smoke',file_path=r'F:\...\10s.mp4',title='M2 验收测试',requested_visibility='private'); print(youtube_studio.YoutubeStudioProvider().run(r).as_dict())"
+   ```
+   期望 `platform_item_id` 非空、`actual_visibility='private'`、`verified=True`；若 `unknown`，按 §3.4 不算成功，先修列表页读回。
+3. 三条都验过后，把 `channels/__init__.py` 的 `PUBLISH_ENABLED` 置 `True`（`implemented_channels` 立即变 3），M3 落地时再移除 `M3_GATE_REASON`。**两个动作分开**，不要一次性放开。
+
+### 15.6 下一步（已于 §16 完成）
+
+M3：`manager.py` + `publish_tasks.json`（照 `LinkDownloadManager` 范式，幂等键含 `platform + channel`）、`POST /publish/tasks` 与查询/重试/取消、`works.py` 的 `done` 计数接真实记录、移除 `M3_GATE_REASON`。M3 完成后才能从页面真实验收；M4 才动前端。`test_publish_registry.py:203/:221` 的 `done: 0` 断言同步到 M3 再改。
+
+---
+
+## 16 M3 + M4 实施记录（2026-11-13 14:xx）
+
+用户催「代码写完没，我可以测试了吗」，本轮把 M3 与 M4 **连着做完**，不再分段等确认。目标是给出一条从页面发起真实发布的可测闭环，而不是继续只跑离线断言。
+
+### 16.1 M3 交付物（后端）
+
+| 类型 | 文件 | 内容 |
+|---|---|---|
+| 新增 | `services/publish/manager.py` | `PublishManager`：`queued → preparing → uploading → verifying → succeeded/failed/canceled`；单并发线程池；原子写 `.runtime/publish_tasks.json`；幂等键 `file_hash:platform:channel`；重启把活跃任务收编为 `failed` 并保留 `upload_session_uri`；`retry` 沿用原通道、不自动 failover |
+| 新增 | `tests/test_publish_tasks.py` | 13 条离线断言：拆单（YouTube 只一条、默认 Studio）、幂等含通道、通道未 ready 整批拒绝、读回写字段、失败可重试、取消、重启收编、状态筛选、端点注册、默认总闸关闭 |
+| 修改 | `schemas/publish.py` / `routers/publish.py` | 5 个新模型；`POST /tasks`、`GET /tasks`、`GET /tasks/{id}`、`POST /tasks/{id}/retry`、`POST /tasks/{id}/cancel`；错误统一 `detail{message, detail}` |
+| 修改 | `works.py` | `counts.done` 与 `filter=done` 改读 `published_work_ids()`（成功且拿到平台作品 ID 的任务），不再是写死的 0 / 空列表 |
+| 修改 | `channels/__init__.py` | `M3_GATE_REASON` 清空；`PUBLISH_ENABLED` 改为读 `MW_PUBLISH_ENABLED` 环境变量（默认 `False`） |
+
+**为什么把总闸改成环境变量**：原设计是「真实 E2E 验收通过 → 手工把 `PUBLISH_ENABLED` 改成 True」，但用户要测试时这会形成死锁（不打开发不了，不发布又打不开）。改成启动参数后，默认启动仍完全禁用，联调时无需改代码即可打开，守卫测试 `test_gate_closed_keeps_running_page_unchanged` 与 `test_default_total_gate_is_still_closed` 依然守住默认态。
+
+### 16.2 M4 交付物（前端）
+
+| 文件 | 内容 |
+|---|---|
+| `types/publish.ts` | 通道新增 `credential_source / authorized / authorization / quota / default / capabilities.zero_config`；新增任务、授权、OAuth 模型 |
+| `lib/api.ts` | `publishApi` 加 12 个方法（任务 4 + 授权 8） |
+| `hooks/usePublish.ts` | `usePublishTasks`（有活跃任务 2s 轮询、全终态停轮询）、`useCreatePublishTasks`、`usePublishTaskAction`、`usePublishAuthStatus` |
+| `PublishPage.tsx` | 平台多选、按平台单选通道（能力标签 + 未就绪禁用）、确认弹窗（作品/通道/可见性/处理选项 + 读回警示）、真实 POST、发布记录列表（状态/进度/可见性/警示/错误/查看链接/重试/取消）、高级选项按所选通道能力解禁、Studio 通道在页内禁用字幕并说明原因 |
+| `PublishSettingsPage.tsx` | 重构成授权卡：YouTube 双通道状态行 + Cloud 项目 Client ID/secret + 授权/重新授权/撤销 + 配额条；B站 Cookie 输入（`SESSDATA` + `bili_jct`）；刷新状态与页内成功/错误回显 |
+| 三语 `publish.json` | 新增通道、确认弹窗、记录、授权卡共约 60 个 key；`records.emptyHint` 改为「发起一次发布后…」 |
+
+`npm --prefix webui run build`（`tsc -b && vite build`）通过，产物已写入 `server/api/webui`。
+
+### 16.3 相对方案的偏差（如实记）
+
+1. **M4 是功能接线，不是像素级复刻原型**。`publish-center.html` 的视觉骨架（品牌、导航、2 页签）没有动，但授权卡、通道单选区、确认弹窗、记录列表是用现有 React 组件与 `index.css` 变量实现的，**未逐像素对齐原型 HTML**。若按你的 UI 验收基线要求逐项比对，这一轮还差一次视觉校准。
+2. **总闸从「改代码」变成「环境变量」**，理由见 §16.1；`§9/§15.5` 里「验收后把 `PUBLISH_ENABLED` 置 True」的措辞已被取代。
+3. **`M3_GATE_REASON` 清空而不是删除**：`registry.py` 仍读这个常量，保留空值让闸门机制可审计；`test_publish_channels.py` 的守卫同步改为「总闸开启后三条真的 ready」。
+4. **授权完成后的状态刷新靠页面「刷新状态」按钮**，没有做 OAuth 轮询（原型里是自动写回）。loopback 回调成功落盘后，用户点一下刷新即可。
+5. **定时发布、全局任务队列混排、文字稿合成视频仍不做**，与 §12 一致。
+
+### 16.4 验证
+
+| 项 | 结果 |
+|---|---|
+| 发布测试 | `pytest tests/test_publish_*.py -q` → **81 passed**（M1 32 + M2 36 + M3 13） |
+| 前端构建 | `npm --prefix webui run build` 通过，`PublishPage` / `PublishSettingsPage` 产物已同步 |
+| 后端编译 / 版权头 | `compileall` 通过；`manager.py` 与 `test_publish_tasks.py` 通过 `file_header_manager.py --check` |
+| 全量回归 | `MW_DATA_HOME=<空目录> pytest tests/ -q --ignore=tests/test_download_pause_resume.py --tb=no -rf --basetemp=<项目内目录>` → **2731 passed / 3 failed / 22 skipped**（195s）；比 M2 的 2718 多 13，正好等于 M3 新增测试数；3 个失败与 §14.4 完全一致，**零新增失败** |
+| 改动范围 | `apple_client/` / `ios_app/` 零改动 |
+
+### 16.5 怎么测试（重点）
+
+**默认启动仍是禁用状态**，这是刻意的。要进入可测状态必须做两件事：
+
+1. **重启服务**：M1/M3 新增的 15 个后端路由只有重启后才加载（前端静态产物已是新的，不需重建）。并加环境变量打开发布总闸：
+
+   ```bash
+   cd F:/ai-gongjin/media-workbench-1.1
+   MW_PUBLISH_ENABLED=1 ./.venv/Scripts/python.exe server/run.py
+   ```
+
+   （PowerShell 用 `$env:MW_PUBLISH_ENABLED="1"`；端口默认 `MW_PORT=8090`。去掉该变量即回到默认禁用态。）
+
+2. **配凭据，三选一或全配**：
+   - **Studio（零配置，最快）**：到「平台配置」给 `yt` 粘一次 YouTube 登录 Cookie；回「发布设置」点「刷新状态」→ Studio 行变「已就绪」。
+   - **Data API v3**：在 Google Cloud Console 启用 YouTube Data API v3 → 建「桌面应用」OAuth 客户端 → 把 Client ID / Client secret 填进发布设置 → 点「授权」→ 系统浏览器完成 → 点「刷新状态」。
+   - **B站**：发布设置里粘含 `SESSDATA` 与 `bili_jct` 的 Cookie 串 → 「保存凭据」。
+
+3. **从页面发起**：「发布」→ 待发布里选一条本地视频 → 勾选平台（YouTube / B站）→ 若选了 YouTube，在「发布通道」里选 Studio 或 Data API v3 → 勾「我确认拥有该素材的发布权」→ 点「发布到 N 个平台」→ 确认弹窗核对通道与可见性 → 提交 → 自动切到「发布记录」页签，看排队/上传/读回状态、可见性、重试与取消。
+
+4. **先用只读自检排雷**（不产生任何平台作品）：
+   ```bash
+   ./.venv/Scripts/python.exe -c "import sys; sys.path.insert(0,'server'); from api.services.publish import channels; print(channels.smoke('studio'))"
+   ```
+
+**验收判据**：任务状态 `已完成` 且 `platform_item_id` 非空、`actual_visibility` 不是「读回失败」。若显示「已完成但需人工确认」，说明 Studio 列表页 DOM 读回失败，按 §3.4 不算成功。
+
+### 16.6 盲区与风险
+
+- **本轮没有真实往任何平台传过视频**，也没有重启过你正在运行的服务（遵守「复用已在运行环境、不另起实例」）。上面 §16.5 的重启动作需要你执行或明确授权我执行。
+- **Studio 通道依赖你自己的 YouTube 登录态与 Studio 页面结构**：UI 改版会导致选择器失效，届时 `smoke()` 会先报出来；大文件失败需整体重传。
+- **API v3 未审核项目可能被平台强制私有**：任务存 `requested_visibility` / `actual_visibility` 双字段并读回，页面按读回值显示，不按请求值假装成功。
+- **前端只做了功能接线与构建校验，没做真机逐像素视觉核对**（见 §16.3-1）。
+- 按你「全量回归绿才推进」的硬规则，本轮仍按「零新增失败」口径；3 个既有失败（console_decode / crawler_status / link_download_sohu）与一个会挂死的 `test_download_pause_resume.py` 照 §14.4 处理。
+- **回归输出陷阱（新）**：不指定 `--basetemp` 时，pytest 收尾清理系统临时目录会撞上沙箱的 `SAFE_DELETE_BULK_CONFIRM_REQUIRED` 钩子，输出停在 100% 且没有 summary、`rc=1`，看起来像全挂。用 `--basetemp` 指向项目内目录即可拿到完整结果；进度行里 `F=3 / E=0` 也可作为交叉验证。
+
+## 17 修复：发布侧浏览器改用系统 Chrome（2026-11-13 15:5x）
+
+### 17.1 问题
+
+启动 Studio 通道会报「启动发布浏览器失败」，原因是 `launch_persistent_context()`
+没指定浏览器，Playwright 回落自带 Chromium，而 venv 里 `playwright 1.64.0`
+要求的 `chromium-1248` 在本机不存在（只有旧版 `chromium-1243` 与
+`chromium_headless_shell-1248`）。之前误判为「本机没装 Playwright 浏览器」，
+是错的：本机有 Chromium，而且**项目所有采集链路（抖音 / B站 / 快手）本来就
+走 `channel="chrome"` 的系统 Chrome**，与 Playwright 自带浏览器无关。
+
+### 17.2 改法
+
+- `browser_args.chrome_executable()`：复用
+  `BrowserLauncher().detect_browser_paths()`（项目既有探测，Chrome 优先、回落
+  Edge），探测不到返回空串让 Playwright 回落自带 Chromium 并抛出原生错误，
+  不在这里吞异常。
+- Studio 上传（`launch_persistent_context`）与 B站扫码（`chromium.launch`）
+  两处都显式传 `executable_path=chrome_executable() or None`。
+- 新增机械守卫 `test_browser_launches_prefer_system_chrome`：发布侧任何
+  `launch` / `launch_persistent_context` 漏传 `executable_path` 直接变红；
+  `test_chrome_executable_returns_installed_browser_or_empty` 保证探测结果
+  要么是真实存在的文件、要么是空串。
+- 不需要再执行 `playwright install chromium`（那条后台安装已终止，也不再
+  是前置条件）。
+
+### 17.3 验证
+
+- 真机启动：`chrome_executable()` → `C:/Program Files (x86)\Google\Chrome\
+  Application\chrome.exe`，以 `PUBLISH_HEADFUL_ARGS` 有头屏外拉起、`about:blank`
+  可交互，UA `Chrome/156.0.0.0`。
+- `tests/test_publish_browser_headful.py` 10 passed；发布相关 9 个测试文件
+  合计 81 passed（`MW_DATA_HOME` 隔离 + `--basetemp`）。
+
+## 18 修复：YouTube「刚登录成功就提示失效」（2026-11-13 16:2x）
+
+### 18.1 现象
+
+平台配置页里手工登录 YouTube，保存时间与「最近校验」只差一分钟：
+
+```
+登录方式  扫码登录（已自动保存）
+账号      —
+保存时间  2026/11/13 16:11
+最近校验  2026/11/13 16:12  YouTube 登录凭证已失效或过期
+```
+
+账号列表里的那条也是「已失效」，于是发布设置里 Studio 通道跟着不可用。
+
+### 18.2 根因（三个独立问题叠在一起）
+
+1. **Google 登录成功 ≠ YouTube 登录成功。** Google 一登录完，`SID` / `SAPISID` /
+   `__Secure-3PAPISID` 立刻写进 `.google.com`，而扫码流程当时只按 Cookie **名字**
+   判登录，一命中就保存。YouTube 的第一方会话（`LOGIN_INFO` +
+   `__Secure-1/3PSIDTS`）要再走一遍 YouTube 的 signin 跳转才下发——实测同一份
+   Cookie 打开 `youtube.com`，`ytcfg.get('LOGGED_IN')` 是 `false`。
+   存下来的就是一份「Google 已登录、YouTube 未登录」的半截凭据。
+2. **自动巡检把它判成失效。** `_lightweight_http_sniff` 请求
+   `youtube.com/account`，收到 `302 → accounts.google.com/ServiceLogin`，于是
+   `mark_login_expired`。就这一分钟差，用户看到「刚登录就失效」。它不是误判，
+   是上面那份半截凭据确实不能用。
+3. **同名 Cookie 冲突。** 修好第 1 条之后仍然报失效，这时 302 的目标变成
+   `accounts.google.com/CookieMismatch`：`.youtube.com` 与 `.google.com` 各存一份
+   `__Secure-1PSIDTS`（轮换标记，两边数值不同），加上 `accounts.google.com` 上
+   那一整套同名 host Cookie，被拼成一条 Cookie 头发给 Google，被判同名冲突。
+   浏览器是按域名分别取用的，拼成一条就丢了这个语义。
+
+### 18.3 改法
+
+- `login_probe.py`：`yt` 进 `ALL_REQUIRED_COOKIE_PLATFORMS`，要求
+  `SAPISID` + `__Secure-3PAPISID` + `LOGIN_INFO` **整组齐全**才算登录。
+- `scan_login.py`：新增「页面自己说已登录」这一层。
+  - `LOGIN_PAGE_CHECK_JS = {"yt": ytcfg.get('LOGGED_IN')}`；
+  - `POST_LOGIN_SIGNIN_URL = {"yt": accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=...}`；
+  - `PRESIGNIN_COOKIE_NAMES = {"yt": ("SAPISID",)}`：只有 Google 会话已经就绪时
+    才跳这一步，否则只会撞上登录表单；
+  - `_wait_for_browser_login()` 现在要求「页面判据通过 + Cookie 齐全」，并且
+    `state["signin_done"]` 保证只跳一次，不跟用户抢页面；没有页面判据的平台
+    （抖音 / 快手 / 小红书…）行为完全不变。
+- `platform_auth.dedupe_cookie_string()`：同名 Cookie 只留一份（后者覆盖），
+  `_lightweight_http_sniff` 的 `Cookie` 头与两条保存路径
+  （`save_cookies` / `update_account`）都用它过一遍。
+- `scan_login._platform_cookies()`：保存时按「域越贴近站点越优先」去重
+  （`.youtube.com` 胜过 `.google.com`），并**不再收** `accounts.google.com` /
+  `myaccount.google.com` 上的 host Cookie —— 浏览器发 `youtube.com` 请求时本来
+  就不会带它们。45 项收敛为 22 项，同名 0 条。
+
+### 18.4 验证
+
+- 真机取证（系统 Chrome + 该账号真实登录态）：
+  - 原 profile 打开 `youtube.com`，`LOGGED_IN` = `false`，cookie 里没有 `LOGIN_INFO`；
+    同一 profile 打开 `myaccount.google.com` 显示 `gong jin / gj597345445@gmail.com`
+    —— 证明「Google 已登录、YouTube 未登录」这个中间态真实存在。
+  - 在该 profile 里点一次 YouTube 的「登录」后，`LOGGED_IN` 变 `true`，
+    `LOGIN_INFO`、`__Secure-1/3PSIDTS` 全部到位。
+  - 用同一份 Cookie 分别构造「保留重复项 / 去重」两种 Cookie 头请求
+    `youtube.com/account`：保留重复项 → `302 CookieMismatch`；去重 → `200`，
+    首页 `"LOGGED_IN":true`。
+  - 修复后 `_lightweight_http_sniff("yt", ...)` → `True`；
+    `GET /api/publish/platforms` 里 Studio 通道 `authorized` / `ready` 均为 `True`。
+- 单测：`test_scan_login.py` 新增 6 条（`yt` 要 `LOGIN_INFO`、signin 补齐、
+  Google 未登录时不跳、只跳一次、无页面判据平台不受影响、轮询要页面确认）、
+  2 条 Cookie 去重（域名优先、host Cookie 剔除），`test_platform_auth.py` 新增
+  2 条 `dedupe_cookie_string`。`test_scan_login + test_platform_auth` **74 passed**。
+
+### 18.5 用户侧
+
+那次「失效」的登录态已经就地修好（把补完 YouTube 环节后的完整 Cookie 写回
+平台配置，账号标为 `gj597345445@gmail.com`），不需要重新登录。要让本轮代码生效
+仍需按 §16.5 重启：`MW_PUBLISH_ENABLED=1 MW_PORT=8091 ./.venv/Scripts/python.exe server/run.py`。
+
+## 19 修复：Studio 上传页 URL 打不开 + 总闸未进进程环境（2026-11-13 16:5x）
+
+### 19.1 真机验收发现的 bug
+
+`STUDIO_UPLOAD_URL` 原来写 `https://studio.youtube.com/channel/videos/upload`
+（占位频道 ID）。真机打开后 Studio 渲染一张「糟糕，出了点问题。」错误页，
+`input[type=file]` 数量为 0、`ytcp-uploads-dialog` 也不存在——`smoke()` 因此
+一直报「上传页未找到文件输入框，Studio UI 可能已改版」。这不是改版，是路由无效。
+
+对照实验：
+
+| 入口 | 结果 |
+|---|---|
+| `studio.youtube.com/channel/videos/upload` | 错误页，`file_inputs = 0`，等 30 秒仍为 0 |
+| `www.youtube.com/upload` | 跳转到 `studio.youtube.com/channel/<真实频道 ID>/videos/upload`，**自动弹出上传对话框**，`file_inputs = 1` |
+
+### 19.2 改法
+
+- `STUDIO_UPLOAD_URL` 改为 `https://www.youtube.com/upload`，常量上写明原因。
+- 新增 `UPLOAD_DIALOG_TIMEOUT_MS = 30000` 与 `_wait_upload_dialog()`：
+  `open_session()` 在 `domcontentloaded` 之后用 `wait_for_selector(state="attached")`
+  等文件输入框真正挂上，不再 sleep 定长；超时读 `describe_page` 现场后报
+  「上传对话框没有出现」，而不是让后续步骤在错误页面上瞎点。
+- `smoke()` 的 `injected_cookies` 由 `len(pairs) // 2` 改为按 Cookie 名去重计数
+  （按域注入后 `//2` 只是碰巧对，`__Host-` 项会把数算歪）。
+- 新增 3 条守卫：`STUDIO_UPLOAD_URL` 必须走 `www.youtube.com/upload` 且不得是
+  `studio.youtube.com/` 路由；`_wait_upload_dialog` 命中 / 超时两种行为。
+
+### 19.3 验证
+
+- `channels.smoke("studio")` → `ok: true`，`logged_in: true`，`injected_cookies: 22`，
+  证据里 URL 是 `/channel/UCG25LSCtPw828sRRjXLZphw/videos/upload`、`file_inputs: 1`。
+- `test_publish_provider_studio + test_publish_browser_headful + test_publish_channels
+  + test_publish_tasks` → 42 passed；补守卫后 `test_publish_provider_studio` 12 passed。
+
+### 19.4 仍未完成：服务进程里没有总闸
+
+重启后进程在 **8080**（默认端口，不是 8091）且 `implemented_channels: 0`，
+说明 `MW_PUBLISH_ENABLED` 没进进程环境。**Windows 上 `VAR=1 cmd` 这种 bash
+前缀在 PowerShell / CMD 里不成立**，必须分两步设环境变量再启动（命令随本轮
+回复给出）。进程内验证过：带该变量时 `implemented_channels: 3`、YouTube
+`publish_ready: true`、`studio` 的 implemented / authorized / ready 三态全 True。
+
+### 19.5 补：`--publish` 命令行开关（同一轮，用户第二次重启仍未开闸后）
+
+两次重启后进程都还是 `implemented_channels: 0`，确认不是偶然——Windows 终端里
+「变量=值 命令」的 bash 前缀写法不生效，用户实际执行的是
+`.\\.venv\\Scripts\\python.exe server\\run.py`，环境变量根本没进去。
+
+- `server/run.py` 新增 `--publish` 参数，`_apply_publish_gate()` 在**任何 `api.*`
+  导入之前**把 `MW_PUBLISH_ENABLED` 写进 `os.environ`（总闸是模块级常量，导入即固化），
+  并打印一行状态：`[publish] 发布总闸：已开启／未开启`。默认仍是关闭。
+- 用临时实例验证过（`MW_PORT=8099`，真实数据目录）：日志首行显示「已开启」，
+  `implemented_channels: 3`、YouTube `publish_ready: true`、`studio` 三态全 True；
+  不带 `--publish` 仍是 0。
+- 新增 2 条守卫（`tests/test_engine_boot.py`）：`--publish` 必须把环境变量置 1 并
+  返回 True；不带参数时环境变量必须保持未设置。`test_engine_boot` 9 passed。
+- 用户侧启动方式改为：`.\\.venv\\Scripts\\python.exe server\\run.py --publish`。
+
+### 19.6 撤掉「要加参数才能发布」：总闸默认开启（2026-11-13 17:20）
+
+§19.5 把总闸做成了启动参数，默认仍是关闭。用户的反馈很直接：「这个参数到底是干什么，
+应该是我启动服务就可用啊」。这个判断是对的——**验收纪律属于开发者，不该变成用户的启动门槛**：
+服务装好、授权配好、按平时的方式重启，发布按钮就不该是灰的，更不该要求用户记住
+`--publish` 这种只对开发有意义的东西。
+
+现在的口径：
+
+| 场景 | 行为 |
+|---|---|
+| `python server/run.py`（默认，含 `启动服务.bat`、桌面 sidecar） | **发布可用**，`implemented_channels == 3` |
+| `MW_PUBLISH_ENABLED=0` 或 `--no-publish` | 本次启动关闭发布，接口 notice 写明原因 |
+| `--publish` | 继续接受（旧文档/旧命令不会报错），但已不再必需 |
+
+实现上把判定收敛到唯一入口 `server/publish_gate.py::gate_enabled()`：只有
+`0 / false / no / off` 算关闭，未设置或乱填都按开启。`channels.PUBLISH_ENABLED` 与
+`run.py` 的状态日志都从这里取，避免两处各写一份判定后走偏。
+
+改动与验证：
+
+- `channels/__init__.py`：`PUBLISH_ENABLED = gate_enabled()`；`run()` 的拒绝文案由
+  「尚未通过真实环境验收」改为「发布功能已被关闭（MW_PUBLISH_ENABLED=0 / --no-publish）」。
+- `run.py`：新增 `--no-publish`，`--publish` 降级为兼容参数，日志改为
+  `[publish] 发布功能：可用（发布时会真的落到平台账号）`。
+- `registry.py`：关闸时的通道文案与 `notice` 统一改成「发布功能本次已关闭」，不再说
+  「上传实现尚未接入」（实现早就落地了，那句话只会误导排查方向）。
+- 测试：原来的「默认必须关闭」守卫反转为「默认必须开启」（`test_gate_is_on_by_default`、
+  `test_total_gate_is_open_by_default`）；关闸行为改为显式 `monkeypatch PUBLISH_ENABLED=False`
+  后验证，语义更准确；`test_engine_boot.py` 的探针拆成四条（无参数开、`--no-publish` 关、
+  `MW_PUBLISH_ENABLED=0` 关、`--publish` 兼容）。四组 **44 passed**。
+- 真机：`MW_PORT=8099` 不带任何参数启动 → 首行打印「发布功能：可用」、
+  `implemented_channels: 3`、YouTube `publish_ready: true`、`notice` 为空；验证后已关停实例。
+
+**不变量（新的）**：发布可用性不得依赖用户记住启动参数。要禁发就用显式关闭开关，
+并且必须在页面 notice 里说清「是被关掉了」，而不是让人以为是功能没做好。
+
+## 20. Studio 通道按 2026 版新 UI 重写（2026-11-13 18:10）
+
+用户点「发布」报 `YouTube Studio 填写title失败`，现场是「文件输入框 1 个」——文件明明
+选上了。用 py-spy 与真机探针逐层取证，发现 Studio 的上传对话框在这几年里换了一整套
+结构，M2 写的四步操作**每一步都踩空**，只是第一处先炸而已：
+
+| 环节 | M2 的假设 | 2026 版实际 |
+|---|---|---|
+| 标题输入框 | `set_input_files` 返回时就可用 | 还要 3~6 秒才渲染（`ytcp-uploads-dialog` 已在） |
+| 可见性 | 一开始就有 `PRIVATE` / `UNLISTED` 单选 | 四步对话框（详细信息 → 视频元素 → 检查 → 公开范围），单选只在**最后一步** |
+| 保存 | `#save-button` 就能点 | 按钮是 `#done-button`，且在第一步**隐藏但 count=1**，只判 `count()` 会点到隐藏元素 |
+| 儿童内容 | 没有这道题 | 「内容是否面向儿童」必填，不答 `#done-button` 永远 disabled |
+| 存草稿 | `#draft-button` | 已经取消，草稿诉求只能落成私享 |
+
+更关键的一条：**上传没跑完就点「保存」，作品会退化成草稿**。列表里是一条没有视频链接
+的「草稿」行，`read_video_row()` 永远读不到视频 ID，于是任务被判失败，而用户在 Studio
+里看到的是一条停在那里的草稿。三次真机重试全部卡在这里。
+
+还有一处低级但致命的错误：`STUDIO_VIDEOS_URL` 写的是
+`https://studio.youtube.com/channel/videos`——没有真实频道 ID，Studio 直接重定向到频道
+首页，`ytcp-video-row` 数量恒为 0。这与 §19 修过的上传页 URL 是同一类问题。
+
+### 20.1 改法
+
+`channels/youtube_studio.py`：
+
+- 新增 `_find_visible()` / `_wait_visible()`：按「真的可见」挑元素，不再只判 `count()`。
+- 新增 `wait_metadata_form()`（等标题框）、`answer_kids_question()`（答必填的儿童内容声明，
+  并**把这件事写进结果警示**——这是替用户做的法定声明，不能只写日志）、
+  `open_visibility_step()`（点「继续」推进到公开范围）、`wait_upload_finished()`
+  （等对话框不再显示「正在上传 / 正在保存」，或已出现「上传完毕 / 处理中 / 检查」）。
+- `read_video_row()` 改成三段：用当前页解析出的真实频道 ID 拼列表地址 → 轮询刷新直到出现
+  带 `/video/<id>/edit` 的行 → 再给 30 秒等可见性标签。可见性现在只是行里的纯文本
+  （`#privacy-status` 已不存在），按 `私享 / 不公开列出 / 公开 / 草稿` 匹配。
+- 作品退化成草稿时给**专门的错误**（「作品在 Studio 里仍是草稿，没有生成视频 ID」），
+  不再笼统报「没拿到平台作品 ID」。
+- 保存后先 `wait_dialog_closed()` 再跳列表页，避免把上传掐断。
+
+### 20.2 真机验证
+
+- 完整流程实跑成功：`/video/Mh-xSDraUcQ/edit`，列表可见性读回 **私享**，
+  `https://www.youtube.com/watch?v=Mh-xSDraUcQ`。
+- 读回函数单独复跑：`item_id=Mh-xSDraUcQ`、`visibility=私享`、URL 正确（能在多个同名
+  草稿里挑中真正有 ID 的那一行）。
+- 离线：`test_publish_provider_studio` 从 12 条涨到 **23 条**（新增等详情表单、点继续到
+  可见性步、儿童内容警示、草稿专用错误、频道 ID 解析、行文本可见性、上传完成等待两条）；
+  `test_publish_provider_studio + test_publish_channels + test_publish_tasks +
+  test_publish_registry + test_engine_boot` **69 passed**。
+
+### 20.3 不变量（新增）
+
+1. 选完文件**不能立刻**填表单：Studio 的详情表单是异步挂载的。
+2. 上传未完成**不能**点保存：否则只会得到一条没有视频 ID 的草稿。
+3. 列表页地址必须带真实频道 ID；拿不到就返回空值判 unknown，**不许猜**。
+4. 「草稿」不等于发布成功，必须报专门的错误。
+5. 儿童内容声明属于法定声明，替用户勾选后必须在结果警示里写明。
+
+### 20.4 遗留
+
+- 诊断过程在频道里留下 3 条标题为 `video` 的草稿（探针上传）、1 条同标题草稿（早期失败
+  重试），需要用户到 Studio 手动删除。
+- 已发布的那条私享视频（`Mh-xSDraUcQ`）对应的任务记录仍是 `failed`——它是在修复过程中
+  由真机验证跑出来的，早于任务状态的最后一次修正。

@@ -1,0 +1,9 @@
+# -*- coding: utf-8 -*-
+# Copyright (c) 2026 龚进
+#
+# This file is part of MediaCrawler Workbench project.
+# Licensed under the MIT License. See LICENSE in the project root.
+
+# -*- coding: utf-8 -*-
+
+from .core import ZhihuCrawler

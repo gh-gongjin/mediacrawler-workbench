@@ -1,0 +1,217 @@
+# 11 AI 视频总结能力借鉴与优化方案（集各家所长）
+
+> 状态：**P0 + P1 已落地，P2 与支线待评审**。改动只落在 [`server/api/services/summary.py`](../server/api/services/summary.py) 与测试，未启停 8080、未提交；后端效果由用户自行重启 8080 验证。
+> 基线：`release/v1.1` 工作区。现状代码以 [`server/api/services/summary.py`](../server/api/services/summary.py) 与 [`server/api/services/model_settings.py`](../server/api/services/model_settings.py) 为准。
+> 体例：沿用 [09_音乐采集能力借鉴方案.md](09_音乐采集能力借鉴方案.md) 的「红线 → 借鉴总表 → 分期 → 成本 → 决策 → 变异 → 验收」结构。
+> 关联：AI 总结已落地（复用字幕 / Whisper + OpenAI 兼容大模型），本方案是其**质量与成本优化**，不是从零重建。
+
+### 落地状态（2026-11-10）
+
+| 期 | 状态 | 落地内容 | 实现与计划的差异 |
+|---|---|---|---|
+| P0-a 分层抽样 | 已落地 | `_sample_lines` 按分钟分桶、每桶保底 1 条、按预算轮转追加；`_sample_transcript` 改为调用它 | 无 |
+| P0-b 时间戳压缩 | 已落地 | `_format_transcript`：跨分钟或每 7 行重出 `[mm:ss]` 组首锚点 | 压缩上限固定 7 行，不做动态预算 |
+| P0-c 提示词锚定 | 已落地 | `SYSTEM_PROMPT` 增加「start 必须取自/紧邻方括号锚点」；`_transcript_excerpt` 兼容分组格式 | 无 |
+| P0-d 转写缓存 | 已落地 | Whisper 结果落 `.runtime/summary_cache/<视频指纹>.transcript.json`（path+size+mtime）；SRT 始终重读 | 缓存放运行时目录而非视频旁，避免素材库删除连带（B5/B7） |
+| P1 map-reduce | 已落地 | `_should_map_reduce`（≥1200s 或 >14000 字）→ `_chunk_lines`（约 480s、句间切）→ `_map_chunks`（并发 2、尾部文本衔接、单块重试 1 次）→ `_reduce`（归并要点、`_fill_missing_points` 用**全文**） | 块间衔接用「上一块尾部原文 120 字」而非计划里的「上一块摘要」，保留块并发、结果确定可测；单块失败降级为任务完成，结果新增可选字段 `partial_chunks`，摘要弹窗顶部提示「有 N 个分段未能总结」（三语文案），不 502 |
+| P1 块缓存 | 已落地 | `.runtime/summary_cache/<视频指纹>.<转写哈希>.chunks.json`；force 重生成只重跑 reduce | 键用转写哈希，SRT 改动即失效 |
+| P2 / 支线 | 未实施 | — | 待评审 |
+
+验证：`tests/test_summary.py` + 新增 [`tests/test_summary_optimizations.py`](../tests/test_summary_optimizations.py) 共 32 条全绿；全量 `pytest` 2305 passed / 22 skipped；`tsc -b --force` 0 error、vitest 29 passed、`npm run build` 通过并输出到 `server/api/webui`。
+
+## 0 结论与推荐顺序
+
+现状的短板不在「能不能出总结」，而在**长视频**：转写超过 14000 字就被均匀抽样砍掉一半以上内容，单轮大模型只能看到残篇；「每分钟至少 1 条」的补齐逻辑又只在**抽样后的残篇**里找原文，被抽掉的分钟根本补不回来。短视频（<10 分钟）现状已经够用，不必动。
+
+因此最优解不是「换更强的模型」，而是**按视频长度分流**：短视频维持单轮、把抽样改成「每分钟保底一条」的分层抽样；长视频改成分块 map-reduce，每块看全文、块间带上下文衔接，最后归并。ASR 与逐字对齐升级收益真实但代价高（新权重、CPU 推理、动到共享字幕模块），单独评审、默认不进主线。
+
+| 顺序 | 内容 | 性质 | 用户可感知 | 主要成本 / 代价 |
+|---|---|---|---|---|
+| **P0** | 分层抽样保覆盖 + 时间戳压缩 + 转写缓存 | 纯后端、接口零变更、可回退 | 长视频不再漏分钟；重生成不再重跑 Whisper | 开发约 0.5–1 天；token 持平或略降；风险低 |
+| **P1** | 长视频分块 map-reduce（带上下文衔接 + 块摘要缓存） | 核心质量提升 | 长视频要点铺满全片、细节不再被抽样丢掉 | 开发约 2–3 天；长视频 token 约 2–4×；并发触发风控风险中 |
+| **P2** | 中文 ASR（SenseVoice）/ 逐字对齐（whisperX）/ 句子切分（VideoLingo） | 可选、动共享字幕模块 | 中文转写更准更快、引用可逐字高亮 | 每项 3–5 天；新权重需用户下载（不打包）；CPU 推理耗时；回归面大 |
+| 支线 | 大模型 token 用量可观测（`usage` 落盘 + 任务详情展示） | 让 P1 成本可量化 | 任务详情能看到本次花了多少 token | 开发约 0.5 天；改 `chat()` 返回值牵动 2 处调用方 |
+
+**推荐**：P0 先做（低风险、立刻修长视频漏分钟）；P1 紧随（长视频质量的真正解法）；P2 与支线单独评审后再决定是否进 1.1。P0→P1 建议连续推进。
+
+## 1 红线与边界（先于设计）
+
+| # | 边界 | 具体约束 |
+|---|---|---|
+| B1 | **License 分档** | 本项目 MIT。Apache-2.0 / MIT / BSD 的项目**可借代码**（保留版权声明）；GPL-3.0（BibiGPT-v1）与**无许可证**（tldw、keepongo）的项目**只借思路、自行重写**，不复制源码、不引入其依赖。下表许可证为调研结论，**借代码前必须复核对方 LICENSE 原文**，避免 copyleft 传染。 |
+| B2 | **服务边界** | 8080 是用户自己的采集程序，不起停、不重启、不杀进程；改完后端代码由用户自行重启验证。本地验证用独立端口 + 独立 `MW_DATA_HOME`。 |
+| B3 | **模型权重不打包** | 任何新增本地推理权重（SenseVoice、whisperX 对齐模型、pyannote）一律不进安装包 / sidecar / `server/`，由用户首次使用时下载到 `paths.MODELS_DIR`（设置页 / `MW_MODELS_DIR`）。沿用 `AGENTS.md` 第 3 节。 |
+| B4 | **UI 文案不暴露内部工具名** | 用户可见文案 / 错误提示不写 Whisper、SenseVoice、whisperX、ffmpeg、yt-dlp、map-reduce 等内部名；工具名只留日志。沿用既有口径。 |
+| B5 | **数据目录与落盘契约** | 结果仍写视频旁 `<stem>.ai-summary.json`，任务仍落 `.runtime/summary_tasks.json`，跟随 `MW_DATA_HOME` 移动。新增缓存 sidecar 可以，**改结果文件名 / 目录层级 / 删现有字段不行**（前端 `SummaryResult` 与素材库 lookup 直接消费）。 |
+| B6 | **接口不变量** | `SummaryResult` / `SummaryTask` / `SummaryLookupItem` 的字段名一个不动；新增能力只增可选字段。`POST /summaries` 的 `title` 仍受 `max_length=120` 约束（前端已 `slice(0,120)`）。 |
+| B7 | **共享模块谨慎** | `subtitle_manager.transcribe_cues` / `resolve_video` 被字幕与总结共用。P0/P1 只动 `summary.py`，**不碰字幕模块**；P2 的 ASR 升级会动共享链路，必须全量回归字幕。 |
+| B8 | **版本与打包** | 版本号只走 `node tools/version_sync.mjs <x.y.z>`；`server/` 改动要出 macOS 包，按 `AGENTS.md` 第 1 节强制 `harden_app_bundle.py` 四层加固后再签名。 |
+
+## 2 开源能力借鉴总表
+
+> 「借代码」= 许可证允许且值得直接引入；「借思路」= 只学设计、自行重写（GPL / 无许可证，或实现与本项目栈不合）。
+
+| 项目 | 许可证 | 值得借的能力 | 落到本项目 | 借法 | 成本 / 代价 |
+|---|---|---|---|---|---|
+| **AI-Video-Transcriber** | Apache-2.0 | faster-whisper + 本地 LLM + **转写分块** + SRT/VTT 导出，架构与本项目最接近 | P1 分块 map-reduce 的骨架参照 | 借代码 / 思路 | 分块使 LLM 调用数 ×N；需自适配本项目 `model_settings.chat` |
+| **FunClip** | MIT | 中文 SenseVoice/Paraformer ASR；**`[start-end] text` 时间戳锚定抽取提示词** | P0 提示词锚定；P2 中文 ASR | 提示词借思路；ASR 借代码 | 提示词零成本；ASR 需新权重（下载不打包）+ CPU 推理 + 动字幕模块 |
+| **whisperX** | BSD-2 | **词级强制对齐** + 说话人分离（diarization） | P2 可选：引用逐字高亮 / 访谈分角色 | 借代码 | 对齐模型权重 + pyannote 需 HF token；CPU 上对齐慢；默认不开 |
+| **VideoLingo** | Apache-2.0 | 字幕**句子级切分 / 对齐**（把碎片自动字幕拼成整句） | P1/P2 转写预处理，提升可读性与锚定精度 | 借思路 | 切分逻辑中等开发量；过度切分会改时间戳，需回归 |
+| **steipete/summarize** | MIT | **字幕优先、无字幕再 ASR** 的兜底顺序；无音频视频走帧 OCR | 现状已是字幕优先（`_existing_cues`）；帧 OCR 不做 | 借思路 | 兜底顺序零成本（已具备）；帧 OCR 重且小众，明确不做 |
+| **audio-tldr-skill** | MIT | **转写按内容哈希缓存**；按模型上下文自适应；>20 分钟出时间线 | P0 转写缓存；P1 长度阈值分流 | 借代码 / 思路 | 缓存 sidecar 低成本；阈值需实测标定 |
+| **xiaoyuzhou-podcast** | MIT | 播客长音频转写 + 总结的产品形态 | P1 长视频体验参照 | 借思路 | 无直接代码收益 |
+| **BibiGPT-v1** | GPL-3.0 | 提示词模板；**`reduceSubtitleTimestamp` 时间戳压缩**（约 30 组 / 7 句保留组首时间戳）；`limitTranscriptByteLength` 截断 | P0 时间戳压缩 + 长度控制 | **只借思路** | 压缩降 token；过度压缩会丢时间精度，需保底每句锚点 |
+| **tldw** | 无许可证 | 长视频 **rolling / map-reduce** + **Next-Context 上下文衔接** + Speaker-Map | P1 块间衔接设计 | **只借思路** | 衔接增加每块输入 token；部分块失败需降级策略 |
+| **keepongo/video-summarizer** | 无许可证 | **三级字幕兜底**（平台字幕 → 自动生成 → ASR） | 现状两级（SRT → Whisper），第三级收益有限 | 只借思路 | 多级兜底增加延迟与失败面 |
+
+## 3 现状与瓶颈（代码取证）
+
+| 现状落点 | 行为 | 瓶颈 |
+|---|---|---|
+| `summary.py:43` `MAX_TRANSCRIPT_CHARS=14000` | 转写超 14000 字触发抽样 | 长视频上下文墙 |
+| `_sample_transcript`（约 205 行） | `lines[::step]` **均匀步进抽样**，step 随长度增大 | 60 分钟视频可能丢掉 50–75% 的句子，且**整分钟被抽掉** |
+| `_quality_problems` / `_missing_minutes` | 检查「每分钟至少 1 条」、末条 ≥85% 时长 | 能发现漏分钟，但补不回来（见下） |
+| `_fill_missing_points`（754 行）→ `_transcript_excerpt(transcript, missing)` | 从**抽样后的 transcript** 里摘缺失分钟原文 | 被抽掉的分钟在残篇里没有原文 → excerpt 为空 → 直接返回原样，**该分钟永久缺失** |
+| `_run`（639 行）每次 `generate` 都重走 `_existing_cues` / `transcribe_cues` | force 重生成时**不复用**上次结果里的 `transcript` | 无 SRT 的视频每次重生成都重跑 Whisper，浪费 CPU 与时间 |
+| `model_settings.chat`（207 行）返回 `str` | 非流式、`json_mode`、`temperature=0.3`，**不返回 `usage`** | 实际 token 成本不可观测，P1 的代价无法量化 |
+| `_point_range`（约 110 行） | <180s 3–5 条、<600s 6–10 条、否则 10–14 条，下限 `max(low, ceil(duration/60))` | 长视频要求条数多，单轮残篇更难铺满 |
+
+**核心结论**：长视频「漏分钟」是**抽样 + 补齐共用残篇**的结构性 bug，不是模型不够强。P0 的分层抽样能立刻保住覆盖，P1 的 map-reduce 才能保住细节。
+
+## 4 分期方案
+
+### P0 · 低成本快赢（纯后端、接口零变更、可回退）
+
+**目标**：不动接口、不动字幕模块，立刻修长视频漏分钟，并消除重生成的重复转写。
+
+**借鉴来源**：BibiGPT 时间戳压缩（思路）、FunClip 时间戳锚定提示词（思路）、audio-tldr 转写哈希缓存（代码/思路）、steipete 字幕优先（已具备）。
+
+**改动落点**：仅 `server/api/services/summary.py`（+ 必要时一个缓存 sidecar）。
+
+| 子项 | 设计 | 收益 | 成本 / 代价 |
+|---|---|---|---|
+| P0-a 分层抽样 | `_sample_transcript` 改为**按分钟分桶**：每桶保底留 1 条，再在桶内均匀抽稀到 14000 字以内 | 任何分钟都不再被整段抽掉，`_fill_missing_points` 总能找到原文 | 开发约 2–3 小时；长视频仍只保 1 句/分钟（细节有损，P1 解决）；抽样口径变化需回归 `_quality_problems` |
+| P0-b 时间戳压缩 | 转写行从逐句 `[mm:ss]` 改为**分组保留组首时间戳**（BibiGPT `reduceSubtitleTimestamp` 思路），组内句子共享锚点 | 同样字数下塞进更多正文，token 略降 | 开发约 2 小时；过度压缩会丢时间精度——**保底每句仍可回溯到组首秒**，`points.start` 精度降到组级（可接受） |
+| P0-c 提示词锚定 | 用户消息明确「`start` 必须取自方括号锚点秒」（FunClip `[start-end]` 思路），与现有「换算成秒」口径合并 | 减少模型瞎编时间戳 | 提示词改动，近零成本；需实测不劣化现有通过率 |
+| P0-d 转写缓存 | force 重生成时**优先复用**上次 `<stem>.ai-summary.json` 里的 `transcript`（视频 mtime/size 未变才用）；或落 `<stem>.transcript.json` 按内容哈希缓存 | 无 SRT 视频重生成不再重跑 Whisper | 开发约 3–4 小时；新增 sidecar 要纳入素材库删除连带清理（B5）；哈希/mtime 失效判断需回归 |
+
+**P0 总成本**：开发约 0.5–1 天；token 持平或略降（压缩抵消分层多留的句子）；本地 CPU 几乎零增量（Whisper 只在缓存失效时跑）；风险低（仅 `summary.py`，接口与字幕不动）。
+
+**验收**：造一个 60 分钟、转写 4 万字的假视频，改造前 `_missing_minutes` 非空且补齐失败，改造后**每分钟都有要点**；force 重生成不再调 `transcribe_cues`（桩断言）；短视频（<10 分钟）输出与改造前逐字段一致；`tests/test_summary*.py` 全绿 + 新增分层抽样/缓存用例。
+
+---
+
+### P1 · 长视频分块 map-reduce（核心质量提升）
+
+**目标**：长视频不再靠残篇单轮，而是**每块看全文**、块间带上下文衔接，最后归并出覆盖全片的 overview / points / keywords / quote。
+
+**借鉴来源**：tldw 的 rolling/map-reduce + Next-Context 衔接（思路）、AI-Video-Transcriber 的分块骨架（代码/思路）、BibiGPT 长度控制（思路）、audio-tldr 的 >20 分钟时间线（思路）。
+
+**触发阈值**：仅当 `duration > 20 分钟` **或** 转写字数 `> MAX_TRANSCRIPT_CHARS` 时走 map-reduce；否则维持 P0 单轮。阈值需实测标定（决策项 D2）。
+
+**关键设计**
+1. **分块**：按时间窗切（每块约 5–8 分钟，块内转写全文不抽样），块边界落在句子间隙，避免切断语义。
+2. **map**：每块独立调 `model_settings.chat`，产出该块的 `points[]`（带真实秒）+ 一句块摘要 + 该块关键词。块间**并发但受 `MAX_CONCURRENT` 与服务商频控双重约束**。
+3. **Next-Context 衔接**（tldw 思路）：每块输入带上一块的尾部摘要（约 200 字），保证跨块论点连贯、不重复。**实施取「上一块尾部原文 120 字」**，与块并发兼容且结果确定。
+4. **reduce**：把所有块摘要 + points 喂给一轮归并，产出全片 overview（200–400 字）、keywords、quote，并校验每分钟覆盖；不足处只针对缺失块补一轮（复用现有 `_fill_missing_points` 思路，但原文来自**完整块**而非残篇）。
+5. **块摘要缓存**：按「转写内容哈希 + 块边界 + 模型名」缓存块结果，force 重生成或 reduce 失败重试时不重跑 map。
+6. **降级**：任一块失败重试 1 次仍失败 → 该块标缺失、reduce 用其余块照常出结果并在任务 detail 注明「第 X 段未能总结」，**整单不 502**（对齐 docs/09 单源降级口径）。
+
+**改动落点**：`summary.py` 新增 `_chunk_lines` / `_map_chunks` / `_reduce`（实际命名），`_summarize` 按阈值分流（`_should_map_reduce`）；`_run` 的 `summarizing` 阶段进度按块推进（72→92 区间细分）。接口与结果结构不变（B6）。
+
+**成本 / 代价**
+- **token**：单轮输入 ≈ 抽样后 14000 字；map-reduce 输入 ≈ **全片转写**（60 分钟约 4 万字）+ 每块衔接摘要 + reduce 输入（块摘要合计）。粗估长视频总 token 为单轮的 **2–4×**（精确值取决于模型与分块数，需支线 `usage` 可观测后实测）。输出 token 也 ×N（N 块各一份 + 归并）。
+- **延迟**：块并发时墙钟 ≈ max(单块) + reduce，**不是** N×单块；但服务商频控（429）可能把并发压成串行，长视频 wall-clock 上升。`chat()` 已对 429 给「请求过于频繁」文案。
+- **本地 CPU/RAM**：近零增量（LLM 在远端）；缓存哈希计算可忽略。
+- **开发**：约 2–3 天（分块 + 并发 + 衔接 + 归并 + 缓存 + 降级 + 进度）。
+- **风险（中）**：部分块失败、跨块重复/割裂、频控、缓存键设计。靠降级 + 衔接 + 缓存 + 变异电池覆盖。
+
+**验收**：60 分钟假视频 map-reduce 后每分钟有要点、overview 覆盖全片论点论据结论；断一块（桩超时）其余照常出结果且 detail 注明缺失段；块缓存命中时 force 重生成不重跑 map（桩断言）；短视频仍走单轮、输出不变；并发不超过 `MAX_CONCURRENT`；新增用例并入 [`tests/test_summary_optimizations.py`](../tests/test_summary_optimizations.py)。
+
+---
+
+### P2 · 可选 ASR / 对齐升级（高成本，单独评审，默认不进主线）
+
+> 这三项收益真实，但都**动到共享字幕模块或引入新权重**，代价与回归面远大于 P0/P1。建议 P0/P1 落地后按用户实际痛点逐项评审，不打包进 1.1 默认路径。
+
+| 子项 | 借鉴 | 收益 | 成本 / 代价 | 推荐 |
+|---|---|---|---|---|
+| P2-a 中文 ASR | FunClip SenseVoice/Paraformer（MIT，借代码） | 中文转写更准、CPU 上更快（用户环境无 CUDA 12，纯 CPU） | 新权重（数百 MB，**下载不打包** B3）；新依赖 funasr/modelscope；**动 `subtitle_manager` 共享链路**，字幕全量回归；开发 3–5 天 | 暂缓；中文准确率成痛点时再评审 |
+| P2-b 逐字对齐 + 说话人分离 | whisperX（BSD-2，借代码） | 引用可逐字高亮；访谈/播客分角色 | 对齐模型权重 + pyannote 需 HF token（ gating）；CPU 对齐慢；默认不开；开发 3–5 天 | 暂缓；总结场景句级 start 已够跳转 |
+| P2-c 句子切分 | VideoLingo（Apache，借思路） | 碎片自动字幕拼成整句，转写更可读、锚定更准 | 切分逻辑中等；过度切分改时间戳需回归；开发 2–3 天 | 可选；P1 分块前处理顺带评估 |
+
+**P2 共性代价**：新权重一律用户下载（B3），安装包体积不变；CPU 推理增加耗时与内存；动共享字幕模块的回归面覆盖字幕 + 总结两条链路；许可证虽允许借代码，仍需复核 LICENSE 并保留声明（B1）。
+
+---
+
+### 支线 · token 用量可观测（让 P1 成本可量化）
+
+**目标**：把大模型返回的 `usage`（prompt/completion/total tokens）落进任务与结果，任务详情可选展示，使 P1 的「2–4×」从估算变实测。
+
+**现状**：`model_settings.chat`（207 行）只返回 `str`，丢弃了响应里的 `usage`。
+
+**设计**：新增 `chat_with_usage()` 返回 `(text, usage)`，`chat()` 保持原签名 internally 复用；`summary.py` 累计各轮/各块 usage 落 `task` 与结果可选字段 `token_usage`。前端任务详情按需展示（B4：文案用「本次用量」不写 token 内部名也行，决策项 D4）。
+
+**成本 / 代价**：开发约 0.5 天；改 `chat()` 牵动 `test_connection` 与 `summary` 两处调用方（用新增函数避免破坏）；部分兼容实现不返回 `usage`，需容忍缺失。
+
+## 5 成本与代价汇总（用户最关心）
+
+| 维度 | P0 | P1 | P2（每项） | 支线 |
+|---|---|---|---|---|
+| 开发量 | 0.5–1 天 | 2–3 天 | 3–5 天 | 0.5 天 |
+| LLM token | 持平 / 略降 | 长视频 **2–4×**（仅 >20 分钟触发） | 不变（ASR 是本地） | 不变 |
+| 墙钟延迟 | 略降（缓存省 Whisper） | 并发≈单块+归并；频控时上升 | 本地 CPU 推理增加 | 不变 |
+| 本地 CPU/RAM | 近零 | 近零 | **新权重 + CPU 推理** | 近零 |
+| 安装包体积 | 不变 | 不变 | **不变**（权重不打包 B3） | 不变 |
+| 新依赖 | 无 | 无 | funasr/modelscope/pyannote 等 | 无 |
+| 回归面 | 仅总结 | 仅总结 | **总结 + 字幕共享链路** | 模型设置 2 调用方 |
+| 许可证 | 思路（GPL/无许可证自行重写） | 思路 + Apache 骨架 | MIT/BSD/Apache 可借代码，需复核 | 无 |
+| 主要风险 | 抽样口径变化 | 部分块失败 / 频控 / 跨块割裂 | 权重 gating / CPU 慢 / 共享回归 | usage 缺失兼容 |
+
+**一句话权衡**：P0 几乎免费修长视频漏分钟；P1 用「长视频 2–4× token + 中等复杂度」换「全片细节不丢」，且只对长视频触发、短视频不受影响；P2 用「新权重 + CPU 耗时 + 动共享模块」换「中文更准 / 逐字对齐」，收益对总结场景边际递减，默认暂缓。
+
+## 6 待决决策项（请复核）
+
+| # | 决策 | 推荐 | 影响 |
+|---|---|---|---|
+| D1 | P0 分层抽样后，长视频是否仍保留单轮路径 | **保留**：≤20 分钟单轮，>20 分钟才 P1（已实施） | 避免短视频徒增 token 与复杂度 |
+| D2 | P1 触发阈值（时长 / 字数） | **20 分钟 或 14000 字**，实测标定（已按 `MAP_REDUCE_MIN_SECONDS=1200` / `MAX_TRANSCRIPT_CHARS` 落地） | 阈值过低浪费 token，过高漏掉该分块的片子 |
+| D3 | P2 是否进 1.1 | **先不进**，P0/P1 后按痛点逐项评审 | 动共享字幕模块 + 新权重，回归面大 |
+| D4 | token 用量是否在 UI 展示 | **任务详情可选展示**，文案不暴露内部名（B4） | 牵动三语言与任务详情布局 |
+| D5 | 块摘要缓存落盘位置 | **`RUNTIME_DIR/summary_cache/`**（随 `MW_DATA_HOME` 走），不做视频旁 sidecar，避免素材库删除连带（已实施） | 缓存不进素材库目录，删素材无需额外清理 |
+
+## 7 变异点与变异电池
+
+按项目既定流程：offline asserts → 源码修改 → 变异点核对 → 变异电池 → 文档同步 → 中文提交。
+
+| 变异 | 期望行为 |
+|---|---|
+| 60 分钟视频均匀抽样抽掉某整分钟 | P0 分层抽样后该分钟仍保底 1 条，`_fill_missing_points` 能找到原文 |
+| force 重生成、视频未变 | 复用缓存转写，**不调** `transcribe_cues`（桩断言） |
+| 视频 mtime/size 变了 | 缓存失效，重跑转写，不用旧 transcript |
+| P1 某块超时 / 抛异常 | 重试 1 次仍失败 → 标缺失、reduce 用其余块出结果、detail 注明，整单不 502 |
+| P1 块并发 | 同时在飞块数 ≤ `MAX_CONCURRENT`，不压垮服务商 |
+| P1 块缓存命中 | force 重生成不重跑 map，只重跑 reduce |
+| 短视频（<10 分钟） | 仍走单轮，输出与改造前逐字段一致 |
+| 时间戳压缩过度 | 每句仍可回溯组首秒，`points.start` 不出现 NaN / 越界 |
+| 服务商不返回 usage | 支线容忍缺失，不抛异常、不影响总结 |
+| 切换 `MW_DATA_HOME` | 缓存 sidecar 跟随新目录，不串旧数据、不写绝对路径 |
+
+## 8 验收与回归口径
+
+- **不以接口返回自证**：每期在真实页面点一遍（生成 → 运行态耗时 → 完成 → 要点跳转 → 重生成），WebUI 有云端登录门，端到端验证需桩 `/auth/me` + 本地 token 绕过；**绝不登录试用云账号**（1 桌面席位，登录会顶掉用户设备）。后端改动由用户自行重启 8080。
+- **离线断言**：`tests/test_summary*.py` 全绿（当前 32 条）+ 每期新增用例（P0 分层抽样/缓存、P1 map-reduce/降级/缓存）；全量 `pytest` 2305 passed / 22 skipped。
+- **变异电池**：P0/P1 的变异行已由离线用例覆盖；独立变异电池本轮未跑。
+- **版本漂移**：`node tools/version_sync.mjs --check`。
+- **文档同步**：`CHANGELOG.md` `[未发布]`（中文）；三语言 `ai.json` / `tasks.json`（若 UI 文案变动）；本文档随实施进度更新状态；`docs/README.md` 速查表与 `.vitepress` 侧边栏（若登记为正式文档）。
+- **打包**：`server/` 改动要出 macOS 包，按 `AGENTS.md` 第 1 节强制 `harden_app_bundle.py` 四层加固后再签名；新增权重不进包（B3）。
+- 提交信息用中文；不碰用户在跑的 8080；不提交 unless 用户明确要求。
+
+## 9 明确不做
+
+- **帧 OCR 总结无音频视频**（steipete 思路）：小众、需 OCR 模型与抽帧，代价远高于收益。
+- **复制 GPL-3.0 / 无许可证源码**（BibiGPT-v1、tldw、keepongo）：只借思路、自行重写（B1）。
+- **把新权重打进安装包**：SenseVoice / whisperX / pyannote 一律用户下载（B3）。
+- **默认开启说话人分离**：总结场景句级 start 已够跳转，diarization 的 HF gating + CPU 代价不划算（P2-b 暂缓）。
+- **为短视频强上 map-reduce**：≤20 分钟维持单轮，避免徒增 token 与复杂度（D1）。
+- **改结果文件名 / 目录层级 / 删现有字段**：前端与素材库直接消费（B5/B6）。

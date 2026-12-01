@@ -1,0 +1,353 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 水印字体随包分发（思源黑体 GB2312 子集，OFL），与后端渲染成片用的是同一份 */
+@font-face {
+  font-family: 'Watermark Noto Sans SC';
+  src: url('./assets/fonts/NotoSansSC-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Watermark Noto Sans SC';
+  src: url('./assets/fonts/NotoSansSC-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+/* 宋体 / 楷体同样随包，与后端 Pillow 用的是同一份子集文件 */
+@font-face {
+  font-family: 'Watermark Noto Serif SC';
+  src: url('./assets/fonts/NotoSerifSC-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Watermark Noto Serif SC';
+  src: url('./assets/fonts/NotoSerifSC-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Watermark LXGW WenKai';
+  src: url('./assets/fonts/LXGWWenKai-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* 霞鹜文楷没有 Bold，Medium 作为加粗档，和后端映射一致 */
+@font-face {
+  font-family: 'Watermark LXGW WenKai';
+  src: url('./assets/fonts/LXGWWenKai-Medium.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+
+    --app-bg: 245 245 242;
+    --app-surface: 255 255 255;
+    --app-surface-2: 250 250 248;
+    --app-surface-3: 241 241 237;
+
+    --app-line: 230 230 224;
+    --app-line-strong: 212 212 203;
+
+    --app-ink: 28 28 26;
+    --app-ink-2: 84 84 77;
+    --app-ink-3: 134 134 124;
+    --app-ink-4: 170 170 160;
+
+    --app-good: 55 118 78;
+    --app-good-soft: 236 244 239;
+    --app-warn: 146 102 30;
+    --app-warn-soft: 249 243 231;
+    --app-bad: 167 66 58;
+    --app-bad-soft: 251 238 236;
+    --app-unread: 176 54 42;
+    --app-unread-soft: 251 238 235;
+    --app-unread-line: 238 216 211;
+    --app-info: 58 95 138;
+    --app-info-soft: 237 242 248;
+
+    --background: 60 11% 96%;
+    --foreground: 60 4% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 60 4% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 60 4% 11%;
+    --primary: 60 4% 11%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 60 7% 95%;
+    --secondary-foreground: 60 4% 20%;
+    --muted: 60 7% 95%;
+    --muted-foreground: 60 3% 42%;
+    --accent: 60 7% 94%;
+    --accent-foreground: 60 4% 11%;
+    --destructive: 5 47% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 60 7% 89%;
+    --input: 60 7% 89%;
+    --ring: 60 4% 11%;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    --app-bg: 23 23 21;
+    --app-surface: 30 30 27;
+    --app-surface-2: 35 35 32;
+    --app-surface-3: 41 41 37;
+
+    --app-line: 51 51 46;
+    --app-line-strong: 68 68 60;
+
+    --app-ink: 236 235 229;
+    --app-ink-2: 178 177 168;
+    --app-ink-3: 133 132 124;
+    --app-ink-4: 101 100 93;
+
+    --app-good: 133 183 148;
+    --app-good-soft: 33 53 41;
+    --app-warn: 203 164 98;
+    --app-warn-soft: 51 44 30;
+    --app-bad: 210 139 131;
+    --app-bad-soft: 51 33 31;
+    --app-unread: 226 138 124;
+    --app-unread-soft: 58 32 28;
+    --app-unread-line: 84 46 40;
+    --app-info: 141 170 201;
+    --app-info-soft: 32 43 56;
+
+    --background: 60 5% 9%;
+    --foreground: 60 7% 92%;
+    --card: 60 5% 12%;
+    --card-foreground: 60 7% 92%;
+    --popover: 60 5% 13%;
+    --popover-foreground: 60 7% 92%;
+    --primary: 60 7% 92%;
+    --primary-foreground: 60 5% 9%;
+    --secondary: 60 5% 16%;
+    --secondary-foreground: 60 7% 88%;
+    --muted: 60 5% 16%;
+    --muted-foreground: 60 4% 65%;
+    --accent: 60 5% 18%;
+    --accent-foreground: 60 7% 92%;
+    --destructive: 5 50% 62%;
+    --destructive-foreground: 60 5% 9%;
+    --border: 60 5% 22%;
+    --input: 60 5% 22%;
+    --ring: 60 7% 80%;
+  }
+
+  * {
+    @apply border-line;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-app-bg text-ink antialiased;
+    font-family: Inter, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background: rgb(var(--app-ink) / 0.16);
+  }
+
+  input,
+  textarea,
+  select,
+  button {
+    font: inherit;
+  }
+
+  .line-clamp-1,
+  .line-clamp-2,
+  .line-clamp-3,
+  .line-clamp-4 {
+    white-space: normal !important;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-line bg-app-surface shadow-card;
+  }
+
+  .panel-header {
+    @apply flex items-center justify-between gap-4 border-b border-line px-5 py-3.5;
+  }
+
+  .field-label {
+    @apply text-[12px] font-medium text-ink-secondary;
+  }
+
+  .field-hint {
+    @apply text-[11.5px] leading-[1.55] text-ink-muted;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hairline {
+    @apply border-line;
+  }
+
+  .crawl-page-container {
+    container-type: inline-size;
+  }
+
+  .crawl-config-card {
+    container-type: inline-size;
+  }
+
+  .crawl-workspace-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1.25rem;
+  }
+
+  .crawl-aside-stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    align-items: start;
+    gap: 1rem;
+  }
+
+  @container (min-width: 980px) {
+    .crawl-workspace-grid {
+      grid-template-columns: minmax(0, 1fr) 356px;
+    }
+
+    .crawl-workspace-aside {
+      position: sticky;
+      top: 1.25rem;
+    }
+
+    .crawl-aside-stack {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @container (min-width: 1180px) {
+    .crawl-workspace-grid {
+      grid-template-columns: minmax(0, 1fr) 396px;
+    }
+  }
+
+  .crawl-quantity-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    align-items: start;
+    gap: 1rem;
+  }
+
+  .crawl-toggles-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.25rem 1.5rem;
+  }
+}
+
+/* Quiet scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--app-line-strong)) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--app-line-strong));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--app-ink-4));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Logs stay monospace even if the OS lacks the preferred font */
+.log-message {
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+video:fullscreen,
+video:-webkit-full-screen {
+  max-height: none !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  object-fit: contain !important;
+  background-color: #000 !important;
+}
+
+/* 右下角任务通知 toast：入场动画 + 底部倒计时线 */
+@keyframes notification-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes notification-toast-bar {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.notification-toast-in {
+  animation: notification-toast-in 0.18s ease-out;
+}

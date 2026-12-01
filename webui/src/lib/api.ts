@@ -1,0 +1,1761 @@
+import axios from 'axios'
+import type {
+  CrawlerConfig,
+  CrawlerStatus,
+  CrawlRun,
+  LogEntry,
+  DataFile,
+  DataRun,
+  DataSummary,
+  NoteRecord,
+  CommentRecord,
+  RecordKind,
+  RecordListResponse,
+  RecordSort,
+  Platform,
+  ConfigOption,
+  CreatorFavorite,
+  CreatorPostsResult,
+  CollectedCreatorPostsResult,
+  CreatorResolveResult,
+  ContentFavorite,
+  ContentCreatorResolve,
+  AutoTrackingState,
+  AutoTrackingSettings,
+} from '@/types/crawler'
+import type {
+  KBAddCreatorPayload,
+  KBAnalysis,
+  KBCardResponse,
+  KBCreator,
+  KBIdeaRef,
+  KBOverview,
+  KBPlatform,
+  KBPoolItem,
+  KBScope,
+  KBSearchCandidate,
+  KBWorkList,
+  KBWorkQuery,
+  PoolStatus,
+} from '@/types/knowledge'
+import type { HotListResponse } from '@/types/discover'
+import type {
+  YtInsightsStatus,
+  YtOverview,
+  YtReport,
+  YtRetention,
+  YtSyncRequest,
+  YtSyncResult,
+} from '@/types/youtubeInsights'
+import type {
+  DownloadQueueResponse,
+  DownloadSettings,
+  DownloadSettingsResponse,
+  LinkDownloadGroup,
+  LinkDownloadGroupsResponse,
+  LinkDownloadJob,
+  LinkDownloadJobsResponse,
+  LinkParseResult,
+  WatermarkInspect,
+  WatermarkQuality,
+  WatermarkRegion,
+  WatermarkSourceKind,
+  WatermarkTarget,
+  WatermarkTask,
+} from '@/types/download'
+import type {
+  AudioExtractFormat,
+  AudioExtractInspect,
+  AudioExtractTarget,
+  AudioExtractTask,
+  AudioExtractTasksResponse,
+} from '@/types/audioExtract'
+import type {
+  MediaOutputsSummary,
+  TextExtractFileResponse,
+  TextExtractInspect,
+  TextExtractTarget,
+  TextExtractTask,
+  TextExtractTasksResponse,
+  TextPolishResponse,
+} from '@/types/textExtract'
+import type { PanDownloadResponse, PanProviderListResponse, PanShareResult } from '@/types/pan'
+import type {
+  VideoSiteDownloadsResult,
+  VideoSiteDownloadTask,
+  VideoSiteEpisodesResult,
+  VideoSitePlatform,
+  VideoSiteResolveLinkResult,
+  VideoSiteSearchResult,
+} from '@/types/videoSite'
+import type { PlatformAuthEntry, ScanLoginSession } from '@/types/platformAuth'
+import type {
+  MusicCategoryPlaylistsResult,
+  MusicCollection,
+  MusicCollectionPatch,
+  MusicCollectionsResult,
+  MusicJob,
+  MusicPlaylistCategoriesResult,
+  MusicToplistsResult,
+  MusicLibraryResult,
+  MusicLibraryDeleteResult,
+  MusicLoginState,
+  MusicLyricsDocument,
+  MusicLyricsResult,
+  MusicPlatformId,
+  MusicPlatformInfo,
+  MusicPreviewInfo,
+  MusicQualityOption,
+  MusicResolveResult,
+  MusicSearchResult,
+  MusicSettings,
+  MusicSwitchResult,
+  MusicTrack,
+} from '@/types/music'
+import type {
+  MaterialActionResult,
+  MaterialCoverRefresh,
+  MaterialCreatorResolve,
+  MaterialListResponse,
+  MaterialQuery,
+  NoteDetail,
+} from '@/types/library'
+import type {
+  PlatformSubtitleResponse,
+  SubtitleBurnTask,
+  SubtitleFileResponse,
+  SubtitleLang,
+  SubtitleModelsResponse,
+  SubtitleModelSize,
+  SubtitleModelTarget,
+  SubtitleStatusResponse,
+  SubtitleTarget,
+  SubtitleTask,
+  SubtitleTasksResponse,
+} from '@/types/subtitle'
+import type {
+  SummaryLookupResponse,
+  SummaryResult,
+  SummaryTask,
+  SummaryTasksResponse,
+} from '@/types/summary'
+import type {
+  ModelSettings,
+  ModelSettingsTestResponse,
+  ModelSettingsUpdate,
+} from '@/types/modelSettings'
+import type {
+  ContentExtractResult,
+  ContentRecentResponse,
+  ContentSaveResult,
+  ContentSavedDetail,
+} from '@/types/download'
+import type {
+  NotificationListResponse,
+  NotificationReadResult,
+} from '@/types/notification'
+import type {
+  TtsGeneratePayload,
+  TtsOutputsResponse,
+  TtsSegmentsResponse,
+  TtsStatusResponse,
+  TtsTask,
+  TtsTasksResponse,
+  TtsRuntimeVariant,
+  TtsVoice,
+  TtsVoiceCreatePayload,
+  TtsVoicePreview,
+  TtsVoicePreviewProgress,
+  TtsVoiceQuality,
+  TtsVoiceWaveform,
+  TtsPronunciation,
+  TtsPronunciationPayload,
+  TtsPronunciationTest,
+  TtsPronunciationsResponse,
+} from '@/types/tts'
+import type {
+  ImageMakerItem,
+  ImageMakerItemsResponse,
+  ImageMakerLine,
+  ImageMakerStatus,
+} from '@/types/imageMaker'
+import type {
+  VideoComposeClipKind,
+  VideoComposeClipListResponse,
+  VideoComposeFolderList,
+  VideoComposeImportResponse,
+  VideoComposeSeriesResponse,
+  VideoComposeSettings,
+  VideoComposeStartPayload,
+  VideoComposeTask,
+  VideoComposeTasksResponse,
+  VideoComposeWatermarkFontList,
+  VideoComposeWatermarkFontUpload,
+  VideoComposeWatermarkImage,
+} from '@/types/videoCompose'
+import type {
+  HighlightAutoBundle,
+  HighlightAutoJob,
+  HighlightAutoJobsResponse,
+  HighlightAutoPreview,
+  HighlightOutputsResponse,
+  HighlightPlatformsResponse,
+  HighlightRecord,
+  HighlightRenderTask,
+  HighlightRenderTasksResponse,
+  HighlightSourcesResponse,
+  HighlightSourceSeriesResponse,
+  HighlightTask,
+  HighlightTasksResponse,
+} from '@/types/highlights'
+import type {
+  OAuthStartResponse,
+  OAuthStatusResponse,
+  PublishAuthStatusResponse,
+  PublishPlatformListResponse,
+  PublishTask,
+  PublishTaskCreate,
+  PublishTaskCreateResponse,
+  PublishTaskDeleteResponse,
+  PublishTaskListResponse,
+  PublishTitleSuggestResponse,
+  PublishWorkListResponse,
+  PublishWorksParams,
+  StudioStatusResponse,
+} from '@/types/publish'
+
+// 浏览器里走同源 /api；桌面壳或独立部署可用 VITE_API_BASE 指向完整地址
+export const API_BASE = import.meta.env.VITE_API_BASE || '/api'
+
+export type ClientRuntimeMode =
+  | 'web_standalone'
+  | 'macos_sidecar'
+  | 'windows_sidecar'
+  | 'ios_companion'
+
+export function detectClientRuntimeMode(): ClientRuntimeMode {
+  if (typeof window !== 'undefined') {
+    const w = window as unknown as {
+      __TAURI_INTERNALS__?: unknown
+      __MWB_DESKTOP_HOST__?: unknown
+      webkit?: { messageHandlers?: unknown }
+    }
+    if (w.__TAURI_INTERNALS__ || w.__MWB_DESKTOP_HOST__) {
+      return 'macos_sidecar'
+    }
+    // Electron 壳默认 UA 带 Electron/x.y，按平台区分桌面端身份
+    if (typeof navigator !== 'undefined' && /Electron\//.test(navigator.userAgent)) {
+      return /Windows/i.test(navigator.userAgent) ? 'windows_sidecar' : 'macos_sidecar'
+    }
+  }
+  return 'web_standalone'
+}
+
+const api = axios.create({
+  baseURL: API_BASE,
+  timeout: 30000,
+  headers: {
+    'Content-Type': 'application/json',
+    'X-MWB-Client-Mode': detectClientRuntimeMode(),
+  },
+})
+
+api.interceptors.response.use(
+  (res) => res,
+  (error) => {
+    const status = error?.response?.status
+    const detail = error?.response?.data?.detail
+    if (status === 428 || (detail && typeof detail === 'object' && detail.code === 'CHROME_BROWSER_REQUIRED')) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mwb:chrome-required', { detail }))
+      }
+    }
+    return Promise.reject(error)
+  },
+)
+
+export type { CrawlerConfig, CrawlerStatus, LogEntry, DataFile }
+
+export interface FilePreviewResponse {
+  data: Record<string, unknown>[]
+  total: number
+  columns?: string[]
+}
+
+export const discoverApi = {
+  getHot: (platform: string, limit = 50) =>
+    api.get<HotListResponse>('/discover/hot', { params: { platform, limit } }),
+}
+
+export interface HomefeedPreviewCandidate {
+  aweme_id: string
+  title: string
+  cover: string
+  author: string
+  liked_count: number
+  duration_ms: number
+  aweme_type: string
+  kind: 'video' | 'gallery'
+  url: string
+  /** 素材库已有这条作品（可整条已收录过，不再勾选） */
+  collected: boolean
+}
+
+export interface HomefeedPreviewResult {
+  status: string
+  platform: string
+  run_id: string
+  fetched_at: string | null
+  running: boolean
+  started_at: string | null
+  finished_at: string | null
+  candidates: HomefeedPreviewCandidate[]
+  totals: { fetched: number; collected: number; skipped: number }
+  progress: { fetched: number; target: number; skipped: number }
+}
+
+export interface SearchPreviewCandidate extends HomefeedPreviewCandidate {
+  /** 搜索响应里的签名播放地址，只用于当场试看；过期后播放失败不影响勾选 */
+  play_url?: string
+}
+
+export interface SearchPreviewResult
+  extends Omit<HomefeedPreviewResult, 'candidates'> {
+  keywords: string[]
+  candidates: SearchPreviewCandidate[]
+}
+
+export const crawlerApi = {
+  enqueue: (config: CrawlerConfig) => api.post('/crawler/enqueue', config),
+  start: (config: CrawlerConfig) => api.post('/crawler/start', config),
+  getHomefeedPreview: (platform = 'dy', runId = '') =>
+    api.get<HomefeedPreviewResult>('/crawler/homefeed/preview', {
+      params: { platform, ...(runId ? { run_id: runId } : {}) },
+    }),
+  collectHomefeed: (payload: { platform: string; run_id: string; aweme_ids: string[] }) =>
+    api.post<{ status: string; run_id: string; count: number; preview_run_id: string }>(
+      '/crawler/homefeed/collect',
+      payload,
+    ),
+  getSearchPreview: (platform = 'dy', runId = '') =>
+    api.get<SearchPreviewResult>('/crawler/search/preview', {
+      params: { platform, ...(runId ? { run_id: runId } : {}) },
+    }),
+  collectSearch: (payload: {
+    platform: string
+    run_id: string
+    aweme_ids: string[]
+    enable_media?: boolean
+    enable_comments?: boolean
+    enable_sub_comments?: boolean
+  }) =>
+    api.post<{ status: string; run_id: string; count: number; preview_run_id: string }>(
+      '/crawler/search/collect',
+      payload,
+    ),
+  stop: (platform?: string) =>
+    api.post('/crawler/stop', null, {
+      params: platform ? { platform } : undefined,
+    }),
+  getStatus: () => api.get<CrawlerStatus>('/crawler/status'),
+  getRuns: (limit = 500) => api.get<{ runs: CrawlRun[] }>('/crawler/runs', { params: { limit } }),
+  deleteRun: (runId: string) =>
+    api.delete<{ status: string; run_id: string }>(`/crawler/runs/${encodeURIComponent(runId)}`),
+  retryRun: (runId: string) =>
+    api.post<{ status: string; run_id: string; retried_from: string }>(
+      `/crawler/runs/${encodeURIComponent(runId)}/retry`,
+    ),
+  getRunLogs: (runId: string, limit = 500) =>
+    api.get<{ run_id: string; logs: LogEntry[] }>(
+      `/crawler/runs/${encodeURIComponent(runId)}/logs`,
+      { params: { limit } },
+    ),
+  getLogs: (limit = 100) => api.get<{ logs: LogEntry[] }>('/crawler/logs', { params: { limit } }),
+  resolveCreators: (queries: string[], platform = 'dy') =>
+    api.post<{ results: CreatorResolveResult[] }>(
+      '/crawler/resolve-creators',
+      { platform, queries },
+      { timeout: 300000 },
+    ),
+  getCreatorPosts: (platform: string, creatorId: string, cursor = '', limit = 30) =>
+    api.post<CreatorPostsResult>(
+      '/crawler/creator-posts',
+      { platform, creator_id: creatorId, cursor, limit },
+      { timeout: 180000 },
+    ),
+  rememberCreatorAlias: (alias: {
+    platform: string
+    query: string
+    creator_id: string
+    nickname?: string
+    unique_id?: string
+    short_id?: string
+  }) => api.post<{ status: string; creator_id: string }>('/crawler/creator-aliases', alias),
+}
+
+export interface CreatorFavoriteInput {
+  platform: string
+  creator_id: string
+  nickname?: string
+  unique_id?: string
+  avatar?: string
+  source?: string
+  creator_hash?: string
+}
+
+export const creatorApi = {
+  listFavorites: (platform?: string) =>
+    api.get<{ favorites: CreatorFavorite[] }>('/creators/favorites', {
+      params: { platform },
+    }),
+  saveFavorite: (favorite: CreatorFavoriteInput) =>
+    api.post<CreatorFavorite>('/creators/favorites', favorite),
+  deleteFavorite: (platform: string, creatorId: string) =>
+    api.delete('/creators/favorites', { params: { platform, creator_id: creatorId } }),
+  reorderFavorites: (order: { platform: string; creator_id: string }[]) =>
+    api.post<{ favorites: CreatorFavorite[] }>('/creators/favorites/reorder', { order }),
+  markRead: (platform: string, creatorId: string) =>
+    api.post<{ status: string; seen_at: number }>('/creators/favorites/read', {
+      platform,
+      creator_id: creatorId,
+    }),
+  collectedPosts: (
+    platform: string,
+    creatorId: string,
+    creatorHash = '',
+    page = 1,
+    pageSize = 9,
+  ) =>
+    api.get<CollectedCreatorPostsResult>('/creators/collected', {
+      params: {
+        platform,
+        creator_id: creatorId,
+        ...(creatorHash ? { creator_hash: creatorHash } : {}),
+        page,
+        page_size: pageSize,
+      },
+    }),
+}
+
+export const trackingApi = {
+  get: () => api.get<AutoTrackingState>('/tracking'),
+  update: (payload: {
+    settings: AutoTrackingSettings
+    creators: { platform: string; creator_id: string }[]
+    /** 'all' 覆盖全部分片；平台码只改该分片；不传保持旧端“只改抖音”语义 */
+    platform_scope?: string
+  }) => api.put<AutoTrackingState>('/tracking', payload),
+}
+
+export const contentFavoriteApi = {
+  list: (platform?: string) =>
+    api.get<{ favorites: ContentFavorite[]; total: number }>('/contents/favorites', {
+      params: { platform },
+    }),
+  save: (platform: string, noteId: string) =>
+    api.post<ContentFavorite>('/contents/favorites', { platform, note_id: noteId }),
+  resolveCreator: (platform: string, noteId: string) =>
+    api.get<ContentCreatorResolve>('/contents/favorites/creator', {
+      params: { platform, note_id: noteId },
+      timeout: 180000,
+    }),
+  collectOnline: (
+    platform: string,
+    target: string,
+    options: { enableComments: boolean; enableSubComments: boolean; maxComments: number | null },
+  ) =>
+    api.post<ContentFavorite>('/contents/favorites/online', {
+      platform,
+      target,
+      enable_comments: options.enableComments,
+      enable_sub_comments: options.enableSubComments,
+      ...(options.enableComments && options.maxComments
+        ? { max_comments: options.maxComments }
+        : {}),
+    }),
+  remove: (platform: string, noteId: string) =>
+    api.delete('/contents/favorites', { params: { platform, note_id: noteId } }),
+}
+
+export interface RecordQuery {
+  kind: RecordKind
+  platform?: string
+  q?: string
+  run?: string
+  note_id?: string
+  sort?: RecordSort
+  page?: number
+  page_size?: number
+}
+
+export interface DeleteCounts {
+  platform: string
+  notes: number
+  note_copies: number
+  comments: number
+  comment_copies: number
+  media_files: number
+  media_bytes: number
+  media_dirs: number
+  record_files: number
+}
+
+export interface DeletePreview extends DeleteCounts {
+  id: string
+}
+
+export interface BatchDeletePreview extends DeleteCounts {
+  run: string
+  kind: 'run' | 'legacy'
+  assigned_comments: number
+}
+
+export interface DeleteSummary {
+  notes: number
+  comments: number
+  files: number
+  media_files: number
+  media_bytes: number
+}
+
+export interface DeleteResult extends DeleteCounts {
+  deleted: DeleteSummary
+}
+
+export interface BatchDeleteResult extends BatchDeletePreview {
+  deleted: DeleteSummary
+}
+
+export const dataApi = {
+  getFiles: (platform?: string, fileType?: string) =>
+    api.get<{ files: DataFile[] }>('/data/files', { params: { platform, file_type: fileType } }),
+  getSummary: () => api.get<DataSummary>('/data/summary'),
+  getRuns: () => api.get<{ runs: DataRun[] }>('/data/runs'),
+  getRecords: (params: RecordQuery) =>
+    api.get<RecordListResponse<NoteRecord | CommentRecord>>('/data/records', { params }),
+  getDeletePreview: (platform: string, id: string) =>
+    api.get<DeletePreview>('/data/records/delete-preview', { params: { platform, id } }),
+  deleteRecord: (platform: string, id: string) =>
+    api.post<DeleteResult>('/data/records/delete', { platform, id }),
+  getBatchDeletePreview: (run: string) =>
+    api.get<BatchDeletePreview>('/data/batches/delete-preview', { params: { run } }),
+  deleteBatch: (run: string) => api.post<BatchDeleteResult>('/data/batches/delete', { run }),
+  getFileContent: (path: string, limit = 100) =>
+    api.get<FilePreviewResponse>('/data/files/' + path, { params: { preview: true, limit } }),
+  getStats: () => api.get('/data/stats'),
+  getDownloadUrl: (path: string) => `/api/data/download/${path}`,
+}
+
+export const libraryApi = {
+  getItems: (params: MaterialQuery) =>
+    api.get<MaterialListResponse>('/library/items', { params }),
+  noteDetail: (platform: string, noteId: string) =>
+    api.get<NoteDetail>('/library/note-detail', { params: { platform, note_id: noteId } }),
+  reveal: (path: string) =>
+    api.post<{ status: string; path: string }>('/library/reveal', { path }),
+  remove: (ids: string[]) =>
+    api.post<MaterialActionResult>('/library/delete', { ids }),
+  hide: (ids: string[], hidden: boolean) =>
+    api.post<{ changed: number; hidden_total: number }>('/library/hide', { ids, hidden }),
+  hiddenIds: () => api.get<{ ids: string[] }>('/library/hidden'),
+  queue: (ids: string[]) =>
+    api.post<MaterialActionResult>('/library/queue', { ids }),
+  // 作品记录里没有平台作者 ID，没收藏过的作者要回平台读一次作品详情
+  resolveCreator: (params: { platform: string; note: string; creator_hash?: string; job_id?: string }) =>
+    api.get<MaterialCreatorResolve>('/library/creators/resolve', {
+      params,
+      // 这一步要开浏览器读作品，比普通接口慢得多
+      timeout: 120000,
+    }),
+  // 只重下这一条作品的封面；同样要开浏览器，超时跟创作者反查对齐
+  refreshCover: (payload: { platform: string; note_id: string }) =>
+    api.post<MaterialCoverRefresh>('/library/refresh-cover', payload, { timeout: 120000 }),
+}
+
+export const youtubeInsightsApi = {
+  status: () => api.get<YtInsightsStatus>('/youtube/insights/status'),
+  sync: (payload: YtSyncRequest) =>
+    api.post<YtSyncResult>('/youtube/insights/sync', payload, { timeout: 120000 }),
+  overview: (days: number) =>
+    api.get<YtOverview>('/youtube/insights/overview', { params: { days }, timeout: 60000 }),
+  report: (payload: { days: number; locale: string; force?: boolean }) =>
+    api.post<YtReport>('/youtube/insights/report', payload, { timeout: 120000 }),
+  retention: (videoId: string) =>
+    api.get<YtRetention>(
+      `/youtube/insights/videos/${encodeURIComponent(videoId)}/retention`,
+      { timeout: 60000 },
+    ),
+}
+
+export const knowledgeApi = {
+  creators: () => api.get<KBOverview>('/kb/creators'),
+  addCreator: (payload: KBAddCreatorPayload) =>
+    api.post<{
+      creator: KBCreator
+      sync: { started: boolean; fetch: boolean; local_works: number } | null
+    }>('/kb/creators', payload),
+  searchCreators: (platform: KBPlatform, q: string) =>
+    api.post<{ platform: KBPlatform; query: string; candidates: KBSearchCandidate[] }>(
+      '/kb/creators/search',
+      { platform, q },
+      // 抖音昵称搜索要起有头浏览器；遇到人机验证会显示窗口等真人拖滑块（后端最多 5 分钟），
+      // 超时必须盖住这段等待，否则用户还在拖滑块、界面已经报失败
+      { timeout: 330000 },
+    ),
+  removeCreator: (platform: KBPlatform, creatorId: string) =>
+    api.delete<{ deleted: boolean }>(
+      `/kb/creators/${platform}/${encodeURIComponent(creatorId)}`,
+    ),
+  sync: (
+    platform: KBPlatform,
+    creatorId: string,
+    scope?: KBScope,
+    custom?: { days?: number; count?: number },
+  ) =>
+    api.post<{ started: boolean; fetch: boolean; local_works: number; creator: KBCreator }>(
+      `/kb/creators/${platform}/${encodeURIComponent(creatorId)}/sync`,
+      {
+        scope: scope ?? null,
+        custom_days: scope === 'custom' ? custom?.days ?? null : null,
+        custom_count: scope === 'custom' ? custom?.count ?? null : null,
+      },
+    ),
+  cancelSync: (platform: KBPlatform, creatorId: string) =>
+    api.post<{ cancelled: boolean }>(
+      `/kb/creators/${platform}/${encodeURIComponent(creatorId)}/cancel`,
+    ),
+  works: (platform: KBPlatform, creatorId: string, params: KBWorkQuery = {}) =>
+    api.get<KBWorkList>(`/kb/creators/${platform}/${encodeURIComponent(creatorId)}/works`, {
+      params,
+    }),
+  card: (platform: KBPlatform, contentId: string) =>
+    api.get<KBCardResponse>(
+      `/kb/works/${platform}/${encodeURIComponent(contentId)}/card`,
+    ),
+  cardMarkdownUrl: (platform: KBPlatform, contentId: string) =>
+    `/api/kb/works/${platform}/${encodeURIComponent(contentId)}/card.md`,
+  analysis: (platform: KBPlatform, creatorId: string, refresh = false) =>
+    api.get<KBAnalysis>(`/kb/creators/${platform}/${encodeURIComponent(creatorId)}/analysis`, {
+      params: refresh ? { refresh: true } : undefined,
+    }),
+  pool: () => api.get<{ items: KBPoolItem[] }>('/kb/pool'),
+  addPool: (payload: {
+    title: string
+    creator?: string
+    platform?: string
+    score?: number
+    refs?: KBIdeaRef[]
+    hook?: string
+    status?: PoolStatus
+  }) => api.post<{ item: KBPoolItem }>('/kb/pool', payload),
+  patchPool: (
+    poolId: string,
+    patch: { status?: PoolStatus; title?: string; hook?: string; score?: number },
+  ) => api.patch<{ item: KBPoolItem }>(`/kb/pool/${poolId}`, patch),
+  removePool: (poolId: string) => api.delete<{ deleted: boolean }>(`/kb/pool/${poolId}`),
+}
+
+export const videoComposeApi = {
+  clips: (
+    source = 'all',
+    q?: string,
+    limit?: number,
+    offset?: number,
+    series?: string,
+    season?: number,
+  ) =>
+    api.get<VideoComposeClipListResponse>('/video-compose/clips', {
+      params: { source, q: q || undefined, limit, offset, series, season },
+    }),
+  series: () => api.get<VideoComposeSeriesResponse>('/video-compose/clip-series'),
+  watermarkImageUrl: (imageId: string) =>
+    `${API_BASE}/video-compose/watermark-images/${encodeURIComponent(imageId)}`,
+  uploadWatermarkImage: (file: Blob) =>
+    api.post<VideoComposeWatermarkImage>('/video-compose/watermark-images', file, {
+      // axios 实例默认 JSON，图片要按二进制原样提交
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      timeout: 60000,
+    }),
+  fonts: () => api.get<VideoComposeWatermarkFontList>('/video-compose/watermark-fonts'),
+  uploadFont: (file: Blob, name: string) =>
+    api.post<VideoComposeWatermarkFontUpload>(
+      `/video-compose/watermark-fonts?${new URLSearchParams({ name }).toString()}`,
+      file,
+      {
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        timeout: 60000,
+      },
+    ),
+  watermarkFontUrl: (fontId: string) =>
+    `${API_BASE}/video-compose/watermark-fonts/${encodeURIComponent(fontId)}/file`,
+  clipFileUrl: (kind: VideoComposeClipKind, ref: string) =>
+    `${API_BASE}/video-compose/clip-file?${new URLSearchParams({ kind, ref }).toString()}`,
+  clipThumbUrl: (kind: VideoComposeClipKind, ref: string) =>
+    `${API_BASE}/video-compose/clip-thumb?${new URLSearchParams({ kind, ref }).toString()}`,
+  scan: (dir: string) =>
+    api.post<VideoComposeImportResponse>(
+      '/video-compose/imports/scan',
+      { dir },
+      { timeout: 120000 },
+    ),
+  settings: () => api.get<VideoComposeSettings>('/video-compose/settings'),
+  saveSettings: (outputDir: string) =>
+    api.put<VideoComposeSettings>('/video-compose/settings', { output_dir: outputDir }),
+  folders: (path?: string) =>
+    api.get<VideoComposeFolderList>('/video-compose/folders', {
+      params: path ? { path } : undefined,
+    }),
+  reveal: (payload: { task_id?: string; dir?: string }) =>
+    api.post<{ status: string; path: string }>('/video-compose/reveal', payload),
+  tasks: () => api.get<VideoComposeTasksResponse>('/video-compose/tasks'),
+  task: (taskId: string) =>
+    api.get<VideoComposeTask>(`/video-compose/tasks/${encodeURIComponent(taskId)}`),
+  start: (payload: VideoComposeStartPayload) =>
+    api.post<VideoComposeTask>('/video-compose/tasks', payload, { timeout: 60000 }),
+  cancel: (taskId: string) =>
+    api.post<VideoComposeTask>(`/video-compose/tasks/${encodeURIComponent(taskId)}/cancel`),
+  remove: (taskId: string) =>
+    api.delete(`/video-compose/tasks/${encodeURIComponent(taskId)}`),
+  fileUrl: (taskId: string) =>
+    `${API_BASE}/video-compose/tasks/${encodeURIComponent(taskId)}/file`,
+  thumbUrl: (taskId: string) =>
+    `${API_BASE}/video-compose/tasks/${encodeURIComponent(taskId)}/thumb`,
+}
+
+export const publishApi = {
+  platforms: () => api.get<PublishPlatformListResponse>('/publish/platforms'),
+  works: (params: PublishWorksParams, q?: string, limit?: number, offset?: number) =>
+    api.get<PublishWorkListResponse>('/publish/works', {
+      params: {
+        ratio: params.ratio,
+        duration: params.duration,
+        subtitled: params.subtitled || undefined,
+        include_published: params.includePublished || undefined,
+        q: q || undefined,
+        limit,
+        offset,
+      },
+    }),
+  thumbUrl: (ref: string) =>
+    `${API_BASE}/publish/works/thumb?${new URLSearchParams({ ref }).toString()}`,
+  fileUrl: (ref: string) =>
+    `${API_BASE}/publish/works/file?${new URLSearchParams({ ref }).toString()}`,
+  suggestTitle: (body: { title: string; description?: string; platform?: string }) =>
+    api.post<PublishTitleSuggestResponse>('/publish/title/suggest', body, { timeout: 60000 }),
+
+  // --- M3 发布任务 ---
+  tasks: (status = '') =>
+    api.get<PublishTaskListResponse>('/publish/tasks', { params: { status } }),
+  createTasks: (body: PublishTaskCreate) =>
+    api.post<PublishTaskCreateResponse>('/publish/tasks', body),
+  retryTask: (id: string) => api.post<PublishTask>(`/publish/tasks/${id}/retry`),
+  cancelTask: (id: string) => api.post<PublishTask>(`/publish/tasks/${id}/cancel`),
+  deleteTask: (id: string) =>
+    api.delete<PublishTaskDeleteResponse>(`/publish/tasks/${encodeURIComponent(id)}`),
+
+  // --- M1 发布授权 ---
+  authStatus: () => api.get<PublishAuthStatusResponse>('/publish/auth/status'),
+  studioStatus: () =>
+    api.get<StudioStatusResponse>('/publish/auth/youtube/studio/status'),
+  saveYoutubeClient: (clientId: string, clientSecret: string) =>
+    api.post<{ ok: boolean; masked_client_id: string }>('/publish/auth/youtube/client', {
+      client_id: clientId,
+      client_secret: clientSecret,
+    }),
+  youtubeSecret: () =>
+    api.get<{ client_secret: string }>('/publish/auth/youtube/secret'),
+  startYoutubeAuth: () =>
+    api.post<OAuthStartResponse>('/publish/auth/youtube/start'),
+  youtubeOAuthStatus: () =>
+    api.get<OAuthStatusResponse>('/publish/auth/youtube/oauth'),
+  revokeYoutube: () =>
+    api.post<{ ok: boolean }>('/publish/auth/youtube/revoke'),
+  saveBilibiliCookies: (cookies: string) =>
+    api.post<{ ok: boolean; authorization: PublishAuthStatusResponse['bilibili'] }>(
+      '/publish/auth/bilibili/save',
+      { cookies },
+    ),
+}
+
+export interface WordcloudWordStat {
+  word: string
+  count: number
+  works: number
+}
+
+export interface WordcloudStatsResponse {
+  words: WordcloudWordStat[]
+  total_comments: number
+  works: number
+  platform_counts: Record<string, number>
+  scope: { platform: string; since: string; until: string; include_sub: boolean }
+  generated_at: number
+}
+
+export interface WordcloudRelatedComment {
+  id: string
+  platform: string
+  content: string
+  author: string
+  likes: number
+  create_time: number | null
+  note_id: string
+}
+
+export interface WordcloudRelatedResponse {
+  total: number
+  items: WordcloudRelatedComment[]
+}
+
+// 评论词云：只读本地已落盘的评论现算，无 run_id 时按时间范围查全部
+export const wordcloudApi = {
+  stats: (params: { platform?: string; run_id?: string; since?: string; until?: string; include_sub?: boolean; top?: number }) =>
+    api.get<WordcloudStatsResponse>('/wordcloud/stats', { params }),
+  related: (params: { word: string; platform?: string; run_id?: string; since?: string; until?: string; include_sub?: boolean; limit?: number }) =>
+    api.get<WordcloudRelatedResponse>('/wordcloud/related', { params }),
+}
+
+// 提取会顺带把正文图片视频下载到本地（预览即可播放），大视频走长超时
+export const contentApi = {
+  extract: (url: string) =>
+    api.post<ContentExtractResult>('/content/extract', { url }, { timeout: 900000 }),
+  save: (url: string) =>
+    api.post<ContentSaveResult>('/content/save', { url }, { timeout: 900000 }),
+  recent: (limit = 6) =>
+    api.get<ContentRecentResponse>('/content/recent', { params: { limit } }),
+  saved: (articleId: string) =>
+    api.get<ContentSavedDetail>(`/content/saved/${encodeURIComponent(articleId)}`),
+}
+
+export const configApi = {
+  getPlatforms: () => api.get<{ platforms: Platform[] }>('/config/platforms'),
+  getOptions: () =>
+    api.get<{
+      login_types: ConfigOption[]
+      crawler_types: ConfigOption[]
+      save_options: ConfigOption[]
+      limits: {
+        max_notes_count: number
+        max_comments_count: number
+        progress_save_options: string[]
+      }
+    }>('/config/options'),
+  getPlatformRunOptions: () =>
+    api.get<{ options: Record<string, PlatformRunOptionsRecord> }>(
+      '/config/platform-options',
+    ),
+  savePlatformRunOptions: (platform: string, options: PlatformRunOptionsRecord) =>
+    api.put<{ platform: string; options: PlatformRunOptionsRecord }>(
+      '/config/platform-options',
+      { platform, options },
+    ),
+}
+
+// 各平台保存的运行选项（键可选：只存用户改过的项）
+export interface PlatformRunOptionsRecord {
+  login_type?: string
+  headless?: string
+  start_page?: number
+  save_option?: string
+}
+
+export interface EnvCheckResult {
+  success: boolean
+  runtime_mode?: ClientRuntimeMode
+  out_of_the_box?: boolean
+  requires_manual_env_setup?: boolean
+  message: string
+  output?: string
+  error?: string
+}
+
+export const envApi = {
+  check: (clientMode = detectClientRuntimeMode()) =>
+    api.get<EnvCheckResult>('/env/check', { params: { client_mode: clientMode } }),
+}
+
+export interface HealthInfo {
+  status: string
+  /** 历史接口契约里的服务版本，保持 4.0.0 不动 */
+  version: string
+  /** 应用版本（本项目的版本线），界面显示只认这个 */
+  app_version?: string
+  runtime_mode: string
+  out_of_the_box: boolean
+}
+
+export const healthApi = {
+  get: () => api.get<HealthInfo>('/health', { timeout: 8000 }),
+}
+
+export const notificationApi = {
+  list: (params?: {
+    limit?: number
+    before_id?: string
+    since_id?: string
+    unread_only?: boolean
+  }) => api.get<NotificationListResponse>('/notifications', { params }),
+  markRead: (ids: string[]) =>
+    api.post<NotificationReadResult>('/notifications/read', { ids }),
+  markAllRead: () => api.post<NotificationReadResult>('/notifications/read-all'),
+}
+
+export const downloadApi = {
+  parse: (url: string) =>
+    api.post<LinkParseResult>('/download/parse', { url }, { timeout: 150000 }),
+  start: (parseId: string, optionId: string) =>
+    api.post<LinkDownloadJob>('/download/start', {
+      parse_id: parseId,
+      option_id: optionId,
+    }),
+  jobs: (entry?: 'web' | 'video' | 'pan') =>
+    api.get<LinkDownloadJobsResponse>('/download/jobs', {
+      params: entry ? { entry } : undefined,
+    }),
+  getSettings: () => api.get<DownloadSettingsResponse>('/download/settings'),
+  saveSettings: (payload: DownloadSettings) =>
+    api.put<DownloadSettingsResponse>('/download/settings', payload),
+  queue: () => api.get<DownloadQueueResponse>('/download/queue'),
+  pauseQueue: (paused: boolean) =>
+    api.post<DownloadSettingsResponse>('/download/queue/pause', { paused }),
+  clearQueue: () => api.post<{ canceled: number }>('/download/queue/clear'),
+  requeue: (jobId: string) =>
+    api.post<LinkDownloadJob>(`/download/jobs/${encodeURIComponent(jobId)}/requeue`),
+  moveToFront: (jobId: string) =>
+    api.post<LinkDownloadJob>(`/download/jobs/${encodeURIComponent(jobId)}/front`),
+  cancel: (jobId: string) =>
+    api.post<LinkDownloadJob>(`/download/jobs/${encodeURIComponent(jobId)}/cancel`),
+  pause: (jobId: string) =>
+    api.post<LinkDownloadJob>(`/download/jobs/${encodeURIComponent(jobId)}/pause`),
+  resume: (jobId: string) =>
+    api.post<LinkDownloadJob>(`/download/jobs/${encodeURIComponent(jobId)}/resume`),
+  retry: (jobId: string) =>
+    api.post<LinkDownloadJob>(`/download/jobs/${encodeURIComponent(jobId)}/retry`),
+  remove: (jobId: string, deleteFile = true) =>
+    api.delete<{ status: string; removed_file: string; removed_size: number }>(
+      `/download/jobs/${encodeURIComponent(jobId)}`,
+      { params: { delete_file: deleteFile } },
+    ),
+  reveal: () => api.post<{ status: string }>('/download/reveal'),
+  revealJob: (jobId: string) =>
+    api.post<{ status: string }>(`/download/jobs/${encodeURIComponent(jobId)}/reveal`),
+  openBrowser: (url = '') =>
+    api.post<{ status: string; url: string; reused_crawler_browser: boolean }>(
+      '/download/browser',
+      url ? { url } : {},
+      { timeout: 60000 },
+    ),
+  groups: (entry?: 'web' | 'video' | 'pan' | 'social') =>
+    api.get<LinkDownloadGroupsResponse>('/download/groups', {
+      params: entry ? { entry } : undefined,
+    }),
+  createGroup: (
+    name: string,
+    parentId: string | null | undefined,
+    entry: 'web' | 'video' | 'social',
+  ) =>
+    api.post<LinkDownloadGroup>('/download/groups', {
+      name,
+      parent_id: parentId ?? null,
+      entry,
+    }),
+  renameGroup: (groupId: string, name: string) =>
+    api.patch<LinkDownloadGroup>(`/download/groups/${encodeURIComponent(groupId)}`, {
+      name,
+    }),
+  moveGroup: (groupId: string, parentId: string | null) =>
+    api.patch<LinkDownloadGroup>(
+      `/download/groups/${encodeURIComponent(groupId)}/parent`,
+      { parent_id: parentId },
+    ),
+  deleteGroup: (groupId: string) =>
+    api.delete<{ status: string; moved: number }>(
+      `/download/groups/${encodeURIComponent(groupId)}`,
+    ),
+  assignGroup: (jobId: string, groupId: string | null) =>
+    api.patch<LinkDownloadJob>(
+      `/download/jobs/${encodeURIComponent(jobId)}/group`,
+      { group_id: groupId },
+    ),
+  // 自媒体素材的分组归属：采集结果是只读的，归属单独存一份映射
+  socialGroups: () =>
+    api.get<{ assignments: Record<string, string> }>('/download/social-groups'),
+  assignSocialGroup: (payload: { platform: string; note_id: string; group_id: string | null }) =>
+    api.post<{ assignments: Record<string, string> }>('/download/social-groups/assign', payload),
+}
+
+export const panApi = {
+  providers: () => api.get<PanProviderListResponse>('/pan/providers'),
+  parse: (url: string, code: string) =>
+    api.post<PanShareResult>('/pan/parse', { url, code }, { timeout: 120000 }),
+  download: (parseId: string, fids: string[]) =>
+    api.post<PanDownloadResponse>(
+      '/pan/download',
+      { parse_id: parseId, fids },
+      { timeout: 60000 },
+    ),
+}
+
+export const subtitleApi = {
+  status: (path: string) =>
+    api.get<SubtitleStatusResponse>('/subtitles/status', { params: { path } }),
+  models: () => api.get<SubtitleModelsResponse>('/subtitles/models'),
+  tasks: () => api.get<SubtitleTasksResponse>('/subtitles/tasks'),
+  downloadModels: (
+    target: SubtitleModelTarget | SubtitleModelTarget[] = 'all',
+    model?: SubtitleModelSize,
+  ) =>
+    api.post<SubtitleModelsResponse>(
+      '/subtitles/models/download',
+      { target: Array.isArray(target) ? target.join(',') : target, model },
+      { timeout: 30000 },
+    ),
+  generate: (
+    path: string,
+    target: SubtitleTarget,
+    keepSource: boolean,
+    model?: SubtitleModelSize,
+    fast = false,
+  ) =>
+    api.post<SubtitleTask>(
+      '/subtitles/generate',
+      { path, target, keep_source: keepSource, model, fast },
+      { timeout: 30000 },
+    ),
+  task: (taskId: string) =>
+    api.get<SubtitleTask>(`/subtitles/tasks/${encodeURIComponent(taskId)}`),
+  cancel: (taskId: string) =>
+    api.post<SubtitleTask>(`/subtitles/tasks/${encodeURIComponent(taskId)}/cancel`),
+  file: (path: string, lang: SubtitleLang) =>
+    api.get<SubtitleFileResponse>('/subtitles/file', { params: { path, lang } }),
+  platform: (path: string, url: string, langs: SubtitleLang[]) =>
+    api.post<PlatformSubtitleResponse>(
+      '/subtitles/platform',
+      { path, url, langs },
+      { timeout: 180000 },
+    ),
+  burn: (path: string, langs: SubtitleLang[]) =>
+    api.post<SubtitleBurnTask>('/subtitles/burn', { path, langs }, { timeout: 30000 }),
+  burnTask: (taskId: string) =>
+    api.get<SubtitleBurnTask>(`/subtitles/burn/${encodeURIComponent(taskId)}`),
+  cancelBurn: (taskId: string) =>
+    api.post<SubtitleBurnTask>(`/subtitles/burn/${encodeURIComponent(taskId)}/cancel`),
+  downloadUrl: (path: string, lang: SubtitleLang) =>
+    `${API_BASE}/subtitles/file?${new URLSearchParams({ path, lang, download: '1' }).toString()}`,
+}
+
+export const summaryApi = {
+  lookup: (refs: string[]) =>
+    api.post<SummaryLookupResponse>('/summaries/lookup', { refs }, { timeout: 30000 }),
+  generate: (ref: string, force = false, title?: string) =>
+    // 任务名后端限 120 字符；作品标题可能超长，截断避免整单被 422 拒掉
+    api.post<SummaryTask>('/summaries', { ref, force, title: title?.slice(0, 120) }, { timeout: 30000 }),
+  result: (ref: string) =>
+    api.get<SummaryResult>('/summaries/result', { params: { ref } }),
+  tasks: () => api.get<SummaryTasksResponse>('/summaries/tasks'),
+  task: (taskId: string) =>
+    api.get<SummaryTask>(`/summaries/tasks/${encodeURIComponent(taskId)}`),
+  cancel: (taskId: string) =>
+    api.post<SummaryTask>(`/summaries/tasks/${encodeURIComponent(taskId)}/cancel`),
+}
+
+export const modelSettingsApi = {
+  get: () => api.get<ModelSettings>('/model-settings'),
+  save: (payload: ModelSettingsUpdate) =>
+    api.put<ModelSettings>('/model-settings', payload),
+  test: (payload: Partial<ModelSettingsUpdate>) =>
+    api.post<ModelSettingsTestResponse>('/model-settings/test', payload, { timeout: 60000 }),
+}
+
+export const audioExtractApi = {
+  inspect: (target: AudioExtractTarget) =>
+    api.get<AudioExtractInspect>('/audio-extract/inspect', {
+      params: {
+        source_kind: target.source_kind,
+        source_ref: target.source_ref,
+      },
+    }),
+  start: (payload: AudioExtractTarget & {
+    format: AudioExtractFormat
+    track_index?: number
+    force?: boolean
+  }) => api.post<AudioExtractTask>('/audio-extract/start', payload),
+  tasks: (target?: AudioExtractTarget) =>
+    api.get<AudioExtractTasksResponse>('/audio-extract/tasks', {
+      params: target
+        ? { source_kind: target.source_kind, source_ref: target.source_ref }
+        : undefined,
+    }),
+  task: (taskId: string) =>
+    api.get<AudioExtractTask>(`/audio-extract/tasks/${encodeURIComponent(taskId)}`),
+  cancel: (taskId: string) =>
+    api.post<AudioExtractTask>(
+      `/audio-extract/tasks/${encodeURIComponent(taskId)}/cancel`,
+    ),
+}
+
+export const textExtractApi = {
+  inspect: (target: TextExtractTarget) =>
+    api.get<TextExtractInspect>('/text-extract/inspect', {
+      params: {
+        source_kind: target.source_kind,
+        source_ref: target.source_ref,
+      },
+    }),
+  start: (payload: TextExtractTarget & { force?: boolean }) =>
+    api.post<TextExtractTask>('/text-extract/start', payload, { timeout: 30000 }),
+  tasks: (target?: TextExtractTarget) =>
+    api.get<TextExtractTasksResponse>('/text-extract/tasks', {
+      params: target
+        ? { source_kind: target.source_kind, source_ref: target.source_ref }
+        : undefined,
+    }),
+  task: (taskId: string) =>
+    api.get<TextExtractTask>(`/text-extract/tasks/${encodeURIComponent(taskId)}`),
+  cancel: (taskId: string) =>
+    api.post<TextExtractTask>(`/text-extract/tasks/${encodeURIComponent(taskId)}/cancel`),
+  file: (target: TextExtractTarget) =>
+    api.get<TextExtractFileResponse>('/text-extract/file', {
+      params: {
+        source_kind: target.source_kind,
+        source_ref: target.source_ref,
+      },
+    }),
+  downloadUrl: (target: TextExtractTarget) =>
+    `${API_BASE}/text-extract/file?${new URLSearchParams({
+      source_kind: target.source_kind,
+      source_ref: target.source_ref,
+      download: '1',
+    }).toString()}`,
+  /** 交给「模型设置」里的服务校对，只在服务端返回结果，不落盘 */
+  polish: (target: TextExtractTarget) =>
+    api.post<TextPolishResponse>('/text-extract/polish', target, { timeout: 300000 }),
+  applyPolish: (payload: TextExtractTarget & { content: string }) =>
+    api.post<TextExtractFileResponse>('/text-extract/polish/apply', payload, {
+      timeout: 30000,
+    }),
+  revertPolish: (target: TextExtractTarget) =>
+    api.delete<TextExtractFileResponse>('/text-extract/polish', {
+      params: {
+        source_kind: target.source_kind,
+        source_ref: target.source_ref,
+      },
+    }),
+}
+
+export const mediaOutputsApi = {
+  /** 入口小圆点用的轻量汇总：只数已有成品，不探测媒体 */
+  summary: (
+    params: Partial<TextExtractTarget> & { path?: string },
+  ) => api.get<MediaOutputsSummary>('/media-outputs/summary', { params }),
+  /** 列表一屏几十个入口合并成一次请求，顺序与入参一致 */
+  summaryBatch: (items: Array<Partial<TextExtractTarget> & { path?: string }>) =>
+    api.post<{ items: MediaOutputsSummary[] }>('/media-outputs/summary-batch', { items }),
+}
+
+export const watermarkApi = {
+  inspect: (target: WatermarkTarget) =>
+    api.get<WatermarkInspect>('/watermark/inspect', {
+      params: {
+        source_kind: target.source_kind,
+        source_ref: target.source_ref,
+      },
+    }),
+  previewUrl: (target: WatermarkTarget) =>
+    `${API_BASE}/watermark/preview?${new URLSearchParams({
+      source_kind: target.source_kind,
+      source_ref: target.source_ref,
+    }).toString()}`,
+  start: (payload: {
+    source_kind: WatermarkSourceKind
+    source_ref: string
+    quality: WatermarkQuality
+    region?: WatermarkRegion
+  }) => api.post<WatermarkTask>('/watermark/start', payload),
+  tasks: (target?: WatermarkTarget) =>
+    api.get<{ tasks: WatermarkTask[] }>('/watermark/tasks', {
+      params: target
+        ? { source_kind: target.source_kind, source_ref: target.source_ref }
+        : undefined,
+    }),
+  task: (taskId: string) =>
+    api.get<WatermarkTask>(`/watermark/tasks/${encodeURIComponent(taskId)}`),
+  cancel: (taskId: string) =>
+    api.post<WatermarkTask>(
+      `/watermark/tasks/${encodeURIComponent(taskId)}/cancel`,
+    ),
+}
+
+export const platformAuthApi = {
+  list: () => api.get<{ platforms: PlatformAuthEntry[] }>('/platform-auth'),
+  saveCookies: (platform: string, cookies: string, account = '', accountId = '') =>
+    api.post<PlatformAuthEntry>(`/platform-auth/${encodeURIComponent(platform)}/cookies`, {
+      cookies,
+      account,
+      account_id: accountId,
+    }),
+  createAccount: (
+    platform: string,
+    payload: { name?: string; account?: string; cookies?: string },
+  ) =>
+    api.post<PlatformAuthEntry>(
+      `/platform-auth/${encodeURIComponent(platform)}/accounts`,
+      payload,
+    ),
+  updateAccount: (
+    platform: string,
+    accountId: string,
+    payload: { name?: string; account?: string; cookies?: string },
+  ) =>
+    api.patch<PlatformAuthEntry>(
+      `/platform-auth/${encodeURIComponent(platform)}/accounts/${encodeURIComponent(accountId)}`,
+      payload,
+    ),
+  deleteAccount: (platform: string, accountId: string) =>
+    api.delete<{ status: string; platform: string; removed: boolean }>(
+      `/platform-auth/${encodeURIComponent(platform)}/accounts/${encodeURIComponent(accountId)}`,
+    ),
+  setDefaultAccount: (platform: string, accountId: string) =>
+    api.post<PlatformAuthEntry>(
+      `/platform-auth/${encodeURIComponent(platform)}/accounts/${encodeURIComponent(accountId)}/default`,
+    ),
+  checkAccount: (platform: string, accountId: string) =>
+    api.post<PlatformAuthEntry>(
+      `/platform-auth/${encodeURIComponent(platform)}/accounts/${encodeURIComponent(accountId)}/check`,
+      null,
+      { timeout: 120000 },
+    ),
+  remove: (platform: string) =>
+    api.delete<{ status: string; platform: string; removed: boolean }>(
+      `/platform-auth/${encodeURIComponent(platform)}`,
+    ),
+  check: (platform: string) =>
+    api.post<PlatformAuthEntry>(`/platform-auth/${encodeURIComponent(platform)}/check`, null, {
+      timeout: 120000,
+    }),
+  checkAll: () =>
+    api.post<{ platforms: PlatformAuthEntry[] }>('/platform-auth/check-all', null, {
+      timeout: 300000,
+    }),
+  sniff: () =>
+    api.post<{ platforms: PlatformAuthEntry[] }>('/platform-auth/sniff', null, {
+      timeout: 30000,
+    }),
+  startScanLogin: (platform: string, accountId = '') =>
+    api.post<ScanLoginSession>(
+      `/platform-auth/${encodeURIComponent(platform)}/scan-login`,
+      null,
+      {
+        params: accountId ? { account_id: accountId } : undefined,
+        timeout: 60000,
+      },
+    ),
+  scanLoginStatus: (sessionId: string) =>
+    api.get<ScanLoginSession>(
+      `/platform-auth/scan-login/${encodeURIComponent(sessionId)}`,
+      { timeout: 20000 },
+    ),
+  confirmScanLogin: (sessionId: string) =>
+    api.post<ScanLoginSession>(
+      `/platform-auth/scan-login/${encodeURIComponent(sessionId)}/confirm`,
+      null,
+      { timeout: 30000 },
+    ),
+  cancelScanLogin: (sessionId: string) =>
+    api.delete<ScanLoginSession>(
+      `/platform-auth/scan-login/${encodeURIComponent(sessionId)}`,
+      { timeout: 30000 },
+    ),
+}
+
+export const videoSiteApi = {
+  platforms: () => api.get<{ platforms: VideoSitePlatform[] }>('/video-site/platforms'),
+  search: (platform: string, keyword: string, page = 1) =>
+    api.post<VideoSiteSearchResult>(
+      '/video-site/search',
+      { platform, keyword, page },
+      { timeout: 120000 },
+    ),
+  resolveLink: (url: string) =>
+    api.post<VideoSiteResolveLinkResult>(
+      '/video-site/resolve-link',
+      { url },
+      { timeout: 120000 },
+    ),
+  episodes: (platform: string, itemId: string) =>
+    api.post<VideoSiteEpisodesResult>(
+      '/video-site/episodes',
+      { platform, item_id: itemId },
+      { timeout: 120000 },
+    ),
+  download: (platform: string, itemId: string, indexes: number[]) =>
+    api.post<VideoSiteDownloadTask>('/video-site/download', {
+      platform,
+      item_id: itemId,
+      indexes,
+    }),
+  downloads: () => api.get<VideoSiteDownloadsResult>('/video-site/downloads'),
+  cancelDownload: (taskId: string) =>
+    api.post<VideoSiteDownloadTask>(
+      `/video-site/downloads/${encodeURIComponent(taskId)}/cancel`,
+    ),
+  pauseDownload: (taskId: string) =>
+    api.post<VideoSiteDownloadTask>(
+      `/video-site/downloads/${encodeURIComponent(taskId)}/pause`,
+    ),
+  resumeDownload: (taskId: string) =>
+    api.post<VideoSiteDownloadTask>(
+      `/video-site/downloads/${encodeURIComponent(taskId)}/resume`,
+    ),
+  deleteDownload: (taskId: string) =>
+    api.delete<{ status: string; task_id: string }>(
+      `/video-site/downloads/${encodeURIComponent(taskId)}`,
+    ),
+}
+
+export const musicApi = {
+  platforms: () => api.get<{ platforms: MusicPlatformInfo[] }>('/music/platforms'),
+  status: () =>
+    api.get<{ platforms: Record<MusicPlatformId, MusicLoginState> }>('/music/status'),
+  login: (platform: MusicPlatformId) =>
+    api.post<{ status: string; url: string }>('/music/login', { platform }, { timeout: 120000 }),
+  search: (platform: MusicPlatformId, keyword: string, page = 1, limit = 30) =>
+    api.get<MusicSearchResult>('/music/search', {
+      params: { platform, q: keyword, page, limit },
+      timeout: 60000,
+    }),
+  // 聚合搜索复用 /music/search：后端按 platforms 分派；platform 只作必填占位
+  searchMulti: (
+    platforms: MusicPlatformId[],
+    keyword: string,
+    page = 1,
+    limit = 30,
+  ) =>
+    api.get<MusicSearchResult>('/music/search', {
+      params: {
+        platform: platforms[0] ?? 'qq',
+        q: keyword,
+        page,
+        limit,
+        platforms: platforms.join(','),
+      },
+      timeout: 60000,
+    }),
+  switchSource: (
+    platform: MusicPlatformId,
+    name: string,
+    artist = '',
+    duration = 0,
+    target = '',
+  ) =>
+    api.get<MusicSwitchResult>('/music/switch-source', {
+      params: { platform, name, artist, duration, target },
+      timeout: 60000,
+    }),
+  resolve: (platform: MusicPlatformId, url: string) =>
+    api.post<MusicResolveResult>('/music/resolve', { platform, url }, { timeout: 180000 }),
+  // M2-a 榜单 / 分类歌单入口：三个只读接口，返回的是服务端内置链接表
+  toplists: (platform: string) =>
+    api.get<MusicToplistsResult>('/music/toplists', { params: { platform } }),
+  playlistCategories: (platform: string) =>
+    api.get<MusicPlaylistCategoriesResult>('/music/playlist-categories', {
+      params: { platform },
+    }),
+  categoryPlaylists: (platform: string, category = '', limit = 24) =>
+    api.get<MusicCategoryPlaylistsResult>('/music/category-playlists', {
+      params: { platform, category, limit },
+    }),
+  enqueue: (platform: MusicPlatformId, quality: MusicQualityOption, tracks: MusicTrack[]) =>
+    api.post<{ jobs: MusicJob[] }>('/music/jobs', { platform, quality, tracks }),
+  jobs: () => api.get<{ jobs: MusicJob[] }>('/music/jobs'),
+  library: () => api.get<MusicLibraryResult>('/music/library'),
+  // 删除成品：后端连同 .lrc / .lyrics.json / .json / 封面一起删，并移出本地歌单
+  deleteTracks: (paths: string[]) =>
+    api.post<MusicLibraryDeleteResult>('/music/library/delete', { paths }),
+  // M2-b 本地歌单：只存相对路径引用，删除歌单不动音频成品
+  collections: () => api.get<MusicCollectionsResult>('/music/collections'),
+  createCollection: (name: string) =>
+    api.post<{ collection: MusicCollection }>('/music/collections', { name }),
+  updateCollection: (id: string, patch: MusicCollectionPatch) =>
+    api.patch<{ collection: MusicCollection }>(
+      `/music/collections/${encodeURIComponent(id)}`,
+      patch,
+    ),
+  deleteCollection: (id: string) =>
+    api.delete<{ status: string; collection_id: string }>(
+      `/music/collections/${encodeURIComponent(id)}`,
+    ),
+  cancelJob: (jobId: string) =>
+    api.post<MusicJob>(`/music/jobs/${encodeURIComponent(jobId)}/cancel`),
+  dismissJob: (jobId: string) =>
+    api.delete<{ status: string; job_id: string }>(
+      `/music/jobs/${encodeURIComponent(jobId)}`,
+    ),
+  clearFinished: () => api.post<{ removed: number }>('/music/jobs/clear-finished'),
+  openFolder: (path = '') => api.post('/music/open-folder', { path }),
+  lyrics: (path: string) =>
+    api.get<MusicLyricsResult>('/music/lyrics', { params: { path } }),
+  // M2-c1：统一文档；旧后端忽略 format 时仍返回 {content}，前端会回落 LRC
+  lyricsDocument: (path: string) =>
+    api.get<MusicLyricsDocument>('/music/lyrics', { params: { path, format: 'json' } }),
+  lyricsDownloadUrl: (path: string) =>
+    `${API_BASE}/music/lyrics?path=${encodeURIComponent(path)}&download=1`,
+  coverUrl: (url: string) => `${API_BASE}/music/cover?u=${encodeURIComponent(url)}`,
+  // 试听：先听再决定要不要下载。两条走同一份后端解析缓存，第二次是瞬时的
+  previewInfo: (platform: MusicPlatformId, id: string, vip = false, duration = 0) =>
+    api.get<MusicPreviewInfo>('/music/preview', {
+      params: { platform, id, vip, duration, info: 1 },
+      timeout: 40000,
+    }),
+  previewUrl: (platform: MusicPlatformId, id: string, vip = false, duration = 0) =>
+    `${API_BASE}/music/preview?${new URLSearchParams({
+      platform,
+      id,
+      vip: vip ? '1' : '0',
+      duration: String(duration || 0),
+    }).toString()}`,
+  // 音乐成品设置：页面开关写入后即时生效，不要求重启服务
+  settings: () => api.get<MusicSettings>('/music/settings'),
+  saveSettings: (patch: Partial<MusicSettings>) =>
+    api.patch<MusicSettings>('/music/settings', patch),
+}
+
+export interface LocalTokenResponse {
+  lan_ip: string
+  lan_port: number
+  local_token: string
+  device_id: string
+  device_name?: string
+  mac_device_name?: string
+  os_platform: string
+}
+
+export interface ModelsConfigResponse {
+  data_home: string
+  models_dir: string
+  default_models_dir: string
+  is_models_custom: boolean
+  picked?: boolean
+  error?: string
+}
+
+export const companionApi = {
+  localToken: () => api.get<LocalTokenResponse>('/companion/local-token'),
+  getModelsConfig: () =>
+    api.get<ModelsConfigResponse>('/companion/storage-config'),
+  updateModelsDir: (modelsDir: string) =>
+    api.put<ModelsConfigResponse>(
+      '/companion/models-config',
+      { models_dir: modelsDir },
+      { timeout: 300000 },
+    ),
+  pickModelsDir: () =>
+    api.post<ModelsConfigResponse>('/companion/models-config/pick', undefined, {
+      timeout: 300000,
+    }),
+  revealModelsDir: () =>
+    api.post<{ status: string; path: string }>('/companion/models-config/reveal'),
+}
+
+export interface QuickSubmitPayload {
+  raw_text: string
+  extracted_url?: string
+  platform?: string
+  action: string
+  options?: Record<string, unknown>
+  source_device?: string
+}
+
+export interface QuickSubmitResponse {
+  status: string
+  task_id: string
+  platform: string
+  extracted_url: string
+  action: string
+  message?: string
+}
+
+export const quickSubmitApi = {
+  submit: (payload: QuickSubmitPayload) =>
+    api.post<QuickSubmitResponse>('/quick-submit', payload, { timeout: 60000 }),
+}
+
+export const ttsApi = {
+  status: () => api.get<TtsStatusResponse>('/tts/status', { timeout: 20000 }),
+  installRuntime: (variant: TtsRuntimeVariant) =>
+    api.post<TtsStatusResponse>('/tts/runtime/install', { variant }, { timeout: 60000 }),
+  downloadModels: () =>
+    api.post<TtsStatusResponse>('/tts/models/download', undefined, { timeout: 60000 }),
+  voices: () => api.get<{ voices: TtsVoice[] }>('/tts/voices'),
+  createVoice: (payload: TtsVoiceCreatePayload) =>
+    api.post<TtsVoice>('/tts/voices', payload, { timeout: 180000 }),
+  uploadVoice: (file: File, name: string, promptText = '') =>
+    api.post<TtsVoice>('/tts/voices/upload', file, {
+      params: { name, filename: file.name, prompt_text: promptText },
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      timeout: 300000,
+    }),
+  updateVoice: (voiceId: string, payload: { name?: string; prompt_text?: string }) =>
+    api.patch<TtsVoice>(`/tts/voices/${encodeURIComponent(voiceId)}`, payload),
+  deleteVoice: (voiceId: string) =>
+    api.delete<{ ok: boolean }>(`/tts/voices/${encodeURIComponent(voiceId)}`),
+  transcribeVoice: (voiceId: string) =>
+    api.post<{ text: string }>(
+      `/tts/voices/${encodeURIComponent(voiceId)}/transcribe`,
+      undefined,
+      { timeout: 120000 },
+    ),
+  previewVoice: (voiceId: string, payload: { text?: string; speed?: number; instruct?: string }) =>
+    api.post<TtsVoicePreview>(
+      `/tts/voices/${encodeURIComponent(voiceId)}/preview`,
+      payload,
+      { timeout: 300000 },
+    ),
+  previewAudioUrl: (voiceId: string, stamp: number) =>
+    `${API_BASE}/tts/voices/${encodeURIComponent(voiceId)}/preview/audio?v=${stamp}`,
+  voicePreviewProgress: (voiceId: string) =>
+    api.get<TtsVoicePreviewProgress>(
+      `/tts/voices/${encodeURIComponent(voiceId)}/preview/progress`,
+    ),
+  voiceWaveform: (voiceId: string) =>
+    api.get<TtsVoiceWaveform>(`/tts/voices/${encodeURIComponent(voiceId)}/waveform`),
+  voiceQuality: (voiceId: string, refresh = false) =>
+    api.get<TtsVoiceQuality>(`/tts/voices/${encodeURIComponent(voiceId)}/quality`, {
+      params: refresh ? { refresh: true } : undefined,
+    }),
+  generate: (payload: TtsGeneratePayload) =>
+    api.post<TtsTask>('/tts/generate', payload, { timeout: 30000 }),
+  tasks: () => api.get<TtsTasksResponse>('/tts/tasks'),
+  outputs: (sourceKind: string, sourceRef: string) =>
+    api.get<TtsOutputsResponse>('/tts/outputs', {
+      params: { source_kind: sourceKind, source_ref: sourceRef },
+    }),
+  task: (taskId: string) =>
+    api.get<TtsTask>(`/tts/tasks/${encodeURIComponent(taskId)}`),
+  cancel: (taskId: string) =>
+    api.post<TtsTask>(`/tts/tasks/${encodeURIComponent(taskId)}/cancel`),
+  segments: (taskId: string) =>
+    api.get<TtsSegmentsResponse>(`/tts/tasks/${encodeURIComponent(taskId)}/segments`),
+  regenerateSegment: (taskId: string, index: number, text: string) =>
+    api.post<TtsTask>(
+      `/tts/tasks/${encodeURIComponent(taskId)}/segments/${index}/regenerate`,
+      { text },
+      { timeout: 300000 },
+    ),
+  pronunciations: (voiceId = '') =>
+    api.get<TtsPronunciationsResponse>('/tts/pronunciations', {
+      params: voiceId ? { voice_id: voiceId } : undefined,
+    }),
+  createPronunciation: (payload: TtsPronunciationPayload) =>
+    api.post<TtsPronunciation>('/tts/pronunciations', payload),
+  updatePronunciation: (entryId: string, payload: Partial<TtsPronunciationPayload>) =>
+    api.patch<TtsPronunciation>(
+      `/tts/pronunciations/${encodeURIComponent(entryId)}`,
+      payload,
+    ),
+  deletePronunciation: (entryId: string) =>
+    api.delete<{ ok: boolean }>(`/tts/pronunciations/${encodeURIComponent(entryId)}`),
+  testPronunciation: (text: string, voiceId = '') =>
+    api.post<TtsPronunciationTest>('/tts/pronunciations/test', {
+      text,
+      voice_id: voiceId,
+    }),
+  audioUrl: (taskId: string) =>
+    `${API_BASE}/tts/tasks/${encodeURIComponent(taskId)}/audio`,
+  segmentUrl: (taskId: string, index: number) =>
+    `${API_BASE}/tts/tasks/${encodeURIComponent(taskId)}/segments/${index}/audio`,
+  fileUrl: (path: string) =>
+    `${API_BASE}/tts/file?path=${encodeURIComponent(path)}`,
+}
+
+export const highlightsApi = {
+  sources: (
+    q?: string,
+    only: 'all' | 'analyzed' | 'pending' = 'all',
+    limit = 60,
+    offset = 0,
+    series?: string,
+    season?: number,
+  ) =>
+    api.get<HighlightSourcesResponse>('/highlights/sources', {
+      params: {
+        q: q || undefined,
+        only,
+        limit,
+        offset,
+        series: series || undefined,
+        season: season ?? undefined,
+      },
+      timeout: 60000,
+    }),
+  // 「按剧分组」目录：剧 → 季 → 集数，逐集明细仍走 sources(series, season)
+  sourceSeries: () =>
+    api.get<HighlightSourceSeriesResponse>('/highlights/source-series', { timeout: 60000 }),
+  // 源素材本体是二进制流，直接拼 URL 给 <video>，Range 由后端处理
+  sourceUrl: (materialId: string) =>
+    `${API_BASE}/highlights/sources/${encodeURIComponent(materialId)}/file`,
+  record: (materialId: string) =>
+    api.get<HighlightRecord>(`/highlights/${encodeURIComponent(materialId)}`),
+  analyze: (materialId: string, force = false) =>
+    api.post<HighlightTask>('/highlights/analyze', { material_id: materialId, force }),
+  tasks: () => api.get<HighlightTasksResponse>('/highlights/tasks'),
+  task: (taskId: string) =>
+    api.get<HighlightTask>(`/highlights/tasks/${encodeURIComponent(taskId)}`),
+  cancel: (taskId: string) =>
+    api.post<HighlightTask>(`/highlights/tasks/${encodeURIComponent(taskId)}/cancel`),
+  remove: (materialId: string) => api.delete(`/highlights/${encodeURIComponent(materialId)}`),
+  // 缩略图是二进制流，直接拼 URL 给 <img>，不走 axios
+  thumbUrl: (materialId: string, index: number) =>
+    `${API_BASE}/highlights/thumb?${new URLSearchParams({
+      material_id: materialId,
+      i: String(index),
+    }).toString()}`,
+
+  render: (payload: {
+    picks: { material_id: string; i: number }[]
+    kind: 'clips' | 'comp'
+    ratio: 'v' | 'h'
+    resolution: string
+    mix: string
+    subs: boolean
+    hook_first: boolean
+    budget: number
+    title?: string
+  }) => api.post<HighlightRenderTask>('/highlights/render', payload, { timeout: 60000 }),
+  renderTasks: () => api.get<HighlightRenderTasksResponse>('/highlights/render/tasks'),
+  renderTask: (taskId: string) =>
+    api.get<HighlightRenderTask>(`/highlights/render/tasks/${encodeURIComponent(taskId)}`),
+  cancelRender: (taskId: string) =>
+    api.post<HighlightRenderTask>(
+      `/highlights/render/tasks/${encodeURIComponent(taskId)}/cancel`,
+    ),
+  outputs: () => api.get<HighlightOutputsResponse>('/highlights/outputs', { timeout: 60000 }),
+  deleteOutput: (outputId: string) =>
+    api.delete(`/highlights/outputs/${encodeURIComponent(outputId)}`),
+  revealOutput: (outputId: string, index = 0) =>
+    api.post(`/highlights/outputs/${encodeURIComponent(outputId)}/reveal`, null, {
+      params: { n: index },
+    }),
+  openOutputs: () => api.post('/highlights/open-outputs'),
+  // 成品是二进制流，同样直接拼 URL 给 <video>，Range 由后端处理
+  outputUrl: (outputId: string, index = 0) =>
+    `${API_BASE}/highlights/outputs/${encodeURIComponent(outputId)}/file?n=${index}`,
+
+  // ---- 一键出片
+  platforms: () => api.get<HighlightPlatformsResponse>('/highlights/platforms'),
+  autoPreview: (payload: {
+    material_id: string
+    platforms: string[]
+    per: number
+    limit: number
+  }) =>
+    api.post<HighlightAutoPreview>('/highlights/auto/preview', payload, { timeout: 60000 }),
+  startAuto: (payload: {
+    material_id: string
+    platforms: string[]
+    per: number
+    limit: number
+    subs: boolean
+    bundle: boolean
+    mix: 'skip' | 'blur' | 'black'
+  }) => api.post<HighlightAutoJob>('/highlights/auto', payload, { timeout: 60000 }),
+  autoJobs: () => api.get<HighlightAutoJobsResponse>('/highlights/auto/jobs', { timeout: 60000 }),
+  autoJob: (jobId: string) =>
+    api.get<HighlightAutoJob>(`/highlights/auto/jobs/${encodeURIComponent(jobId)}`),
+  cancelAuto: (jobId: string) =>
+    api.post<HighlightAutoJob>(`/highlights/auto/jobs/${encodeURIComponent(jobId)}/cancel`),
+  deleteAuto: (jobId: string) =>
+    api.delete(`/highlights/auto/jobs/${encodeURIComponent(jobId)}`),
+  applyAuto: (jobId: string, payload: {
+    picks: { material_id: string; i: number; dur: number }[]
+    platforms: string[]
+  }) =>
+    api.post<HighlightAutoJob>(
+      `/highlights/auto/jobs/${encodeURIComponent(jobId)}/apply`,
+      payload,
+      { timeout: 60000 },
+    ),
+  autoBundle: (jobId: string) =>
+    api.post<HighlightAutoBundle & { path: string; size: number; url: string }>(
+      `/highlights/auto/jobs/${encodeURIComponent(jobId)}/bundle`,
+      null,
+      { timeout: 120000 },
+    ),
+  autoBundleUrl: (jobId: string) =>
+    `${API_BASE}/highlights/auto/jobs/${encodeURIComponent(jobId)}/bundle.zip`,
+  autoJobFileUrl: (jobId: string, index = 0) =>
+    `${API_BASE}/highlights/auto/jobs/${encodeURIComponent(jobId)}/file?n=${index}`,
+  revealAuto: (jobId: string, index = 0) =>
+    api.post(`/highlights/auto/jobs/${encodeURIComponent(jobId)}/reveal`, null, {
+      params: { n: index },
+    }),
+  autoCoverUrl: (jobId: string) =>
+    `${API_BASE}/highlights/auto/jobs/${encodeURIComponent(jobId)}/cover`,
+}
+
+export const localCapabilityApi = {
+  request: (payload: {
+    method: string
+    path: string
+    query?: Record<string, unknown>
+    body?: unknown
+    /** 单次代理请求超时，缺省 60s；WAN 视频分片由调用方下压到 25s */
+    timeout?: number
+  }) =>
+    api.request({
+      method: payload.method,
+      // 云端代理的 path 自带 /api，而 axios baseURL 已经是 /api，去掉一层避免重复
+      url: payload.path.replace(/^\/api(?=\/|$)/, '') || '/',
+      params: payload.query,
+      data: payload.body,
+      timeout: payload.timeout ?? 60000,
+    }),
+}
+
+export const imageMakerApi = {
+  status: () => api.get<ImageMakerStatus>('/image-maker/status', { timeout: 30000 }),
+  downloadOcrModels: () =>
+    api.post<ImageMakerStatus>('/image-maker/models/download', undefined, { timeout: 60000 }),
+  downloadInpaintModels: () =>
+    api.post<ImageMakerStatus>('/image-maker/inpaint/models/download', undefined, {
+      timeout: 60000,
+    }),
+  items: () => api.get<ImageMakerItemsResponse>('/image-maker/items'),
+  getItem: (itemId: string) =>
+    api.get<ImageMakerItem>(`/image-maker/items/${encodeURIComponent(itemId)}`),
+  // 图片字节直接走 body，与 /analyze 一致，不组 multipart
+  createItem: (file: File, name: string) =>
+    api.post<ImageMakerItem>('/image-maker/items', file, {
+      params: { name },
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      timeout: 120000,
+    }),
+  prepareItem: (itemId: string, force = false) =>
+    api.post<ImageMakerItem>(`/image-maker/items/${encodeURIComponent(itemId)}/prepare`, undefined, {
+      // 首次要建 LaMa 会话，实测可到一分钟以上
+      params: force ? { force: true } : undefined,
+      timeout: 300000,
+    }),
+  // 按当前标记为替换的行重算底图；其余区域保持原图像素
+  eraseItem: (itemId: string) =>
+    api.post<ImageMakerItem>(`/image-maker/items/${encodeURIComponent(itemId)}/erase`, undefined, {
+      timeout: 300000,
+    }),
+  updateItem: (itemId: string, payload: { name?: string; lines?: ImageMakerLine[] }) =>
+    api.patch<ImageMakerItem>(`/image-maker/items/${encodeURIComponent(itemId)}`, payload, {
+      timeout: 30000,
+    }),
+  deleteItem: (itemId: string) =>
+    api.delete<{ ok: boolean }>(`/image-maker/items/${encodeURIComponent(itemId)}`),
+  rotateItem: (itemId: string, degrees: 90 | 180 | 270) =>
+    api.post<ImageMakerItem>(`/image-maker/items/${encodeURIComponent(itemId)}/rotate`, {
+      degrees,
+    }),
+  itemFileUrl: (itemId: string, stage: 'source' | 'base', stamp: string) =>
+    `${API_BASE}/image-maker/items/${encodeURIComponent(itemId)}/file?${new URLSearchParams({
+      stage,
+      v: stamp,
+    }).toString()}`,
+}
+
+export default api

@@ -1,0 +1,35 @@
+{
+  "page": {
+    "title": "Run logs",
+    "description": "Standard output from the crawler process appears here in real time."
+  },
+  "header": {
+    "entries": "{{count}} entries",
+    "clear": "Clear",
+    "restore": "Restore all",
+    "autoScroll": "Auto-scroll",
+    "filter": "Level"
+  },
+  "filter": {
+    "all": "All",
+    "info": "Info",
+    "success": "Success",
+    "warning": "Warning",
+    "error": "Error",
+    "debug": "Debug"
+  },
+  "empty": {
+    "title": "No logs yet",
+    "description": "Run output will stream here after you start a crawl.",
+    "filtered": "No logs at this level",
+    "clearFilter": "Show all levels"
+  },
+  "status": {
+    "live": "Live",
+    "offline": "Offline"
+  },
+  "clearedHint": "Display cleared. History is still kept by the server.",
+  "footer": {
+    "openFullPage": "Open log page"
+  }
+}

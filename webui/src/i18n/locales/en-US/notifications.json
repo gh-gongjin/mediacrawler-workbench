@@ -1,0 +1,191 @@
+{
+  "notification": {
+    "crawlStarted": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · Crawl started",
+      "body": "{{mode}} · {{targets}} targets"
+    },
+    "crawlHumanVerify": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · Verification needed",
+      "body": "The browser window is now visible: drag the slider to pass the check, and the crawl will continue automatically"
+    },
+    "crawlFinished": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · Crawl finished",
+      "body": "{{contents}} contents · {{comments}} comments · {{elapsed_text}}"
+    },
+    "crawlFailed": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · Crawl failed",
+      "body": "{{reason_text}} · {{contents}} contents · {{comments}} comments"
+    },
+    "crawlStopped": {
+      "title": "{{platform}} · {{target}}{{target_more_text}} · Crawl stopped",
+      "body": "{{contents}} contents · {{comments}} comments saved"
+    },
+    "downloadCompleted": {
+      "title": "{{platform}} · {{title}} · Download complete",
+      "body": "{{quality}} · {{size_text}}"
+    },
+    "downloadFailed": {
+      "title": "{{platform}} · {{title}} · Download failed",
+      "body": "{{title}}"
+    },
+    "downloadRejected": {
+      "title": "{{platform}} · {{title}} · Download rejected",
+      "body": "{{title}} · {{reason_text}}"
+    },
+    "videoBatchCompleted": {
+      "title": "{{platform}} · {{title}} · Download complete",
+      "body": "{{finished}} of {{total}} episodes finished"
+    },
+    "videoBatchFailed": {
+      "title": "{{platform}} · {{title}} · Download failed",
+      "body": "{{finished}} done · {{failed}} failed of {{total}} episodes"
+    },
+    "watermarkCompleted": {
+      "title": "{{platform}} · {{title}} · Watermark removal complete",
+      "body": "{{size_text}}"
+    },
+    "watermarkFailed": {
+      "title": "{{platform}} · {{title}} · Watermark removal failed",
+      "body": "{{title}}"
+    },
+    "audioExtractCompleted": {
+      "title": "{{platform}} · {{title}} · Audio extracted",
+      "body": "{{size_text}}"
+    },
+    "audioExtractFailed": {
+      "title": "{{platform}} · {{title}} · Audio extraction failed",
+      "body": "{{title}}"
+    },
+    "videoComposeCompleted": {
+      "title": "{{platform}} · {{title}} · Video generation complete",
+      "body": "{{clips}} clips · {{duration}} · {{size_text}}"
+    },
+    "videoComposeFailed": {
+      "title": "{{platform}} · {{title}} · Video generation failed",
+      "body": "{{title}}"
+    },
+    "ttsCompleted": {
+      "title": "{{platform}} · {{title}} · Voice synthesis complete",
+      "body": "{{duration}}s"
+    },
+    "subtitleCompleted": {
+      "title": "{{platform}} · {{title}} · English subtitles ready",
+      "body": "Loaded automatically in the player"
+    },
+    "subtitleFailed": {
+      "title": "{{platform}} · {{title}} · Subtitle generation failed",
+      "body": "{{title}}"
+    },
+    "platformLoginExpired": {
+      "title": "{{platform}} sign-in expired",
+      "body": "Sign in again to keep downloading member content"
+    },
+    "trackingLoginPaused": {
+      "title": "{{platform}} auto-tracking paused",
+      "body": "Sign-in expired. This platform is paused until you sign in again; other platforms keep running"
+    },
+    "trackingRiskPaused": {
+      "title": "{{platform}} auto-tracking paused for 6 hours",
+      "body": "Repeated risk-control blocks. It resumes automatically after {{time}}; other platforms keep running"
+    },
+    "textExtractCompleted": {
+      "title": "{{platform}} · {{title}} · Text extracted",
+      "body": "{{chars}} chars"
+    },
+    "textExtractFailed": {
+      "title": "{{platform}} · {{title}} · Text extraction failed",
+      "body": "{{title}}"
+    },
+    "publishCompleted": {
+      "title": "Published to {{platform}}",
+      "body": "{{title}} · visibility {{visibility}}"
+    },
+    "publishFailed": {
+      "title": "Publishing to {{platform}} failed",
+      "body": "{{title}} · {{reason}}"
+    }
+  },
+  "panel": {
+    "title": "Notifications",
+    "bell": "Notifications",
+    "unreadCount": "{{count}} unread",
+    "markAllRead": "Mark all read",
+    "settings": "Notification settings",
+    "retention": "Kept for 7 days · Stored only on this device",
+    "loadingMore": "Loading older notifications…"
+  },
+  "tabs": {
+    "all": "All",
+    "unread": "Unread",
+    "error": "Issues"
+  },
+  "empty": {
+    "all": "No notifications",
+    "unread": "No unread notifications",
+    "error": "No issues",
+    "hint": "Crawl and download start or finish events appear here"
+  },
+  "settings": {
+    "title": "Notifications to receive",
+    "toast": "Pop up when tasks finish",
+    "sound": "Sound",
+    "desktop": "Desktop notifications",
+    "desktopHint": "Available in the desktop app"
+  },
+  "categories": {
+    "crawl": "Crawl tasks",
+    "download": "Download tasks",
+    "account": "Account & quota",
+    "publish": "Publishing",
+    "system": "System messages"
+  },
+  "actions": {
+    "viewTask": "View task",
+    "openFile": "Open file",
+    "retryDownload": "Retry",
+    "viewQueue": "View queue",
+    "goLogin": "Sign in"
+  },
+  "reason": {
+    "login_expired": "Sign-in expired",
+    "login_required": "Sign-in required",
+    "risk_control": "Blocked by platform risk control",
+    "human_verification": "Needs a human verification",
+    "unavailable": "Content unavailable",
+    "blocked": "Access blocked",
+    "no_results": "No results collected",
+    "error": "Runtime error",
+    "queue_closed": "Queue closed",
+    "queue_full": "Queue full",
+    "capacity_reduced": "Queue limit reduced",
+    "rejected": "Rejected by the queue"
+  },
+  "mode": {
+    "search": "Search",
+    "detail": "Details",
+    "creator": "Creator",
+    "feedCreator": "Feed"
+  },
+  "target": {
+    "crawlFallback": "Crawl task",
+    "downloadFallback": "Download task",
+    "more": " +{{count}} more"
+  },
+  "duration": {
+    "minutes": "{{minutes}}m {{seconds}}s",
+    "seconds": "{{seconds}}s"
+  },
+  "time": {
+    "justNow": "Just now",
+    "minutesAgo": "{{count}} min ago",
+    "hoursAgo": "{{count}} h ago",
+    "yesterday": "Yesterday {{time}}"
+  },
+  "group": {
+    "today": "Today",
+    "yesterday": "Yesterday"
+  },
+  "toast": {
+    "close": "Close"
+  }
+}

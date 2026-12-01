@@ -1,0 +1,307 @@
+# 09 音乐采集能力借鉴方案（Go Music DL → MediaCrawler Workbench v1.1）
+
+> 状态：**实施中**（M0 / M1 / M2-b / M2-a / M2-c1 / M2-c2 / M2-d 已落地，M3 单独评审）。文档不启停任何服务；后端改动由用户自行重启 8080 验证。
+> 基线：`release/v1.1` 工作区，1.1.0，变更统一进 `CHANGELOG.md` 的 `[未发布]`。
+> 参照：[guohuiyuan/go-music-dl](https://github.com/guohuiyuan/go-music-dl) 的 `README.md` / `llms.txt`（AGPL-3.0，12 个在线音源）。
+> 关联：[08_音乐采集与音视频提取方案.md](08_音乐采集与音视频提取方案.md)（方案 A 已实现、方案 B 未实现）。
+
+## 0 结论与推荐顺序
+
+本项目音乐采集的短板不在「能不能下到歌」，而在**「跨平台找歌」和「下完之后怎么管」**。Go Music DL 值得借的是产品形态与接口设计，不是它的实现代码，更不是它的权限边界。
+
+上一轮按「用户可感知收益」排过多源聚合第一；**本方案按「实施依赖顺序」重排**：本地索引是聚合搜索、本地歌单、AI 能力三者共同的前置（都需要稳定的曲目唯一标识与快速查询），且它是纯后端、接口零变更、可回退，所以先做。两轮口径不同，不是结论反复。
+
+| 顺序 | 内容 | 性质 | 用户可感知 | 主要风险 |
+|---|---|---|---|---|
+| **M0** | 本地音乐索引（`music_index.sqlite3`） | 地基，零 UI 改动 | 大库打开速度 | 返回结构被素材库依赖，改坏会连带 4 处 |
+| **M1** | 多源聚合搜索 + 行内换源 | 主功能 | 高 | 并发超时、跨平台结果质量、权限口径 |
+| **M2** | 歌单 / 榜单浏览 + 本地歌单 + 逐字歌词 / 可选内嵌元数据 | 内容层 | 高 | 落盘结构、Range 播放、收藏语义 |
+| **M3** | AI 能力索引 + 播放器控制接口（默认关闭） | 对外接口面 | 中 | 鉴权、安全评审 |
+| 支线 | 平台扩展（B站优先） | 独立，不阻塞主线 | 中 | 每加一源要改 11 处落点 |
+
+M0→M1→M2 建议连续推进；M3 单独评审后再决定是否进 1.1。
+
+## 1 红线与边界（先于设计）
+
+| # | 边界 | 具体约束 |
+|---|---|---|
+| B1 | **License** | 对方 AGPL-3.0、本项目 MIT。只借鉴接口形态/产品思路/字段名，**不复制 Go 源码、不引入 `music-lib`**；需要读其实现时走独立审计并自行重写。避免 copyleft 传染。 |
+| B2 | **权限口径** | 沿用 `docs/08` 已定边界：不绕过付费或地区限制。汽水 `bdms.node` 本机签名器取整曲、Apple `gamdl` 解密**明确不借**。未登录会员曲目不入队、试听不落盘的规则不得因聚合搜索被稀释。 |
+| B3 | **服务边界** | 8080 采集程序是用户自己的，不起停、不重启、不杀进程；改完后端代码由用户自行重启验证。 |
+| B4 | **鉴权** | 对方 AI 接口默认无鉴权、仅靠 `X-Requested-With`，README 明写「请勿暴露公网」。本项目**不能照抄**：M3 必须复用 `server/api/main.py` 的 `lan_local_token_middleware`（`X-Local-Token` / 仅 loopback 默认可用）与云端登录态。 |
+| B5 | **数据根目录** | `server/paths.py` 支持运行时切换 `MW_DATA_HOME`。索引/歌单里**禁止存绝对路径**，一律相对 `DATA_HOME`；切换后必须重建，不得串数据。 |
+| B6 | **落盘结构** | `data/downloads/音乐/<平台>/<歌手>/` 被 `paths.is_music_download_path()` 按字符串匹配识别，`.lrc` / `.json` / `-cover.jpg` 三件套被素材库删除逻辑依赖。新增文件可以，**改目录层级和删 sidecar 不行**。 |
+| B7 | **接口不变量** | `GET /api/music/library` 的响应结构（`total/size/groups/platform_groups/tracks[]`）被 `server/api/routers/library.py::_music_materials()` 直接消费。M0 只换内部实现，**字段名一个不动**。 |
+| B8 | **UI 约定** | 禁止顶部居中 toast：新动作的反馈必须落在结果计数、行内状态标签、面板头或行内说明上；窄预览面板（430–500px）下入口要可见。改导航找 `BrandBar.tsx`，`Sidebar.tsx` 是死代码。 |
+| B9 | **版本与打包** | 版本号只走 `node tools/version_sync.mjs <x.y.z>`；若 `server/` 改动要出 macOS 包，按 `AGENTS.md` 强制跑 `harden_app_bundle.py` 四层加固。 |
+
+## 2 能力借鉴总表
+
+| Go Music DL 能力 | 借鉴 | 落到本项目 | 理由 / 适配 |
+|---|---|---|---|
+| 多源聚合搜索（`sources=qq&sources=netease`） | ✅ 借形态 | M1 `/music/search` 增 `platforms` | 现有 `platform` 单值保留；对方 README 未描述并发实现，本项目自己用 `asyncio.gather` + 单源超时降级 |
+| 自动换源（相似度+时长+可播放探测） | ⚠️ 借前半 | M1 `/music/switch-source` | 复用 `qishui.py::_comparable/_derivative_penalty/_search_score`；**不做 HEAD 可播放探测**（本项目取流要登录/yt-dlp，探测代价高且可能触发风控） |
+| SQLite 本地曲库 + 后台增量扫描 | ✅ 借 | M0 `server/music/index.py` | 用 Python 内置 `sqlite3`，零新依赖；不碰 `data/sqlite_tables.db` 的 ORM 迁移 |
+| 自制歌单 / 批量收藏 / 失效换源 | ✅ 借 | M2 `server/music/collections.py` | 歌单条目引用索引主键 `path`，不复制文件；换源只在本地音乐目录内找候选 |
+| 歌单分类 / 排行榜 / 每日推荐 | ⚠️ 借入口 | M2 三个只读接口 | **复用现有 `resolve()` 喂内置链接**，不为每个 provider 重写一套浏览逻辑 |
+| 逐字歌词（原文/译文/罗马音） | ✅ 借 | M2 `<stem>.lyrics.json` | `.lrc` 继续保留（B6）；QQ 走 `GetPlayLyricInfo`、网易云走合并歌词，见 `docs/08` A2 |
+| FFmpeg 内嵌封面/歌词 | ⚠️ 默认关 | M2 `server/music/metadata.py` | 改写音频会破坏 `/api/data/media` 的 Range 与已缓存 size；仅 mp3/m4a/flac，APE 跳过，写临时文件后 `os.replace` |
+| AI 能力索引 `llms.txt` + SSE 控制播放器 | ✅ 借形态 | M3 可选路由 | 状态源在浏览器 `musicPlayerStore`，需要前端心跳上报；鉴权按 B4 收紧 |
+| 多端（TUI / Android / iOS / Docker） | ❌ 不借 | — | 本项目已有 Electron / Tauri / `mobile_app`，重复投入 |
+| WebDAV 同步 | ❌ 不借 | — | 与「本地素材库」定位冲突，且引入凭据管理面 |
+| 汽水 `bdms.node` 签名取整曲 | ❌ 不借 | — | 违反 B2，见 `docs/08`「风险与边界」 |
+| 过滤 Live/Remix/60s 试听 | ✅ 借 | M1 合并排序 | 现有 `qishui.py::_DERIVATIVE_HINTS` 已是同一套思路，扩到全局打分即可 |
+| 文件名模板 `{name}/{artist}/...` | ⚠️ 暂缓 | — | 与 B6 的目录契约冲突，收益低于风险；若要做须先改 `is_music_download_path()` 并全量回归素材库 |
+
+## 3 分期方案
+
+### M0 · 本地音乐索引（✅ 已落地 2026-11-08）
+
+> **实施偏差**：原设计把后台刷新挂在 `start()`，实际改为**请求时按叶子目录签名同步校对**。
+> 后台任务会带来索引滞后（刚下完的歌要等下一轮才出现）与跨线程 `sqlite3` 连接竞态；
+> 同步校对每次只 `stat` 目录条目，命中缓存时不再读 `.json` / 枚举封面，且新成品当场可见。
+> 降级、数据目录指纹、相对路径约束均按原设计实现。实现见 `server/music/index.py`，
+> 接线见 `server/music/service.py::library()`，用例见 `tests/test_music_index.py`。
+> 3000 首实测：`glob` 25.3s → 索引命中 0.16s，两次响应与降级路径逐字段一致。
+
+**目标**：把 `MusicManager.library()` 的「每次请求 glob `*/*/*.json` 全盘扫」换成增量索引；对外结构与语义完全不变。
+
+**现状落点**：`server/music/service.py::MusicManager.library()`（281–378 行），`start()` 已有 worker + flusher 两个后台任务的成熟模式。
+
+**新增**：`server/music/index.py`，库文件 `DATA_HOME/.runtime/music_index.sqlite3`（**不**放 `data/sqlite_tables.db`，避免和采集业务 ORM 迁移耦合）。
+
+```sql
+CREATE TABLE music_tracks (
+  path TEXT PRIMARY KEY,        -- 相对 DATA_HOME 的成品音频路径
+  platform TEXT, artist TEXT, title TEXT, album TEXT,
+  duration INTEGER, quality TEXT, ext TEXT, bitrate INTEGER,
+  size INTEGER, mtime_ns INTEGER, has_lyrics INTEGER, has_cover INTEGER,
+  collected_at TEXT, meta_json TEXT
+);
+CREATE TABLE music_index_meta (key TEXT PRIMARY KEY, value TEXT);  -- data_home / schema_version
+```
+
+**关键设计**
+1. 签名 = 目录 `mtime_ns` + 成品 `size/mtime_ns`；未变不重读 `.json`，变了才重解析。首次启动全量建索引。
+2. 后台刷新挂在 `MusicManager.start()`，与现有 `_run_worker` / `_flush_loop` 并列，复用 `shutdown()` 的取消流程。
+3. **降级路径是硬要求**：索引文件缺失、损坏、`schema_version` 不匹配、`data_home` 与当前 `paths.DATA_HOME` 不一致 → 自动回落现有 glob 扫描，并在后台重建；`library()` 永不因索引异常抛 500。
+4. 「以磁盘成品为准」语义不变：音频文件不在了就不出条，历史无 `.json` 的成品仍从 `_jobs` 补齐。
+
+**验收**
+- 造 3000 首假数据（目录 + 占位音频 + `.json`），改造前后 `GET /api/music/library` **逐字段对比完全一致**（含 `groups` / `platform_groups` 的排序口径）。
+- 素材库 `GET /api/library/items?source=music` 的条目数、分类计数、`music:<相对路径>` id 不变；删除一条音乐成品时 `.lrc/.json/-cover.jpg` 仍连带清理。
+- 手工删掉一个音频 → 索引自动移除；切换 `MW_DATA_HOME` → 索引重建且不含旧目录曲目。
+- `tests/test_music_routes.py`、`tests/test_music_queue.py` 全绿，新增 `tests/test_music_index.py`。
+
+**风险**：`library()` 被素材库同步调用，索引重建期间不能长时间持锁；读路径用只读连接，写路径单任务串行。
+
+---
+
+### M1 · 多源聚合搜索 + 行内换源（✅ 已落地 2026-11-08）
+
+**目标**：一次搜三个平台，结果按匹配度合并；同一首歌可就地展开「其他来源」候选并一键换源下载。
+
+**接口**（保留现有签名，只增可选参数）
+```
+GET /api/music/search?platform=qq&q=周杰伦&page=1&limit=30          # 不变
+GET /api/music/search?platforms=qq,netease,soda&q=周杰伦&page=1&limit=30   # 新增
+GET /api/music/switch-source?platform=qq&id=<songmid>&name=晴天&artist=周杰伦&duration=269&target=netease
+```
+
+**改动落点**
+
+| 层 | 文件 | 改动 |
+|---|---|---|
+| 后端 | `server/music/service.py` | 新增 `search_multi()` / `switch_source()` |
+| 后端 | `server/api/routers/music.py` | `search_music` 增 `platforms: str = ""`；新增 `switch_source` 路由 |
+| 后端 | `server/api/schemas/music.py` | `MusicSearchResponse` 增 `sources[]`（每源状态）、`MusicTrack` 增 `candidates[]` / `group_key` |
+| 前端 | `webui/src/lib/api.ts` | `musicApi.searchMulti()` / `switchSource()` |
+| 前端 | `webui/src/store/musicStore.ts` | 聚合 tab 作为第四种 `platform` 视图接入现有 `cache` / `searchToken`（在飞请求归位逻辑不放宽） |
+| 前端 | `webui/src/components/music/MusicPage.tsx` | 结果行加来源徽标 + 行内「换源」展开，候选直接复用现有勾选/入队 |
+| i18n | `zh-CN` / `en-US` / `ko-KR` 的 `music.json` | 聚合、换源、单源失败文案 |
+
+**关键设计**
+1. `asyncio.gather` 并发三源，每源 `asyncio.wait_for(..., timeout=12)`；单源超时/报错只把该源标进 `sources[].error`，**整批不 502**。
+2. 合并排序统一走 `qishui.py` 已有的 `_comparable()`（NFKC + 去空白/符号）、`_derivative_penalty()`（伴奏/DJ/片段/试听降权）、`_search_score()`；**不要另写第二套打分**。
+3. 跨平台同曲按「归一化歌名 + 主歌手 + 时长差 ≤8s」折叠成 `candidates[]`，默认展示质量最高的一条；行内展开是页面落点，不弹提示条（B8）。
+4. **音质不能当统一排序指标**：汽水没有档位（`_real_quality()` 会把旧 320K 纠成 `unknown`），只按「是否无损」做弱加权。
+5. `enqueue()` 的 `platform + songmid` 去重口径保持不变（不同源同曲视为不同成品是有意的），跨平台重复时在结果行给「已在 QQ 音乐下载过」标签——是否改成按曲目去重见 D1。
+
+**验收**：真实 UI 三源同搜，断掉一源（桩超时）后其余结果照常渲染且面板头显示「2/3 源」；窄面板 430px 下来源徽标不溢出；换源展开后候选可勾选入队；未登录会员曲目仍被挡（B2）。新增 `tests/test_music_multi_search.py`。
+
+**实施偏差（相对本节原设计）**
+
+1. `switch-source` 接口按歌名 + 歌手 + 时长定位同曲，没有 `id=<songmid>` 参数（跨平台 songmid 不通用，传了也没法对齐）；`target` 保留，指定时只查该平台。
+2. 「聚合视图」是第四个页签 `MusicViewId = 'all'`，**不是真实平台**：`resolve` / `login` / `enqueue` 前一律落到具体 `MusicPlatformId`；入队按 `track.platform` 分组调用，`'all'` 绝不传给后端（后端 `_provider('all')` 会直接拒绝）。
+3. 聚合视图不解析链接（链接属于具体平台），改为在结果面板内给三个平台按钮，点一下自动切页签并解析；不新增顶部提示条。
+4. 逐源状态、降级说明、入队结果、换源结果、链接拦截全部落在结果面板的行内说明 / 状态条 / 面板头；单源视图沿用原有 toast，M1 新动作零新增 toast。
+5. 设计点 5 的「已在 QQ 音乐下载过」跨源标签**未做**：D1 决策维持现状，去重仍是 `platform + songmid`，不同源同曲视为不同成品。
+6. 窄面板 430px 下结果行改为三列（歌曲 + 勾选 + 下载），时长与音质收进第二行文字；页签改不换行 + 横向可滚。宽屏（≥640px）网格与列宽不变。
+
+**已完成验收记录**：`tests/test_music_multi_search.py` + `test_music_routes.py` + `test_music_index.py` 合跑 37 passed；`webui/src/store/musicStore.spec.ts` 7 条断言 + 3 组变异电池（逐源状态丢失 / 快照丢失 / 换源未复位都能被抓到）；`tsc -b` 与 `vite build` 通过；真实浏览器端到端 `tmp/_music_m1_ui_check.py` 覆盖聚合搜索、`sources[]` 计数与失败源、行内换源、按源分组入队、零 toast、430px 窄屏无横向溢出且行级按钮均在可视宽度内、链接拦截、切页签不串状态。截图在 `tmp/music-m1-ui-*.png`。
+
+---
+
+### M2 · 内容层：歌单入口、本地歌单、歌词与元数据
+
+**M2-a 歌单 / 榜单入口（✅ 已落地 2026-11-08）**：新增 `GET /music/toplists?platform=`、`GET /music/playlist-categories?platform=`、`GET /music/category-playlists?...`。实现上**复用 `provider.resolve()`**：榜单/分类歌单本质就是「平台链接 → 曲目列表」，服务端维护一份平台内置链接表即可，避免每个 provider 重写浏览逻辑。汽水公开目录不稳定，分类入口只挂 QQ / 网易云。
+
+**实施偏差（M2-a，相对本节原设计）**
+
+1. 内置链接表是**纯静态数据**（`server/music/browse.py`，34 条），运行时不发任何平台请求；「分类歌单」不是实时抓取平台分类接口，而是把已实测可解析的榜单与精选歌单按六个主题归类。理由：静态表离线可用、零风控面、零失败隔离负担，歌单 ID 会随时间失效而榜单 ID 长期稳定；点开入口仍统一走 `resolve()`，链接失效只影响那一条。
+2. 34 条 = QQ 音乐 16 个榜单 + 网易云音乐 10 个榜单 + 两平台 8 份精选歌单；所有 ID 均按平台公开链接格式实测（2026-11-08），并用 provider 自己的匹配正则做白名单断言。网易云榜单/歌单统一走 `music.163.com/#/playlist?id=`，QQ 榜单走 `y.qq.com/n/ryqq/toplist/<id>`、精选歌单走 `/playlist/<id>`。
+3. `category-playlists` 返回的是**该分类下的全部链接入口**（榜单 + 精选歌单），不是只有 `kind=playlist`；用户按分类找歌时两者都要可见。`toplists` 则只返回 `kind=toplist`。
+4. `total` 是本次返回的入口数（无分页），`limit` 钳制到 1–60；`playlist-categories` 的 `count` 与 `category-playlists` 的同分类返回数一致，断言里逐分类核对。
+5. 汽水三个接口都返回空 + `note`，前端收敛成三语言统一的「这个平台暂不提供…」行内空态，不把服务端中文 note 直接贴到英 / 韩界面。
+6. 入口面板是音乐采集页搜索框下的**可折叠 section**，不是新导航项；面板内的「榜单 / 分类」模式切换用 `aria-pressed` 普通按钮，不占用全局 `role="tab"` 语义，避免污染既有页签断言。
+7. 点开入口不复用 `runSearch()`（它会 `toast.success/error`）：组件自己调 `musicApi.resolve()` → `beginSearch()` / `applyResults()`，反馈全在面板内。**2026-11-08 修正**：聚合视图下不再 `switchPlatform()` —— 点「抖音热歌榜」之类入口原本会把用户甩到单平台页签，现在整单结果留在「全部平台」，结果面板头按整单来源标明平台、行内另有平台短名；只有当前已停在某个单平台页签却点了别家入口时才切过去，避免页签写着 QQ 却是网易云的整单。整单勾选入队仍复用既有 `enqueue()` 的按来源分组。M2-a 新动作零新增 toast，既有入队 toast 不动。
+8. 430px 下真实 `main` 只有约 214px：副标题窄屏隐藏、计数胶囊只显数字、内边距与卡片 gap 收紧、卡片单列，避免标题断成两行、副标题挤成四行。
+
+**已完成验收记录（M2-a）**：`tests/test_music_browse.py` 20 passed（链接表白名单与 provider 正则对齐、零网络 IO、防御性拷贝、平台 / 分类 / limit 过滤、分类计数一致、汽水不挂入口、三个路由参数透传、URL 原样喂给既有 `/music/resolve`）；音乐模块九文件合跑 **161 passed**；`tmp/_m2a_mutation_battery.py` **9/9 caught**（白名单失效 / 汽水挂分类 / limit 不钳制 / 分类过滤失效 / toplists 混歌单 / 返回静态引用 / 平台不隔离 / 未知分类不拦 / 分类计数脱钩），全部原样恢复；`tsc -b --force` 0 error、`vite build` 通过、vitest 15 passed；三语言 `music.json` 各 24 个 `browse` 键，键集合完全一致；真实浏览器 `tmp/_music_m2a_ui_check.py` 覆盖默认展开与计数、分类切换、榜单模式、进页面默认「全部平台」页签、点抖音热歌榜 / 网易云入口均不跳页签并复用 resolve（面板头与行内都标平台）、整单勾选入队、失败行内说明、汽水空态、收起展开、零新增 toast、430px 无横向溢出且卡片 / 标签均在可视宽度内、`page_errors=[]`，截图 `tmp/music-m2a-ui-{wide,narrow}.png`。全量 `pytest tests/` 为 `23 failed, 1894 passed, 22 skipped`，失败数与 M2-b 后基线一致且零音乐相关失败。
+
+**M2-b 本地歌单（✅ 已落地 2026-11-08）**：`server/music/collections.py` + `DATA_HOME/.runtime/music_collections.json`；条目存 `{collection_id, name, tracks:[path], created_at}`，`path` 即 M0 索引主键；成品被删时条目标 `missing` 并支持在音乐库内「换源恢复」，不发平台请求。素材库对音乐隐藏收藏按钮的现状**不动**（见 D2）。
+
+**M2-c 逐字歌词 / 内嵌元数据（拆成两轮）**：原设计把「新增歌词 sidecar」和「改写音频字节」捆在一起，风险不对等 —— 内嵌元数据会改动成品 `size/mtime_ns`，直接影响 M0 索引与 `/api/data/media` 的 Range 播放。因此拆为：
+- **M2-c1 统一歌词（✅ 已落地 2026-11-08）**：`<stem>.lyrics.json` 存 `lines[{t, text, trans, roma, words[]}]`；`.lrc` 保留；播放器小窗与素材详情都优先读统一文档、缺失回落 `.lrc`。**不改任何音频字节**。
+- **M2-c2 内嵌元数据（✅ 已落地 2026-11-08）**：开关在**页面**（采集设置 → 音乐成品，`GET / PATCH /api/music/settings`，落 `DATA_HOME/.runtime/music_settings.json`，改完即时生效、不用重启；最初误做成环境变量 `MW_MUSIC_EMBED_METADATA=1`，已按用户要求改掉，env 仅作「还没有配置文件时的初始默认」）。默认关、历史成品不回写，仅 mp3/m4a/flac；ffmpeg `-c copy` 不重编码，写临时文件后 `os.replace`，ffmpeg 不可用或失败只降级、队列不失败。成功后刷新队列 `size` / ffprobe `bitrate` 并 `MusicIndex.invalidate_dir()` 主动让目录缓存失效；m4a 降级为只写文字 tag。详见下方实施偏差与验收记录。
+
+**M2-d 在线试听（✅ 已落地 2026-11-08，用户提的是「先不下载，先听，觉得可以再下载」）**：搜索页每行可直接试听，**不落盘、不进队列、不建索引**。`GET /api/music/preview?platform=&id=&vip=&duration=[&info=1]`，`info=1` 走同一份解析缓存只回元数据 `{clip, seconds, quality, size}`。
+
+1. **必须走后端代理**：防盗链（QQ 校验 Referer、酷狗校验 UA）、直链时效签名、拖动进度条要 `Range`，三条任何一条不满足浏览器直连都播不了。代理透传 `Range` 并保留上游 `206` 与 `Content-Range`，回 `Accept-Ranges: bytes` + `Cache-Control: no-store`。
+2. 解析按 `(platform, id, vip)` 缓存 **240 秒**：点一次播会连打两次（元数据 + 音频），缓存让第二次瞬时；上游 4xx（直链过期）时代理主动丢缓存，再点一次就重解析。
+3. 各平台取流：酷狗复用 `_stream_info`、酷我复用 `_play_url`、网易云走 `api/song/enhance/player/url`（不启 yt-dlp，**带账号区 `MUSIC_U`**）、QQ 走 `musicu.fcg` 的 `vkey.GetVkeyServer`（一次问齐 `F000/M800/M500/C400/RS02`，**带账号区 cookie**，实测 0.3–0.8 秒）、汽水只读分享页 `_ROUTER_DATA`（**不启动浏览器嗅探**，否则点一下播放要等三秒）。
+4. **片段标注四条依据**（任一成立即标）：曲目标会员、网易云 `freeTrialInfo`、汽水 `full=false`、用 `Range: bytes=0-0` 问出上游总字节数后小于「时长 × 16000 B/s × 0.8」。最后一条是兜底——酷我会员曲匿名会给 11 秒片段且平台不说，靠字节数才抓得住；16000 B/s 是 128K 下界，按它算的门槛不会把整曲误判成片段。
+5. 前端复用音乐库那个小窗播放器，不另写播放器；桌面每行一个播放按钮，**窄面板不单独占列**（430–460px 下真实 `main` 只有约 200px，多一列会把标题挤到只剩「起…」），改成点封面播放、封面常驻播放图标。片段标在播放器标题旁（「试听 N 秒 / 试听片段」），失败说明落该行下方，零新增 toast。
+6. **试听必须带账号区那份真实登录态**（2026-11-08 修）：第一版 QQ 为了省一次 cookie 读取写成匿名解析，结果「账号卡显示已登录 59\*\*\*\*45，点会员曲却提示需要登录」。现在 QQ 发 `uin/qqmusic_key`、网易云发 `MUSIC_U`；拿不到整曲时退回平台自带试听流——QQ 会员曲只给 `RS02`（实测 60 秒、960887 字节，秒数按字节数换算不写死），网易云登录后给 `freeTrialInfo`（实测 39 秒），匿名则连片段都没有。403 文案拆成「没登录才说需要登录」与「已登录但这首没权限」两种。
+7. 已知边界：汽水只有分享页给了音频才能试听（要整首仍走下载的浏览器嗅探）；酷狗 / 酷我试听仍是匿名请求，会员曲照实报「需要会员」，不打登录牌。
+
+**已完成验收记录（M2-d）**：`tests/test_music_preview.py` **26 passed**（五个平台各自取流与错误分类、片段秒数、代理 Range/206/错误页/失效丢缓存、缓存命中与 TTL、字节数兜底）；`tmp/_preview_mutation_battery.py` **20/20 caught**（虚标 320K、付费曲报成网络失败、会员曲不标片段、trial 当整首、汽水 clip 反向、QQ 顺手下载、缓存失效、阈值归零、Range 不透传、206 降级成 200、错误页当音频、长度探测读错头等），源文件全部原样恢复；真实后端（独立 4191 + 独立 `MW_DATA_HOME`）实测 `info` 返回 `{clip:false,size:4894847}`、无 Range 回 200 带 `content-length`、带 Range 回 206 带 `content-range: bytes 0-1023/4894847`；真实浏览器 `tmp/_preview_ui_check.py` **10/10 PASS**（每行试听入口、点播后时间在走、免费曲 0:07/5:05 不误标片段、会员曲 0:05/0:11 标「试听片段」、460px 试听入口在行内可见、零 JS 报错、除封面 404 外无失败请求），窄面板标题列从 24px 恢复到 60px；`tsc -b --force` 0 error、`vitest` 26 passed、`vite build` 通过并写入 `server/api/webui`；全量 `pytest tests/` 为 `23 failed, 2100 passed, 22 skipped`，失败数与基线一致、零音乐相关失败。
+
+**已完成验收记录（M2-d 登录态修复 2026-11-08）**：`tests/test_music_preview.py` **31 passed**（新增 QQ 一次问齐档位 + 带登录 cookie + `uin` 去前导 0、免费曲不退回试听流、会员曲落 RS02 标 60 秒、匿名不带 cookie、无地址时按登录态分两种文案；网易云带 `MUSIC_U`、已登录不再喊登录）；`tmp/_preview_mutation_battery.py` **24/24 caught**（新增：QQ 不带登录态、档位顺序反了、试听流不标片段、秒数不按字节算、已登录仍喊登录、网易云不带 `MUSIC_U`、已登录仍喊登录），源文件全部原样恢复；真实登录态（`MW_DATA_HOME=F:\ai-project\MediaCrawler`，与 8080 共用同一份 `browser_data`）实测：QQ 晴天（会员曲，账号非会员）→ `{clip:true,seconds:60,quality:mp3_128}` + 206 `content-range: bytes 0-1023/960887`，QQ 免费曲 → `{clip:false,size:4039377}`，网易云会员曲 → `{clip:true,seconds:39}`；首次解析耗时 0.78s（QQ）/ 0.49s（网易云），命中缓存 4ms；独立 4192 实例上真实浏览器 `tmp/_preview_login_ui_check.py` **9/9 PASS**（账号卡显示已登录、会员曲点播后播放器报「试听 60 秒」且时间在走、行下方无「需要登录」提示、代理回 200/206、零 JS 报错）；全量 `pytest tests/` 为 `23 failed, 2109 passed, 22 skipped`，失败数与基线一致。
+
+
+**实施偏差（M2-b，相对本节原设计）**
+
+1. 存储层严格按原设计只存四个字段；但**接口响应是补完后的视图**（`count` / `missing_count` / `tracks[]`，每行带完整曲库字段 + `missing` + `recovery[]`），不是原始路径列表。补完逻辑放 `MusicManager`（那里才有 `library()`），`collections.py` 保持纯持久化、不查曲库也不碰平台。
+2. `path` 统一规范化成相对 posix 路径：Windows 下 `library()` 给出反斜杠，直接比对会对不上；`track.id` **保持曲库原值不改**，否则 `MusicLibrary` 的「当前曲目不在曲库就关掉播放器」会误判。
+3. 「换源恢复」没有单独接口，做进 `PATCH /music/collections/{id}` 的 `replace:{from,to}`；候选直接嵌在 GET 响应 missing 行的 `recovery[]`（最多 5 条，无损优先）。加入与换源的目标都必须是当前曲库里真实存在的成品，服务端先全部校验再落盘，避免半截状态。
+4. 新建 / 改名 / 删除 / 加入 / 移出 / 换源的反馈全在页面内：计数变化、行内说明条、行内删除确认条；M2-b 新动作**零新增 toast**，删除也不用弹窗。
+5. 「我的歌单」是 `MusicLibrary` 的第三个视图页签（`view='collection'`），不是新导航项；曲库为空时仍保留页签与歌单入口，只剩失效引用的歌单照样能查看和恢复。D2 维持现状。
+6. 窄面板 430px 下真实 `main` 只有约 214px（216px 侧栏不收起）：头部按钮组去掉 `flex-none` 让它换行、行级动作整行下沉、封面在窄屏隐藏、页签收紧字号与内边距、添加面板搜索框 `max-w-full`。修复前「删除歌单」按钮 `x=392, w=80`（右缘 472）被裁掉，修复后所有行级按钮右缘 ≤410。
+7. 本次前端构建用 `vite build --outDir ../tmp/m2b-webui-dist`，**没有写 `server/api/webui/`**（8080 后端静态目录），端到端核验走独立 4182 端口 + 桩接口，不碰用户自己的服务。
+
+**已完成验收记录（M2-b）**：`tests/test_music_collections.py` 31 passed（路径规范化 / 绝对路径与上跳拒绝、持久化与进程重启、原子写、坏文件与 schema 漂移自愈、脏条目跳过、线程并发、名称校验、`MW_DATA_HOME` 隔离、`library()` 结构逐字段不变、missing 标记、候选只来自本地成品、加入与换源目标校验、坏文件不拖垮服务、四个路由 CRUD 与错误映射）；音乐模块五文件合跑 **80 passed**；`tmp/_m2b_mutation_battery.py` **7/7 caught**（路径规范化 / 线程锁 / schema 校验 / 坏文件自愈 / missing 标记 / 同曲过滤 / 曲库校验），全部原样恢复；`tsc -b --force` 0 error、`vite build` 通过；三语言 `download.json` 各 37 个 `collections` 键，键集合完全一致；真实浏览器 `tmp/_music_m2b_ui_check.py` 覆盖三页签、missing 标记与面板头计数、行内换源恢复、加入 / 移出、改名 / 新建 / 删除、零 toast、430px 无横向溢出且行级按钮与添加面板均可见、曲库为空仍可达、全流程零平台请求、`page_errors=[]`，截图 `tmp/music-m2b-ui-*.png`。
+
+**实施偏差（M2-c1，相对本节原设计）**
+
+1. **不编造逐字时间**：实测 QQ 音乐 `qrc`、网易云 `yrc` 在匿名权限下都返回空，汽水只有普通 LRC —— 三个平台都拿不到 word-level 时间戳。因此普通 LRC 的 `words[]` 恒为空、回落整行高亮；只有源数据自带增强逐字标记（`[00:10.00]今[00:10.30]天`）时才填 `words[]`。宁可少一个能力，也不按字数均分猜时间。逐字覆盖率取决于源数据，不是本轮能补的。
+2. 网易云额外取 `tlyric` / `romalrc` 作译文 / 罗马音副行，按时间戳 ±0.5s 与原文行对齐；补取失败只跳过，不拖垮下载任务。QQ / 汽水不补副行。
+3. `write_sidecars()` 同时写 `.lrc`（B6 契约保留）与 `.lyrics.json`（新增）；文档写失败只降级，读取时会现场转换。历史成品没有新 sidecar 时，`read_lyrics(format="json")` 从 `.lrc` 现场构建文档、**不落盘也不 404**；默认 `/music/lyrics` 的 `{filename, content}` 契约与 `download=1` 的 `.lrc` 附件行为逐字不变。
+4. `_iter_meta_records()` 必须跳过 `<stem>.lyrics.json`，否则新 sidecar 会被 `*/*/*.json` 当成曲目元数据混进曲库；`has_lyrics` 仍只按 `.lrc` 判定，曲库响应结构不变。
+5. 前端两个渲染点（播放器小窗 `MusicPlayerHost`、素材详情 `MaterialViews`）共用 `webui/src/components/music/lyrics.tsx` 的 `lyricsFromDocument()` 与 `LyricLineContent`：旧后端忽略 `format=json` 只返回 `{content}` 时回落 `lrc-kit` 逐行解析，用户没重启服务也不会歌词空白。第一版单测抓到 `NaN` 时间戳能通过 `typeof === 'number'`，前后端都补了 `Number.isFinite` / `math.isfinite` 过滤。
+6. 能力状态落在歌词面板头 hint（「逐字 · 含译文 · 含罗马音 · 点击歌词跳转…」），`data-lyric-mode` / `data-lyric-extras` 供断言；状态前缀**前置**，避免 352px 小窗里被 `truncate` 截掉。M2-c1 新动作零新增 toast，不新增导航项、不改目录层级与文件名模板。
+7. 端到端桩给 `/api/data/media` 实现了 206 Range：Chromium 的 media seek 依赖 Range，只回 200 会把 `audio.currentTime` 归 0，点击歌词跳转的断言永远不成立。这是桩的问题，不是产品缺陷，但排查时很容易误判。
+8. 本次前端构建用 `vite build --outDir ../tmp/m2c1-webui-dist`，**没有写 `server/api/webui/`**；端到端核验走独立 4184 端口 + 桩接口，不碰用户自己的服务。
+
+**已完成验收记录（M2-c1）**：`tests/test_music_word_lyrics.py` **25 passed**（LRC 元数据 / offset / 多时间戳 / 增强逐字解析、普通 LRC 不编造逐字、三轨按时间合并、文档原子写、坏 JSON 与 schema 漂移、非有限时间戳过滤、sidecar 双写、曲库跳过新 sidecar、默认契约不变、历史成品回落、路径白名单、网易云补取失败不抛异常、三个路由分支）；`webui/src/components/music/lyrics.spec.ts` 8 passed、vitest 全量 **23 passed**；`tmp/_m2c1_mutation_battery.py` **15/15 caught**（编造逐字时间 / offset 失效 / 增强标记不解析 / 三轨不合并 / schema 不校验 / 行级与逐字非有限时间戳不过滤 / 非原子写 / 丢掉 `.lrc` / 曲库不过滤 sidecar / 历史成品不回落 / 默认契约被换 / has_lyrics 判定改口径 / 路径白名单失效 / 网易云补取抛异常），全部按原换行符恢复；`tsc -b --force` 0 error、`vite build` 通过；三语言 `music.json` / `library.json` 各 3 个新键，六份文件键集合一致；真实浏览器 `tmp/_music_m2c1_ui_check.py` **双渲染点全绿** —— 播放器小窗逐字文档（`data-lyric-mode=word`、3 个 `data-word`、译文 / 罗马音副行）、点击歌词 seek(2.0) 只亮 1 字 / seek(12.0) 亮 3 字、旧后端只给 `{content}` 时回落逐行且零 `data-word`、素材详情面板同样逐字且随 `<audio>` 进度推进、两处 430px 无横向溢出且歌词行不被裁、零 toast、`page_errors=[]`，截图 `tmp/music-m2c1-ui-{word,word-narrow,narrow,wide,detail-narrow}.png`。全量 `pytest tests/` 为 `23 failed, 1932 passed, 22 skipped`，失败数与 M2-a 后基线一致且**零音乐相关失败**。
+
+**实施偏差（M2-c2，相对本节原设计）**
+
+1. **默认关、只对新下载生效**：不扫描历史成品、不提供批量回写。开关值来自 `server/music/settings.py`（`.runtime/music_settings.json`），每次用到时现读，改完即时生效；关闭时 `_process()` 连线程都不起（零额外开销），开启时 `await asyncio.to_thread(self._maybe_embed_metadata, ...)`，避免同步 ffmpeg 子进程阻塞采集事件循环。
+2. **不重编码**：全程 `-c copy`。mp3 写 ID3v2.3 文本 tag + `-disposition:v:0 attached_pic` 封面，flac 同样带封面；m4a/mp4 容器不支持图像流，降级为只写文字 tag（仍成功）。真 ffmpeg 实测三种格式全部 `applied=True`，音频码率与时长不变。
+3. **tag 不走 shell**：`title/artist/album/lyrics` 作为 `-metadata key=value` 的单个 argv 传入，中文、引号、换行、`$(...)` 都只是字符串内容；封面必须是已落盘的本地文件，路径不存在按无封面处理。
+4. **失败即降级**：ffmpeg 缺失 / 超时 / 返回非 0 / 空产物 / 抛异常都保留原文件并清掉 `.embed.tmp.<ext>`，返回 `applied=False`；此时 `_maybe_embed_metadata()` 不碰 ffprobe、队列标记与索引，下载任务仍是 completed。ffmpeg 报错也可能留下半成品，所以必须校验 returncode，不能只靠「有没有输出文件」。
+5. **索引刷新必须主动**：`MusicIndex` 新增 `invalidate_dir(directory)`，删掉该 `dir_key` 的 `music_tracks` / `music_dirs` 行，下次 `records()` 无条件重扫。目录签名依赖 `mtime_ns`，Windows 同毫秒原子替换后签名可能不变 —— 真实实测不主动失效时曲库仍是旧体积 48945，主动失效后才变 49337。
+6. **队列与元数据同步**：成功后 `job["size"]` 重读磁盘、`job["bitrate"]` 用 ffprobe 真实值（读不到保留原值）、`job["embedded_metadata"] = True`，`<stem>.json` 多写 `embedded_metadata` 字段；曲库 track 结构与 `GET /music/library` 响应逐字段不变。
+7. `/api/data/media` **无需改动**：每次请求 `resolved.stat().st_size`，原子替换后 Range 自动按新体积工作；本轮用内存 FastAPI `TestClient` 发真实请求回归，不碰 8080。
+8. 落地当轮**无前端源码改动、零新增 UI、零新增 toast**：能力落在成品文件本身；开关后来按用户要求搬进了设置页（见下方修订）。
+
+**已完成验收记录（M2-c2）**：`tests/test_music_embed.py` **42 passed**（开关与格式白名单、三种格式的命令构造、注入式成功 / 失败 / 无输出 / 异常降级与临时文件清理、ffprobe 码率、索引竞态、队列 size / bitrate / 索引同步，以及真实 `_process()` 接线的开关开 / 关两条路径）；`tmp/_m2c2_mutation_battery.py` **24/24 caught**（默认开、白名单放宽、重编码、丢封面流 / ID3v2.3、m4a 塞图像流、空 tag、走 shell、不原子替换、不清理半成品、忽略 returncode / 空产物、异常冒泡、码率取容器总码率、索引签名不删 / 路径越界、默认关仍调 ffmpeg、队列体积 / 码率 / 索引不刷、接线丢失、失败仍标记成功、meta 不记录），全部按原换行符恢复；首轮 23/24，漏掉的「内嵌失败仍标记成功」暴露了失败分支断言不足，补上「不碰 ffprobe / 队列标记 / 索引」后才全绿。真实 ffmpeg 端到端 `tmp/_m2c2_real_file_check.py` **PASS**：默认关字节不变；开启后 mp3 48945→49337，ffprobe 读到 title / artist / album 与 `attached_pic` 封面，音频码率 128000、时长 3.000 秒不变，`probe_bitrate()` = 128 kbps；flac 带封面、m4a 只写文字 tag 均 `applied=True`；索引「stale 旧体积 → invalidate_dir → fresh 新体积」三段一致；内存 FastAPI `TestClient` 对 `/api/data/media` 的前缀 Range `206 bytes 0-99/49337`、尾部 Range `206 bytes 49317-49336/49337`、完整 GET `content-length=49337`、越界 `416 bytes */49337` 全部按改写后的新体积工作。全量 `pytest tests/` 为 `23 failed, 1976 passed, 22 skipped`，失败数与 M2-c1 后基线一致且**零音乐相关失败**；vitest 23 passed、`tsc -b --force` 0 error（本轮无前端源码改动）。不启停 8080、不写静态目录、不提交。
+
+---
+
+### M3 · AI 能力索引 + 播放器控制（可选，默认关闭）
+
+**接口**：`GET /music/ai/index`、`GET /music/llms.txt`、`GET /music/ai/player/state`、`POST /music/ai/player/play`、`POST /music/ai/player/command`、SSE `GET /music/ai/player/events`。只在 `MW_MUSIC_AI=1` 时注册路由。
+
+**与对方的关键差异**：Go Music DL 的服务端能直接读播放器状态；本项目 `webui/src/store/musicPlayerStore.ts` 是浏览器里的**单例 `Audio`**，服务端看不到。所以状态必须由前端上报：页面维持 SSE，同时每 2 秒 `POST /music/ai/player/report` 上报 `{client_id, playing, position, current, connected, visible}`。
+
+**安全口径**（B4）：仅 loopback 默认可调；局域网访问须带 `X-Local-Token`，且 `MWB_ENFORCE_LAN_TOKEN=1` 时走现有中间件校验；多客户端按 `client_id` 定向，未指定且多台在线返回 `409 ambiguous_client`；命令队列写满返回 `503`，不假装投递成功。订阅/广播可复用 `server/api/routers/notifications.py` 的 `notification_store.subscribe()` 队列模式。
+
+**验收**：不开开关时路由 404；开启后本机可点播/暂停/切歌/拖动，局域网无 token 返回 401；两个标签页在线时不带 `client_id` 返回 409；页面关闭后状态保留 10 分钟并标 `connected:false`。新增 `tests/test_music_ai_player.py`。
+
+---
+
+### 支线 · 新增平台 checklist
+
+~~B站（yt-dlp 已支持）优先；酷狗 / 酷我 / 咪咕需要自研签名，不进 1.1 主线。~~
+
+**2026-11-08 更新**：上面这句已被实测推翻——酷狗 / 酷我**不需要自研签名**，走移动端 / H5 公开接口即可（酷狗 `trackercdn` 只要 `md5(hash + "kgcloud")`，酷我 `antiserver` 直接回纯文本直链），两家已按下面清单接入，实测结论见 `08_音乐采集与音视频提取方案.md` 的 A5 节。剩下真正需要签名的只有咪咕（且返回 HTML，不建议做）；B站（yt-dlp 已支持）仍是最省事的下一个。
+
+每新增一源必须同步 **11 处**，漏一处就是「界面能选、后端不认」或者「下完了素材库里看不到」：
+
+1. `server/music/providers/<id>.py`（`search` / `resolve` / `login_state` / `download_track*`）
+2. `server/music/service.py::_providers` 注册 + `platforms()` 能力描述 + `MULTI_DEFAULT_PLATFORMS` + `_SONG_URLS`（单占位模板）
+3. `server/music/types.py`：`MusicPlatform`、`PLATFORM_LABELS`、`PLATFORM_LOGIN_URLS`
+4. `server/music/cookies.py`：该平台的登录 Cookie 名与 domain 后缀（若 provider 直接调 `current_cookie_values()` 则无需改本文件）
+5. `server/api/schemas/music.py`：`MusicPlatformId` Literal
+6. `webui/src/types/music.ts`：`MUSIC_PLATFORM_IDS`
+7. `webui/src/components/music/MusicPage.tsx`：`PLATFORM_DOT` / `PLATFORM_ICON` / `QUALITY_OPTIONS` / `HOT_SEARCHES`
+8. 三语言 `music.json` 的平台名、`source.short`、账号卡 `*InHint` / `*OutHint`（`account.signedInCount` 用 `{{total}}`，不要写死 `/3`）
+9. `GET /music/platforms` 的 `login_url` / `note`
+10. **`server/api/routers/library.py` 的 `platform_order`**（16 / 17 …）——漏了不会报错，但该平台下载的成品**不会出现在素材库平台树**上，是 2026-11-08 接酷狗 / 酷我时才发现的坑
+11. `tests/test_music_<id>.py` + 变异电池 + `CHANGELOG.md` `[未发布]`
+
+## 4 待决决策项（请复核）
+
+| # | 决策 | 推荐 | 影响 |
+|---|---|---|---|
+| D1 | 跨平台同一首歌是否改为按「归一化曲目」去重 | **保持现状**（`platform + songmid`），只在 UI 提示重复 | 改去重会让已有队列记录与 `.runtime/music_jobs.json` 的 dedupe 语义变化 |
+| D2 | 本地歌单是否替代素材库的「收藏」 | **独立做，不动素材库** | 素材库对音乐隐藏收藏是刻意口径，牵动 `creator_hash` 关联与批量收藏 |
+| D3 | M3 是否进 1.1 | **先不进**，M0–M2 完成后单独评审 | 对外接口面扩大，需要安全评审 |
+| D4 | 内嵌元数据是否做成设置页可见开关 | ~~先用环境变量~~ → **已改为设置页开关（2026-11-08 落地）**，`DATA_HOME/.runtime/music_settings.json`，改完下次下载即生效，无需重启 | 设置页改动牵动三语言与窄面板布局；详见 §5 后「修订」段 |
+
+## 5 变异点与变异电池
+
+按项目既定流程：offline asserts → 源码修改 → 变异点核对 → 变异电池 → 文档同步 → 中文提交。每期至少跑完对应行。
+
+| 变异 | 期望行为 |
+|---|---|
+| 单源搜索抛异常 / 超时 12s | 聚合结果仍返回其余源，`sources[]` 标该源 error，不 502、不整页空白 |
+| 汽水返回 180 条同名衍生版本 | 聚合列表前排为原创完整版；伴奏 / DJ / 片段 / 60s 试听降权 |
+| 在飞搜索期间切平台 tab | 结果落回发起平台（现有 `searchToken` / `searchPlatform` 语义不放宽） |
+| 索引文件被手工删除 / 写坏 | 自动回落 glob 扫描，`library()` 响应结构逐字段不变 |
+| `MW_DATA_HOME` 切换到新目录 | 索引重建，不出现旧目录曲目，也不写绝对路径 |
+| 手工删掉一个音频文件 | 索引与素材库音乐计数同步减一，歌单条目标 `missing` 而非崩溃 |
+| ffmpeg 缺失但内嵌开关开着 | 跳过内嵌、原始音频照常落盘，任务状态仍 completed |
+| `<stem>.lyrics.json` 缺失 | 回落普通 `.lrc`，歌词区不空白 |
+| 未登录时聚合出会员曲目并入队 | 仍按现有规则丢弃 / 整批 401，权限口径不被聚合稀释 |
+| 内嵌封面后请求 `/api/data/media` | Range 206 正常，拖动播放不跳音，索引 size 已更新 |
+| AI 命令未带 `client_id` 且两标签页在线 | 返回 409 与候选列表，绝不并发让两个页面一起切歌 |
+| 局域网无 `X-Local-Token` 调 AI 接口 | 401，不执行任何播放命令 |
+| 窄面板 430px 打开聚合结果 | 来源徽标与换源入口在同一行内可见，不靠横向滚动 |
+| 内置链接表混入非白名单 URL | 链接表断言直接失败，`resolve()` 不会被喂任意地址 |
+| 汽水被挂上分类入口 / 未知分类不拦截 | 返回空 + 说明，不 500，页面给行内空态 |
+| `category-playlists` 的 `limit` 超过 60 或传负数 | 钳制到 1–60 / 默认值，不一次吐出整张表 |
+
+## 6 验收与回归口径
+
+- **不以接口返回自证**：每期都在真实页面点一遍（搜索 → 换源 → 勾选 → 入队 → 完成 → 素材库详情 → 播放 → 歌词），WebUI 有云端登录门，端到端验证需桩 `/auth/me` + 本地 token 绕过；后端改动由用户自行重启 8080。
+- **离线断言**：`tests/test_music_routes.py`、`test_music_queue.py`、`test_music_qq_search.py`、`test_music_qishui.py`、`test_music_netease.py` 全绿，再加本期新增用例。
+- **版本漂移**：`node tools/version_sync.mjs --check`。
+- **文档同步清单**：`CHANGELOG.md` `[未发布]`（中文）、三语言 `music.json`（必要时 `common.json` / `library.json`）、`docs/README.md` 速查表与 `.vitepress/config.mjs` 侧边栏（若把 09 登记为正式文档）、本文档随实施进度更新状态、`docs/08` 仅在方案 B 另起时改动。
+- **打包**：只要 `server/` 改动要出 macOS 包，按 `AGENTS.md` 第 1 节强制 `harden_app_bundle.py` 四层加固后再签名。
+- 提交信息用中文；不碰用户在跑的 8080 服务。
+
+## 7 明确不做
+
+TUI / Android / iOS / Docker Compose 多端形态、WebDAV 同步、汽水 `bdms.node` 本机签名取整曲、Apple Music `gamdl` 解密、改文件名模板与目录层级、把 AGPL 代码搬进 MIT 仓库。这些要么与本项目定位重复，要么违反 B1/B2/B6。
+
+**修订（2026-11-08）：开关从环境变量搬到设置页**
+
+用户原话是「内嵌信息，你肯定是做一个页面配置开关啊，还要自己改了重启服务，这是什么傻逼设计」—— 这条批评成立：原实现只认 `MW_MUSIC_EMBED_METADATA=1`，用户在界面里既看不到它、也改不了它，改一次还得重启后端。
+
+- 新增 `server/music/settings.py`（`MusicSettings`，落 `DATA_HOME/.runtime/music_settings.json`，`.tmp` + `os.replace` 原子写），字段就一个 `embed_metadata`；`embed.is_enabled()` 改成读它，**每次调用现读**，所以页面改完下一次下载就生效。
+- 接口 `GET /api/music/settings`、`PATCH /api/music/settings`（只传要改的字段）；设置页新增「音乐成品」一节，开关即点即存，节头状态（已开启 · 下次下载起生效 / 已关闭 / 保存中 / 保存失败）就是反馈落点，写盘失败把开关弹回真实状态并在行内写原因，**零 toast**。
+- 环境变量降级为「配置文件还不存在时的初始默认」，且仍然只有 `1` 算开；文件存在后完全以文件为准 —— 否则会出现「页面关了，成品里照样被写 tag」。切换 `MW_DATA_HOME` 时 `music_settings.reload()` 重读新目录那份（`companion.py` 的换目录流程里调用）。
+- 验收：`tests/test_music_settings.py` **28 passed**、`tmp/_music_settings_mutation_battery.py` **9/9 caught**、真实浏览器 `tmp/_music_embed_settings_ui_check.py` 全绿（默认关 / 点开即时变开且 PATCH 落到接口 / 刷新后仍开 / 关回去也写盘 / 430px 无横向溢出 / 零 toast / `page_errors=[]`，截图 `tmp/music-embed-settings-{wide,narrow}.png`）。`tests/test_music_embed.py` 的开关用例改为直接替换 `is_enabled()`（行为与开关来源解耦）后 **35 passed**，`tmp/_m2c2_mutation_battery.py` 收敛为 **22/22**（两条开关变异移进新的设置电池）。全量 `pytest tests/` = `23 failed, 2009 passed, 22 skipped`；vitest 26 passed、`tsc -b --force` 0 error。

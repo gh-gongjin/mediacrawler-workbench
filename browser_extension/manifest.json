@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "MediaCrawler 取流",
+  "version": "1.0.0",
+  "description": "把当前网页里的视频/音频交给本机MediaCrawler Workbench下载。",
+  "minimum_chrome_version": "103",
+  "permissions": ["webRequest", "storage", "cookies", "tabs"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "MediaCrawler 取流",
+    "default_popup": "popup.html"
+  }
+}

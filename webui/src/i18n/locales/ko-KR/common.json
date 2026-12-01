@@ -1,0 +1,165 @@
+{
+  "app": {
+    "name": "MediaCrawler Workbench",
+    "subtitle": "멀티 플랫폼 콘텐츠 수집 및 로컬 미디어 라이브러리"
+  },
+  "nav": {
+    "aria": "메인 내비게이션",
+    "library": "미디어 라이브러리",
+    "groupCrawl": "콘텐츠 소스",
+    "discover": "발견",
+    "crawl": "소셜 콘텐츠",
+    "videoSites": "비디오 콘텐츠",
+    "webCrawl": "웹 콘텐츠",
+    "pan": "클라우드 드라이브",
+    "music": "음악 콘텐츠",
+    "groupContent": "내 콘텐츠",
+    "downloads": "콘텐츠 결과",
+    "favorites": "즐겨찾기",
+    "knowledge": "지식 베이스",
+    "ytInsights": "성과 진단",
+    "voices": "보이스 라이브러리",
+    "compose": "비디오 생성",
+    "highlights": "하이라이트 리컷",
+    "imageMaker": "이미지 제작",
+    "publish": "게시",
+    "groupTasks": "작업",
+    "tasks": "작업",
+    "logs": "실행 로그",
+    "groupSystem": "시스템",
+    "platformConfig": "플랫폼 인증 설정",
+    "publishSettings": "게시 설정",
+    "models": "모델 설정",
+    "settings": "가져오기 설정",
+    "queuePaused": "일시중지",
+    "queueFull": "가득 참",
+    "queuedCount": "{{count}} 대기",
+    "platforms": "{{count}}개 플랫폼",
+    "sites": "{{count}}개 사이트"
+  },
+  "brand": {
+    "crawlIdle": "대기",
+    "crawlRunning": "실행 중",
+    "crawlStopping": "중지 중",
+    "crawlError": "실행 오류",
+    "downloadIdle": "다운로드 대기",
+    "downloadActive": "다운로드 {{count}}"
+  },
+  "boot": {
+    "loadingPage": "페이지를 불러오는 중…",
+    "loadingEngine": "의존성 로딩 중…",
+    "engineDown": "로컬 엔진이 응답하지 않습니다",
+    "engineDownHint": "서비스 실행 여부를 확인한 후 다시 시도해 주세요",
+    "engineFailed": "의존성 로딩 실패",
+    "retry": "다시 시도"
+  },
+  "status": {
+    "idle": "대기",
+    "running": "실행 중",
+    "stopping": "중지 중",
+    "error": "오류",
+    "active": "실행 중",
+    "downloading": "진행 중"
+  },
+  "platform": {
+    "xhs": "샤오홍슈",
+    "dy": "도우인",
+    "tt": "터우탸오",
+    "ks": "콰이쇼우",
+    "bili": "비리비리",
+    "wb": "웨이보",
+    "tieba": "바이두 티에바",
+    "zhihu": "즈후",
+    "yt": "유튜브",
+    "qq": "텐센트 비디오",
+    "youku": "유쿠",
+    "iqiyi": "아이치이",
+    "mgtv": "망고 TV",
+    "migu": "미구 비디오",
+    "sohu": "소후 TV",
+    "hongguo": "홍궈",
+    "local": "로컬",
+    "rdt": "레딧",
+    "bsy": "블루스카이",
+    "dvt": "Dev.to",
+    "mst": "마스토돈",
+    "ig": "인스타그램",
+    "x": "X (트위터)",
+    "tk": "틱톡",
+    "fb": "페이스북",
+    "feed": "RSS 피드",
+    "pan_quark": "콰크 드라이브",
+    "pan_uc": "UC 드라이브",
+    "unknown": "알 수 없음"
+  },
+  "theme": {
+    "label": "테마",
+    "light": "라이트",
+    "dark": "다크",
+    "system": "시스템"
+  },
+  "language": {
+    "label": "언어"
+  },
+  "footer": {
+    "notice": "MIT 오픈소스 라이선스 · 학습, 연구 및 상업적 사용 가능",
+    "terms": "이용 안내",
+    "author": "제작자",
+    "github": "GitHub",
+    "bilibili": "비리비리",
+    "xhs": "샤오홍슈",
+    "douyin": "도우인"
+  },
+  "toast": {
+    "started": "수집 작업이 시작되었습니다",
+    "startFailed": "시작 실패: {{message}}",
+    "stopped": "수집 작업이 중지되었습니다",
+    "stopFailed": "중지 실패: {{message}}",
+    "runRemoved": "작업 기록이 삭제되었습니다",
+    "runRemoveFailed": "삭제 실패: {{message}}",
+    "runRetried": "수집 작업이 다시 시작되었습니다",
+    "runRetryFailed": "재시도 실패: {{message}}",
+    "copyFailed": "복사에 실패했습니다. 직접 선택하여 복사해 주세요."
+  },
+  "action": {
+    "refresh": "새로고침",
+    "close": "닫기",
+    "copy": "복사",
+    "copied": "복사됨",
+    "clear": "지우기",
+    "search": "검색",
+    "loading": "불러오는 중…",
+    "retry": "재시도",
+    "cancel": "취소",
+    "today": "오늘",
+    "prevMonth": "지난달",
+    "nextMonth": "다음 달"
+  },
+  "pagination": {
+    "label": "페이지 탐색",
+    "first": "첫 페이지",
+    "prev": "이전 페이지",
+    "next": "다음 페이지",
+    "last": "마지막 페이지",
+    "total": "총 {{count}}페이지",
+    "goTo": "{{page}}페이지"
+  },
+  "unit": {
+    "records": "건",
+    "files": "개",
+    "entries": "항목"
+  },
+  "api": {
+    "disconnected": "로컬 서비스에 연결할 수 없습니다"
+  },
+  "popout": {
+    "title": "독립 플레이어",
+    "hint": "창 제목 표시줄을 끌어 다른 모니터로 옮길 수 있고 위치가 자동으로 저장됩니다",
+    "empty": "재생할 미디어가 없습니다",
+    "close": "창 닫기",
+    "back": "워크벤치로 돌아가기",
+    "entry": "별도 창으로 열기",
+    "busy": "여는 중…",
+    "failed": "열기 실패, 다시 시도"
+  }
+}

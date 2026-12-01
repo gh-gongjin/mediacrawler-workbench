@@ -1,0 +1,71 @@
+httpx==0.28.1
+pillow>=12.2.0
+playwright>=1.61.0
+tenacity==8.2.2
+typer>=0.12.3
+opencv-python
+aiomysql==0.2.0
+redis~=4.6.0
+pydantic>=2.13.4
+aiofiles~=23.2.1
+fastapi==0.110.2
+uvicorn==0.29.0
+python-dotenv==1.0.1
+jieba==0.42.1
+requests==2.32.3
+parsel==1.9.1
+pyexecjs==1.5.1
+pandas==2.2.3
+aiosqlite==0.21.0
+pyhumps==3.8.0
+cryptography>=45.0.7
+alembic>=1.16.5
+asyncmy>=0.2.10
+sqlalchemy>=2.0.43
+motor>=3.3.0
+openpyxl>=3.1.2
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+xhshow>=0.2.0
+yt-dlp>=2025.1.1
+faster-whisper>=1.1.0
+# 转写轨的 SenseVoice-Small 走纯 ONNX 推理，不引入 torch
+sherpa-onnx>=2.0.1
+# 韩/日字幕用的 M2M100 是 sentencepiece 分词，faster-whisper 不会带进来
+sentencepiece>=0.2.0
+# 图片制作的文字行检测/识别走 PP-OCR 的 ONNX 推理，不引入 torch；
+# 权重约 31MB，不随安装包分发，由用户首次在图片制作页显式下载到模型目录
+rapidocr>=3.10,<4
+# 图片制作的擦字（LaMa ONNX）直接调 onnxruntime；rapidocr 也依赖它，这里写明来源
+onnxruntime>=1.16
+gallery-dl>=1.30.0
+instaloader>=4.14
+twscrape>=0.20
+TikTokApi>=7.3
+# 17.x 删除了 websockets.datastructures，uvicorn 0.29 会启动失败
+websockets>=15.0.1,<17
+asyncpg>=0.31.0
+pre-commit>=3.5.0
+# ---- 网页解析 / 反检测采集链 ----
+# 这一组原先没写进来：只装上面那些，pytest 一收集就 ModuleNotFoundError。
+# 版本取开发 venv 实测可用的组合（trafilatura 与 scrapling 的依赖树有交叉，统一钉死）。
+trafilatura==2.3.1
+scrapling==0.5
+patchright==1.64.3
+curl-cffi==0.17.0
+orjson==3.13.0
+msgspec==0.22.0
+regex==2026.9.29
+browserforge==1.2.4
+apify-fingerprint-datapoints==0.15.0
+pillow-heif==1.8.1
+lxml-html-clean==0.4.6
+# trafilatura 的直接依赖，钉住避免上游升级把解析结果改掉
+protego==0.7.0
+justext==3.0.2
+htmldate==1.11.0
+courlan==1.4.0
+dateparser==1.4.3
+tld==0.13.2
+babel==2.18.0
+tzlocal==5.4.5

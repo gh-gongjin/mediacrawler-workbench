@@ -1,0 +1,15 @@
+{
+  "url": "https://www.toutiao.com/article/7000000000000000001/",
+  "title": "示例图文标题",
+  "author": "示例作者",
+  "time_text": "2026-10-30 10:12·示例来源",
+  "description": "示例图文摘要",
+  "body_text": "第一段正文。\n\n第二段正文。",
+  "images": [
+    {"src": "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "current": ""},
+    {"src": "https://example.com/body-1.jpg", "current": "https://example.com/body-1.jpg"},
+    {"src": "https://example.com/body-2.jpg", "current": "https://example.com/body-2.jpg"},
+    {"src": "https://example.com/body-1.jpg", "current": "https://example.com/body-1.jpg"}
+  ],
+  "video_url": ""
+}

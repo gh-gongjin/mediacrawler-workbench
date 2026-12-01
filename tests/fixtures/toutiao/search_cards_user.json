@@ -1,0 +1,58 @@
+[
+  {
+    "template_key": "26-user_cluster",
+    "id": "8800000000000000001",
+    "user_id": "8800000000000000001",
+    "name": "合成作者甲",
+    "screen_name": "合成作者甲",
+    "emphasized": {
+      "name": "<em>合成作者</em>甲"
+    },
+    "avatar_url": "https://avatar.example.com/avatar-1.jpg",
+    "follow_count": 120345,
+    "media_id": "9900000000000000001",
+    "source_url": "sslocal://profile?uid=8800000000000000001&user_id=8800000000000000001",
+    "share_url": "http://m.toutiao.com/profile/5228110495488000000000000001/",
+    "aladdin_doc": {
+      "search_result_id": "8800000000000000001",
+      "items": [
+        {
+          "doc_url": "https://www.toutiao.com/c/user/8800000000000000001/",
+          "search_result_id": "8800000000000000001",
+          "father_id": "8800000000000000001"
+        }
+      ]
+    }
+  },
+  {
+    "template_key": "26-user_cluster",
+    "id": "8800000000000000002",
+    "user_id": "8800000000000000002",
+    "name": "合成作者甲的专栏",
+    "screen_name": "合成作者甲的专栏",
+    "avatar_url": "https://avatar.example.com/avatar-2.jpg",
+    "follow_count": 42,
+    "media_id": "9900000000000000002",
+    "aladdin_doc": {
+      "search_result_id": "8800000000000000002",
+      "items": [
+        {
+          "doc_url": "https://www.toutiao.com/c/user/8800000000000000002/"
+        }
+      ]
+    }
+  },
+  {
+    "template_key": "undefined-default",
+    "group_id": "7700000000000000001",
+    "item_id": "7700000000000000001",
+    "title": "合成样本：用户页签里混进来的作品卡",
+    "user_id": "8800000000000000001"
+  },
+  {
+    "template_key": "67-toutiao_web",
+    "group_id": "7700000000000000009",
+    "item_id": "7700000000000000009",
+    "title": "合成样本：用户页签里混进来的非内容卡"
+  }
+]

@@ -1,0 +1,35 @@
+{
+  "page": {
+    "title": "실행 로그",
+    "description": "수집 엔진의 실시간 표준 출력 로그가 여기에 표시됩니다."
+  },
+  "header": {
+    "entries": "{{count}}개 항목",
+    "clear": "화면 지우기",
+    "restore": "전체 복원",
+    "autoScroll": "자동 스크롤",
+    "filter": "로그 레벨"
+  },
+  "filter": {
+    "all": "전체",
+    "info": "정보",
+    "success": "성공",
+    "warning": "경고",
+    "error": "오류",
+    "debug": "디버그"
+  },
+  "empty": {
+    "title": "로그가 없습니다",
+    "description": "수집 작업을 시작하면 실시간 출력이 여기에 표시됩니다.",
+    "filtered": "선택한 레벨의 로그가 없습니다",
+    "clearFilter": "전체 레벨 보기"
+  },
+  "status": {
+    "live": "실시간 연결됨",
+    "offline": "오프라인"
+  },
+  "clearedHint": "화면만 지워졌으며 서버에는 이전 기록이 유지됩니다.",
+  "footer": {
+    "openFullPage": "로그 페이지 열기"
+  }
+}

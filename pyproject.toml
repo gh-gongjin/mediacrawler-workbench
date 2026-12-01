@@ -1,0 +1,70 @@
+[project]
+name = "mediacrawler-workbench"
+authors = [{ name = "龚进" }]
+version = "1.1.0"
+description = "Multi-platform content crawler and local media workbench (open-source community edition)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+]
+dependencies = [
+    "aiofiles~=23.2.1",
+    "aiomysql==0.2.0",
+    "aiosqlite>=0.21.0",
+    "alembic>=1.16.5",
+    "asyncmy>=0.2.10",
+    "cryptography>=45.0.7",
+    "fastapi==0.110.2",
+    "httpx==0.28.1",
+    "jieba==0.42.1",
+    "motor>=3.3.0",
+    "opencv-python>=4.11.0.86",
+    "pandas==2.2.3",
+    "parsel==1.9.1",
+    "pillow>=12.2.0",
+    "playwright>=1.61.0",
+    "pydantic>=2.13.4",
+    "pyexecjs==1.5.1",
+    "pyhumps>=3.8.0",
+    "python-dotenv==1.0.1",
+    "redis~=4.6.0",
+    "requests==2.32.3",
+    "sqlalchemy>=2.0.43",
+    "tenacity==8.2.2",
+    "typer>=0.12.3",
+    "uvicorn==0.29.0",
+    "openpyxl>=3.1.2",
+    # uvicorn 0.29 的 websockets 适配还从 websockets.datastructures 取 Headers，
+    # 17.x 删掉了这个模块，会让 API 起不来，所以锁在 17 之前
+    "websockets>=15.0.1,<17",
+    "asyncpg>=0.31.0",
+    "xhshow>=0.2.0",
+    "yt-dlp>=2025.1.1",
+    "faster-whisper>=1.1.0",
+    # 转写轨的 SenseVoice-Small 走纯 ONNX 推理，不引入 torch
+    "sherpa-onnx>=2.0.1",
+    "sentencepiece>=0.2.0",
+    "gallery-dl>=1.30.0",
+    "instaloader>=4.14",
+    "twscrape>=0.20",
+    "TikTokApi>=7.3",
+    "pillow-heif>=1.8.1",
+    "trafilatura>=2.3.1",
+    "scrapling[fetchers]>=0.5",
+]
+
+# 桌面端 sidecar 用 `uv export --no-dev` 导出运行依赖，测试/提交钩子不随包分发
+[dependency-groups]
+dev = [
+    "pre-commit>=3.5.0",
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+]
+
+[[tool.uv.index]]
+url = "https://mirrors.cloud.tencent.com/pypi/simple"
+default = true

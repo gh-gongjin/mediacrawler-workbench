@@ -1,0 +1,90 @@
+[
+  {
+    "id": "117525141761759792",
+    "created_at": "2026-10-29T16:29:07.687Z",
+    "in_reply_to_id": null,
+    "sensitive": false,
+    "spoiler_text": "",
+    "visibility": "public",
+    "language": "en",
+    "url": "https://mastodon.social/@sample_author/117525141761759792",
+    "replies_count": 2,
+    "reblogs_count": 5,
+    "favourites_count": 11,
+    "content": "<p>First sample post</p>",
+    "reblog": null,
+    "tags": [],
+    "card": null,
+    "media_attachments": [],
+    "account": {
+      "id": "100001",
+      "username": "sample_author",
+      "acct": "sample_author",
+      "display_name": "Sample Author",
+      "url": "https://mastodon.social/@sample_author"
+    }
+  },
+  {
+    "id": "117525052544496360",
+    "created_at": "2026-10-29T16:06:26.339Z",
+    "in_reply_to_id": null,
+    "sensitive": false,
+    "spoiler_text": "Content warning",
+    "visibility": "public",
+    "language": "en",
+    "url": "https://mastodon.social/@sample_author/117525052544496360",
+    "replies_count": 0,
+    "reblogs_count": 0,
+    "favourites_count": 2,
+    "content": "<p>Second sample post</p>",
+    "reblog": null,
+    "tags": [],
+    "card": null,
+    "media_attachments": [],
+    "account": {
+      "id": "100001",
+      "username": "sample_author",
+      "acct": "sample_author",
+      "display_name": "Sample Author",
+      "url": "https://mastodon.social/@sample_author"
+    }
+  },
+  {
+    "id": "117524397657515819",
+    "created_at": "2026-10-29T13:19:53.555Z",
+    "in_reply_to_id": null,
+    "sensitive": false,
+    "spoiler_text": "",
+    "visibility": "public",
+    "language": "en",
+    "url": "https://mastodon.social/@sample_author/117524397657515819",
+    "replies_count": 0,
+    "reblogs_count": 0,
+    "favourites_count": 0,
+    "content": "<p>Boosted sample post</p>",
+    "reblog": {
+      "id": "117520000000000001",
+      "created_at": "2026-10-29T12:00:00.000Z",
+      "url": "https://mastodon.social/@sample_friend/117520000000000001",
+      "content": "<p>Original post that was boosted</p>",
+      "media_attachments": [],
+      "account": {
+        "id": "100002",
+        "username": "sample_friend",
+        "acct": "sample_friend",
+        "display_name": "Sample Friend",
+        "url": "https://mastodon.social/@sample_friend"
+      }
+    },
+    "tags": [],
+    "card": null,
+    "media_attachments": [],
+    "account": {
+      "id": "100001",
+      "username": "sample_author",
+      "acct": "sample_author",
+      "display_name": "Sample Author",
+      "url": "https://mastodon.social/@sample_author"
+    }
+  }
+]
