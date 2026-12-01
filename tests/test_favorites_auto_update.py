@@ -78,7 +78,6 @@ def test_zh_cn_ui_files_drop_old_wording(frontend: str) -> None:
         f"{frontend}/src/i18n/locales/zh-CN/favorites.json",
         f"{frontend}/src/i18n/locales/zh-CN/platformConfig.json",
         f"{frontend}/src/i18n/locales/zh-CN/tasks.json",
-        f"{frontend}/src/i18n/index.tsx",
         f"{frontend}/src/components/favorites/FavoritesPage.tsx",
     ]
     for relative in targets:

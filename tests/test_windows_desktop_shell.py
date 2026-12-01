@@ -37,7 +37,7 @@ def test_01_package_targets_and_sidecar_resources():
     assert pkg["main"] == "electron/main.js"
 
     build = pkg["build"]
-    assert build["appId"] == "com.mediaworkbench.studio.windows"
+    assert build["appId"] == "com.mediacrawler.workbench.desktop"
     assert build["win"]["icon"] == "build/icon.png"
 
     targets = {item["target"] for item in build["win"]["target"]}

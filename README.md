@@ -179,6 +179,8 @@ cd webui && npm run build                           # 前端类型检查 + 构�
 cd windows_desktop && npm test                      # 桌面壳用例
 ```
 
+全量 `pytest` 里有一批依赖真实浏览器、FFmpeg 与本地语音引擎的集成用例，首次运行前请按上文准备环境；CI 只跑与环境无关的单元子集，跳过清单见 `.github/workflows/ci.yml`。
+
 ## 与上游 MediaCrawler 的关系
 
 本项目的采集框架与部分平台实现参考了开源项目 [NanmiCoder/MediaCrawler](https://github.com/NanmiCoder/MediaCrawler)。上游采用「非商业学习许可」，本项目定位同样是学习与研究用途；若你计划商用，请自行确认上游许可与各平台条款。详见 [`NOTICE.md`](NOTICE.md)。
