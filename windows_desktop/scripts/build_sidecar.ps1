@@ -223,7 +223,9 @@ if (-not $SkipFfmpeg) {
         }
         $ExtractDir = Join-Path $Cache "ffmpeg-extract"
         if (Test-Path $ExtractDir) { Remove-Item $ExtractDir -Recurse -Force }
-        Expand-Archive -Path $Zip -DestinationPath $ExtractDir -Force
+        # Windows PowerShell 5.1 的 Expand-Archive 在部分环境下找不到 3 参数重载，直接用 .NET 解压
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $ExtractDir)
         Get-ChildItem $ExtractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1 | Copy-Item -Destination $FfmpegExe -Force
         Get-ChildItem $ExtractDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1 | Copy-Item -Destination $FfprobeExe -Force
         # 压缩包保留在缓存里，重复构建不再下载；解压临时目录清掉
