@@ -148,7 +148,7 @@ uv run server/run.py          # 只启 API，访问 http://localhost:8080
 
 ### Windows 桌面端
 
-不想自己打包的话，直接到 [Releases](https://github.com/gh-gongjin/mediacrawler-workbench/releases) 下载 `MediaCrawler Workbench-Setup-*.exe` 或便携 `*-portable.zip`。安装包未做代码签名，首次运行 Windows 可能弹 SmartScreen 提示。
+不想自己打包的话，直接到 [Releases](https://github.com/gh-gongjin/mediacrawler-workbench/releases) 下载 `MediaCrawler.Workbench-Setup-*.exe`（NSIS 安装包，约 450MB）或便携版 `MediaCrawler.Workbench-*-portable.zip`（约 560MB，解压即用）。安装包未做代码签名，首次运行 Windows 可能弹 SmartScreen 提示。
 
 ```powershell
 cd windows_desktop
