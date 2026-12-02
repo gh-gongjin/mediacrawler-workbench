@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """语音合成接口：安装状态、权重下载、音色档案、任务与成品文件。"""
 

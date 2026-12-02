@@ -33,7 +33,7 @@ P0 不可跳过。本轮所有参数与环境判断均为静态调研结论，�
 
 | # | 边界 | 具体约束 |
 |---|---|---|
-| B1 | **License** | 本项目 MIT，PureLive / `dart_simple_live` 为 AGPL-3.0 / GPL-3.0。只借鉴接口形态、注册表组织与工程方法，**不复制代码、不引入依赖**；要用地走外部进程或文件边界。见证 `docs/09` B1 的处置口径。34 个适配器须自行实现。 |
+| B1 | **License** | 本项目非商业学习许可，PureLive / `dart_simple_live` 为 AGPL-3.0 / GPL-3.0。只借鉴接口形态、注册表组织与工程方法，**不复制代码、不引入依赖**；要用地走外部进程或文件边界。见证 `docs/09` B1 的处置口径。34 个适配器须自行实现。 |
 | B2 | **端侧范围** | `apple_client/`、`macos_desktop/`、`ios_app/`、`mobile_app/` 一律不动。改动只落 `server/`、`webui/`、`windows_desktop/`、`admin_console/`。 |
 | B3 | **取流浏览器** | 必须「有头 + 窗口 `-32000,-32000`」，启动参数常量**只定义一处**（现为 `server/api/services/douyin_resolver.py:139` `_DOUYIN_HEADFUL_ARGS`），不得复制字面量、不得改 `headless=True`、不得改用 `BrowserLauncher.launch_browser()`。详见 `AGENTS.md` §4。 |
 | B4 | **登录态** | profile 跟随 `platform_auth.default_account_id(platform)`（`platform_auth.py:814-838`，只读、不改轮换游标）；cookie 名与 `LOGIN_COOKIE_NAMES` 精确比对；失效会话先判 `sid_guard_expired()`（`:1161-1167`）再提重新扫码。 |
@@ -551,7 +551,7 @@ Node 沿用本机固定绝对路径。端口不写死，复用用户已在跑的
 
 ## 14 不变量汇总
 
-1. MIT 项目不引入 AGPL 代码，PureLive 只作设计参考；34 个适配器自行实现。
+1. 本项目为非商业学习许可，不引入 AGPL 代码，PureLive 只作设计参考；34 个适配器自行实现。
 2. 不动 `apple_client/` / `macos_desktop/` / `ios_app/` / `mobile_app/`。
 3. 取流浏览器有头 + `-32000,-32000`，启动参数常量只定义一处；两个机械守卫恒绿。
 4. 登录态跟随 `default_account_id()`，cookie 名精确比对，先判 `sid_guard_expired` 再提扫码；27 个新平台补账号体系，不伪造登录态。
@@ -709,7 +709,7 @@ Node 沿用本机固定绝对路径。端口不写死，复用用户已在跑的
 | 统计卡 | 无 | 5 列 `gap-px` 白卡：接入平台 / 关注房间 / 录制中 / 等待配额 / 今日录像，数字随会话增删动态刷新 | `LibraryPage.tsx:927-994` |
 | 筛选栏 | 分段在左、搜索框在右 | 搜索框（260px）在左 + 分段 + 「全部状态」下拉（真实过滤直播中 / 异常 / 未开播） | `LibraryPage.tsx:996-1120` |
 | 色值与圆角 | 近似色（`#6d9f74` 等）、10px 圆角 | 逐项换成 `--app-*`：`#37764e / #a7423a / #92661e / #3a5f8a`，12px 圆角 + shadow-card | `webui/src/index.css:9-29` |
-| 页脚 | 左下浮动提示卡 | 32px 页脚：左「交互原型 · 模拟数据 · 重置」，右 MIT 声明 / 使用须知 / 版本 | `AppFooter.tsx:11` |
+| 页脚 | 左下浮动提示卡 | 32px 页脚：左「交互原型 · 模拟数据 · 重置」，右 许可声明 / 使用须知 / 版本 | `AppFooter.tsx:11` |
 | 三视图切换 | 侧栏「原型视图」组 | 内容区上方页签条；侧栏「直播 / 平台配置 / 采集设置」亦可切 | 原型特有，真实实现由直播页内分区承载 |
 
 **验证**：无头 Chrome 渲染三张 1440×900 截图，三个视图均正常；JS 语法通过；HTML 标签配对 0 错、未闭合 0；JS 引用的 53 个 DOM id 全部存在（`patrol-note` 为运行时动态插入，属正常）。

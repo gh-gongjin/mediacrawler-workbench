@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """高光成片的发布物料：标题候选、简介、话题、封面与 ZIP。
 

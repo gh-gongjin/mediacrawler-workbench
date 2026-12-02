@@ -5,10 +5,9 @@ version = "1.1.0"
 description = "Multi-platform content crawler and local media workbench (open-source community edition)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = "MIT"
+license = { text = "Non-Commercial Learning License 1.1" }
 license-files = ["LICENSE"]
 classifiers = [
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.11",
 ]
 dependencies = [

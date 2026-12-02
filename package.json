@@ -2,7 +2,7 @@
   "name": "mediacrawler-workbench",
   "version": "1.1.0",
   "private": true,
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "version:show": "node tools/version_sync.mjs",
     "version:check": "node tools/version_sync.mjs --check",

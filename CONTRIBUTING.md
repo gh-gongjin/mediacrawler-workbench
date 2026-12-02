@@ -30,7 +30,7 @@ node tools/version_sync.mjs --check     # 版本号一致性
 ## 提交规范
 
 - 一个 PR 只做一件事，附带必要的说明与截图（涉及界面时）。
-- Python 文件保留仓库统一版权头：`Copyright (c) 2026 龚进` + MIT 声明。
+- Python 文件保留仓库统一版权头：`Copyright (c) 2026 龚进` + 非商业学习许可声明。
 - 版本号只改真源：`node tools/version_sync.mjs <版本>`，不要手改各落点。
 - 依赖变更要同时更新 `uv.lock` / `package-lock.json`。
 - 不要在代码、文档、测试数据里提交真实账号 Cookie、令牌、手机号、邮箱或本地采集数据。

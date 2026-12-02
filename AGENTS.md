@@ -50,7 +50,7 @@ Whisper 与 M2M100 权重（约 950MB）不进任何安装包，由用户首次�
 ## 3. 代码与提交
 
 - `server/` 是 Python 导入根：包内模块之间用顶层包名互相导入（`from config import ...`），不要写 `server.` 前缀。
-- 新增 Python 文件保留仓库统一的版权头：`Copyright (c) 2026 龚进` + MIT 声明。
+- 新增 Python 文件保留仓库统一的版权头：`Copyright (c) 2026 龚进` + 非商业学习许可声明。
 - 版本号只从 `package.json` 真源改：`node tools/version_sync.mjs 1.1.1`，不要手改各落点。
 - 提交前至少跑：`node tools/version_sync.mjs --check`、`node tools/version_sync.test.mjs`、
   `cd webui && npm run build`、`pytest tests -q`（或相关子集）。

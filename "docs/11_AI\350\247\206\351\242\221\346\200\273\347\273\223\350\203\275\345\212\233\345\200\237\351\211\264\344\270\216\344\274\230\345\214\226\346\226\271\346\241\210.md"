@@ -38,7 +38,7 @@
 
 | # | 边界 | 具体约束 |
 |---|---|---|
-| B1 | **License 分档** | 本项目 MIT。Apache-2.0 / MIT / BSD 的项目**可借代码**（保留版权声明）；GPL-3.0（BibiGPT-v1）与**无许可证**（tldw、keepongo）的项目**只借思路、自行重写**，不复制源码、不引入其依赖。下表许可证为调研结论，**借代码前必须复核对方 LICENSE 原文**，避免 copyleft 传染。 |
+| B1 | **License 分档** | 本项目为非商业学习许可。Apache-2.0 / MIT / BSD 的项目**可借代码**（保留版权声明）；GPL-3.0（BibiGPT-v1）与**无许可证**（tldw、keepongo）的项目**只借思路、自行重写**，不复制源码、不引入其依赖。下表许可证为调研结论，**借代码前必须复核对方 LICENSE 原文**，避免 copyleft 传染。 |
 | B2 | **服务边界** | 8080 是用户自己的采集程序，不起停、不重启、不杀进程；改完后端代码由用户自行重启验证。本地验证用独立端口 + 独立 `MW_DATA_HOME`。 |
 | B3 | **模型权重不打包** | 任何新增本地推理权重（SenseVoice、whisperX 对齐模型、pyannote）一律不进安装包 / sidecar / `server/`，由用户首次使用时下载到 `paths.MODELS_DIR`（设置页 / `MW_MODELS_DIR`）。沿用 `AGENTS.md` 第 3 节。 |
 | B4 | **UI 文案不暴露内部工具名** | 用户可见文案 / 错误提示不写 Whisper、SenseVoice、whisperX、ffmpeg、yt-dlp、map-reduce 等内部名；工具名只留日志。沿用既有口径。 |
