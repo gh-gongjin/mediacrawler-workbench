@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2026 龚进
 #
-# This file is part of Media Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# This file is part of MediaCrawler Workbench project.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """图片制作工作项：存取、字段整形、prepare 只识别与按行擦字。
 

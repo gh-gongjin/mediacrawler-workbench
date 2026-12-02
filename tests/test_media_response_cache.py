@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2026 龚进
 #
-# This file is part of Media Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# This file is part of MediaCrawler Workbench project.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """媒体文件响应的缓存行为：封面可复用，刷新不再重下；视频 Range 不受影响。"""
 

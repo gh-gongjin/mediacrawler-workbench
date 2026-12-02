@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2026 龚进
 #
-# This file is part of Media Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# This file is part of MediaCrawler Workbench project.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """SenseVoice 识别引擎的纯逻辑测试：切窗、词流时间戳、语种与降级。
 
