@@ -4,7 +4,7 @@
   "private": true,
   "description": "MediaCrawler Workbench — 全网内容采集与本地素材库（Windows 桌面端）",
   "author": "龚进",
-  "license": "MIT",
+  "license": "SEE LICENSE IN ../LICENSE",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",

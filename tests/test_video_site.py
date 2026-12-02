@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2026 龚进
 #
-# This file is part of Media Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# This file is part of MediaCrawler Workbench project.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """视频站采集：选集排序、画质挑选、合集过滤与角标口径。"""
 

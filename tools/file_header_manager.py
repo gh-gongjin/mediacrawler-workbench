@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2026 龚进
 #
-# This file is part of Media Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# This file is part of MediaCrawler Workbench project.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """Python 文件版权头检查与自动补齐。
 
@@ -26,8 +26,8 @@ from typing import Iterable, List
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIRS = ("server", "tests", "tools")
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache"}
-HEADER_MARKER = "This file is part of Media Workbench project."
-LICENSE_MARKER = "Licensed under the MIT License. See LICENSE in the project root."
+HEADER_MARKER = "This file is part of MediaCrawler Workbench project."
+LICENSE_MARKER = "Licensed under the Non-Commercial Learning License. See LICENSE in the project root."
 CODING_RE = re.compile(r"^#.*coding[:=]\s*[-\w.]+")
 
 
