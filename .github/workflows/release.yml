@@ -1,0 +1,84 @@
+name: Windows package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: 构建 Windows 安装包
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+      ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            webui/package-lock.json
+            windows_desktop/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: 安装 Python 依赖（生成仓库 .venv）
+        run: uv sync
+
+      - name: 安装并构建前端
+        working-directory: webui
+        run: |
+          npm ci
+          npm run build
+
+      - name: 安装 Electron 依赖
+        working-directory: windows_desktop
+        run: npm ci
+
+      - name: 组装 sidecar（便携 Python + 服务端 + ffmpeg）
+        working-directory: windows_desktop
+        run: npm run sidecar:build
+
+      - name: 打 NSIS 安装包与便携 zip
+        working-directory: windows_desktop
+        run: npm run dist
+
+      - name: 读取版本号
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "value=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: 发布到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.value }}
+          name: MediaCrawler Workbench ${{ steps.version.outputs.value }}
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          body: |
+            Windows x64 桌面端构建产物（Electron + 内置 Python 引擎 + FFmpeg）。
+
+            - `MediaCrawler Workbench-Setup-*.exe`：NSIS 安装包
+            - `*portable.zip`：免安装便携版，解压后运行 `MediaCrawler Workbench.exe`
+
+            未做代码签名，首次运行可能被 SmartScreen 拦截，选择「更多信息 → 仍要运行」即可。
+            本项目采用非商业学习使用许可证 1.1，仅供学习与研究，禁止商业使用。模型权重不随包分发，首次使用时按需下载。
+          files: |
+            windows_desktop/release/*.exe
+            windows_desktop/release/*.zip

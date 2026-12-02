@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaCrawler Workbench Pro - Windows sidecar 组装脚本
+# MediaCrawler Workbench - Windows sidecar 组装脚本
 #
 # 产物目录：windows_desktop/sidecar/
 #   python/        便携 CPython（含全部依赖，随目录移动可用）
