@@ -1,0 +1,86 @@
+# 本地原生环境管理
+
+## 推荐方案：使用 uv 管理依赖
+
+### 1. 前置依赖
+- 安装 [uv](https://docs.astral.sh/uv/getting-started/installation)，并使用 `uv --version` 验证。
+- Python 版本建议使用 **3.11**（当前依赖基于该版本构建）。
+- 安装 Node.js（抖音、知乎等平台需要），版本需 `>= 18.0.0`。
+
+### 2. 同步 Python 依赖
+```shell
+# 进入项目根目录
+cd media-workbench
+
+# 使用 uv 保证 Python 版本和依赖一致性
+uv sync
+```
+
+### 3. 安装 Playwright 浏览器驱动（可选）
+```shell
+uv run playwright install
+```
+> 默认 `ENABLE_CDP_MODE = True`，程序直接检测并启动本机 Chrome/Edge，无需安装浏览器驱动；只有切换为标准 Playwright 模式（`ENABLE_CDP_MODE = False`）时才需要执行上面的命令。
+
+### 4. 运行爬虫程序
+```shell
+# 一级评论默认开启（每条内容最多 10 条），二级评论默认关闭；
+# 其他功能开关可在 server/config/base_config.py 查看，均有中文注释
+
+# 从配置中读取关键词搜索并爬取帖子与评论
+uv run server/main.py --platform xhs --lt qrcode --type search
+
+# 从配置中读取指定帖子ID列表并爬取帖子与评论
+uv run server/main.py --platform xhs --lt qrcode --type detail
+
+# 创作者主页
+uv run server/main.py --platform xhs --lt qrcode --type creator --creator_id <主页URL或ID>
+
+# YouTube 不需要登录，也不启动浏览器
+uv run server/main.py --platform yt --type detail --specified_id "https://www.youtube.com/watch?v=..."
+
+# 其他平台示例
+uv run server/main.py --help
+```
+
+### 5. 启动 WebUI（可选）
+```shell
+uv run server/run.py --reload
+```
+前端开发模式另开终端执行 `cd webui && npm install && npm run dev`（5173 端口）；或执行 `npm run build` 后直接访问 `http://localhost:8080`。
+
+## 备选方案：Python 原生 venv（不推荐）
+
+### 创建并激活虚拟环境
+> 如果爬取抖音或知乎，需要提前安装 Node.js，版本 `>= 16`。
+```shell
+# 进入项目根目录
+cd media-workbench
+
+# 创建虚拟环境（示例 Python 版本：3.11，requirements 基于该版本）
+python -m venv venv
+
+# macOS & Linux 激活虚拟环境
+source venv/bin/activate
+
+# Windows 激活虚拟环境
+venv\Scripts\activate
+```
+
+### 安装依赖与驱动
+```shell
+pip install -r requirements.txt
+playwright install
+```
+
+### 运行爬虫程序（venv 环境）
+```shell
+# 从配置中读取关键词搜索并爬取帖子与评论
+python server/main.py --platform xhs --lt qrcode --type search
+
+# 从配置中读取指定帖子ID列表并爬取帖子与评论
+python server/main.py --platform xhs --lt qrcode --type detail
+
+# 更多示例
+python server/main.py --help
+```

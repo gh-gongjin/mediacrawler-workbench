@@ -1,0 +1,245 @@
+# 音乐采集与视频音频 / 字幕提取方案
+
+> 状态：方案 A（音乐采集）已实现并完成本机联调。QQ 音乐支持搜索、歌曲/歌单/专辑/榜单/歌手链接解析、下载队列（FLAC/APE/320K/128K/AAC 自动降级）、LRC 歌词与 JSON 元数据落盘；汽水音乐支持关键词搜索（公开内容目录）与分享链接解析，下载优先解析分享页 SSR 自带音频地址、拿不到再回落浏览器嗅探；网易云音乐支持搜索与多种链接解析；酷狗音乐、酷我音乐走移动端 / H5 公开接口，匿名只能拿 128K 免费曲（付费曲如实标会员并明确报错）。四家都下载后用 ffprobe 读真实时长与码率，无损按扩展名认档、其余标真实档位，不猜 320K，也不按搜索结果的体积字段冒充无损。搜索结果支持**在线试听（先听再决定下载，不落盘）**，平台只给片段时如实标「试听片段」。方案 B（视频提取音频/字幕）尚未实现。
+> 入口：侧边栏「采集 → 音乐采集」，路由 `#/music`，代码见 `webui/src/components/music/MusicPage.tsx`、`webui/src/types/music.ts` 与 `server/music/`。
+
+## 结论
+
+两件事都能做，且现有代码已具备大部分基础能力；但都不建议直接套用现有的爬虫平台体系（那套体系面向 Playwright、评论、数据库与创作者续采）。音乐与音视频提取更适合做成两个独立的小服务，复用已有的 yt-dlp、ffmpeg、Cookie 与下载链路。
+
+已在本机实测的事实：
+
+- `yt-dlp 2026.10.26` 内置 QQ 音乐全套提取器（`qqmusic` / `playlist` / `album` / `singer` / `toplist`），支持 FLAC、APE、320、128、AAC 六档，歌词以 LRC 字幕返回。免费曲目可匿名解析，但已有一首提示「仅注册用户可用」——**登录状态是硬条件**。
+- QQ 音乐搜索接口 `c.y.qq.com/soso/fcgi-bin/client_search_cp` 匿名可用（实测返回 `songmid`），可作搜索入口。
+- 汽水音乐没有 yt-dlp 支持，是纯 SPA，需要自己实现 provider。
+- 本机 ffmpeg 8.1.1 可用（`D:\ffmpeg`），包含 `aac/libmp3lame/flac/alac` 与 `srt/webvtt/ass` 封装器。
+- 现有「链接下载」已能生成仅音频选项并处理音频流 MIME（`server/api/services/link_download.py`、`server/api/routers/link_download.py`）；把 QQ 音乐链接粘进现有下载框、带上登录态，大概率已能下音频，缺的是搜索、歌词、元数据与批量。
+- 仓库目前**没有任何字幕文件或 ASR 能力**；素材库只区分视频 / 图片 / 文章（`server/api/routers/library.py`），音频会被归成「文章」，前端也没有音频播放器。
+
+---
+
+## 方案 A：音乐采集
+
+### A1. 架构选择
+
+不放进 `server/media_platform/`（面向「作品 + 评论 + 搜索/详情/创作者 + 多账号」），音乐是「曲目 → 取播放地址 → 下音频 + 歌词 + 元数据」。新建：
+
+```
+server/music/
+  providers/qq.py        # QQ：搜索 + yt-dlp 解析/下载 + LRC
+  providers/qishui.py    # 汽水：公开目录搜索 + 分享页 SSR 下载 + 嗅探兜底
+  service.py             # 任务队列、落盘、去重、元数据
+  types.py
+server/api/routers/music.py
+webui/src/components/music/...
+```
+
+复用的已有能力：
+
+- yt-dlp 与浏览器 profile Cookie 合并（`server/api/services/link_download.py`）；
+- `POST /api/download/browser` 打开登录页，登录态落在 app 自己的 profile；导航失败时返回错误（并关掉空白页），不会回 `ok` 让用户对着 `about:blank` 扫码；
+- 媒体落盘与路径防护 `ensure_within`（`server/media_downloader/paths.py`）、断点续传下载器（`server/media_downloader/downloader.py`）。
+
+### A2. QQ 音乐流程
+
+1. **搜索**：调 `c.y.qq.com/soso/fcgi-bin/client_search_cp`，取 `songmid / 歌名 / 歌手 / 专辑 / 时长 / 付费标记`。
+2. **解析**：`yt-dlp.extract_info(song_url, download=False)` 并带 `cookiefile`；按 `F000(flac) > A000(ape) > M800(320) > M500(128) > C400/C200(aac)` 选档。
+3. **下载**：固定 `format_id`，`outtmpl` 用「歌手 - 歌名」，不要沿用歌单下载的 `part01` 命名。
+4. **歌词**：`info["subtitles"]["origin"][0]["data"]` 直接写 `.lrc`；需翻译/罗马音时再单独调 `GetPlayLyricInfo` 取 `trans/roma`。
+5. **元数据**：每首歌写同名 `.json`（平台、songmid、歌手、专辑、时长、封面、实际音质、来源 URL、采集时间、歌词来源）。
+6. **批量**：歌单 / 专辑 / 歌手 / 榜单链接交给 yt-dlp 展开成多条，逐条下载；单条失败不打断整批。
+7. **兜底：官方播放器取流**（`providers/qq.py::_download_from_official_player`）：yt-dlp 明确不给音频地址（会员曲目等）且错误标记 `allow_official_player` 时，用 `LinkSniffer` 打开官方播放页、点播放，抓播放器自己请求的音频流，再用 httpx 带同一批 cookie + UA 落盘；账号没有播放权限时播放器根本不发音频请求，如实报错，不伪造签名，也不把 30 秒试听存成整首（按 ffprobe 时长与曲目时长比对）。**浏览器窗口生命周期**：自己启动的专用浏览器取流时复用自带的 `about:blank` 页、取流结束直接关掉整个浏览器（窗口当场消失）；附着到用户正在用的整理浏览器时只排 5 分钟空闲计时，不关人家的窗口、也不抢人家的标签。取流只在兜底路径触发，代价是每首多一次浏览器冷启动（约 3 秒）。
+
+### A3. 落盘规范
+
+```
+data/downloads/音乐/<平台>/<歌手>/<歌名>.<flac|mp3|m4a>
+                                   <歌名>.lrc
+                                   <歌名>.json
+                                   cover.jpg
+```
+
+- 去重键：`(platform, songmid)`；同名不同质不重复下。
+- 音质策略：默认最高可用，VIP 无权限自动降级，并在结果里标注实际档位，不静默降级。
+- 登录：QQ 音乐登录凭证是 `qqmusic_key / qm_keyst`，账号标识可能是 `uin`（QQ 扫码）或 `wxuin`（微信扫码）；cookie 由 app 的 Chromium profile 提供。浏览器运行时会独占锁住磁盘上的 Cookies 库，此时从运行中的上下文直接读内存 cookie，关窗后再回退读磁盘。
+
+### A4. 汽水音乐（已实现）
+
+官方 PC 接口（`api.qishui.com/luna/...`）要求字节系签名头，不带签名只返回空 body，实测后改走公开链路：
+
+1. **搜索**：车载公开内容目录 `api-vehicle.volcengine.com/v2/search/type`（`search_type=music&search_source=qishui`）。该接口一次最多返回 100 条、`real_offset` 不可靠，provider 一次取够候选窗口，再按歌名 / 歌手 / 专辑匹配度本地排序与分页。
+2. **下载**：优先解析分享页 HTML 里的 `_ROUTER_DATA.track_page.audioWithLyricsOption`——这里直接带音频地址、真实时长、封面与 `previewStart / previewEnd` 试听区间，带 Chrome UA + Referer 流式落盘，不再每首打开浏览器。
+3. **兜底**：分享页解析不到、或只给试听片段时，回落到浏览器嗅探（复用 `LinkSniffer`），用 app profile 的登录态抓播放器实际请求的音频流；嗅探也拿不到整首则报「当前账号没有完整播放权限」，不会把试听存成整首。
+4. **歌词**：公开内容详情 `api-vehicle.volcengine.com/v2/custom/contents`（`sources=qishui`）返回 `lyric_info.lyric_text` 的 LRC 原文。
+
+汽水链接本身不带音质档位：解析阶段读页面元数据里的真实时长与封面，下载完成后用 ffprobe 读成品时长与音频码率，无损按扩展名认档，其余记 `unknown` 并在界面显示真实格式 + 码率（如「M4A 256K」）或「音质未知」，不要按扩展名把 mp3 一律猜成 320K。服务端入队时也会校验登录态：未登录的会员曲目直接丢弃，整批都是会员曲目则返回 401，避免 API 直调排进必败任务。
+
+### A5. 酷狗音乐 / 酷我音乐（已实现）
+
+两家都没有现成 yt-dlp 提取器可用，走的是移动端 / H5 的公开接口，**不需要签名头**，也没有复制任何第三方库代码。两家共用 `server/music/providers/_stream.py`（流式落盘 + 进度 + 取消 + ffprobe 复核）。
+
+**酷狗（`providers/kugou.py`）**
+
+1. **搜索** `mobilecdn.kugou.com/api/v3/search/song`——只有 `http://` 那台通，https 证书主机名不匹配；取 `hash / songname / singername / duration / pay_type / privilege`。
+2. **取流** `trackercdn.kugou.com/i/?cmd=4&pid=1&behavior=play&hash=<hash>&key=md5(hash+"kgcloud")`；返回的 `url` 可能是字符串也可能是数组，两种都要接。
+3. **详情 / 封面** `m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=`（`album_img` 带 `{size}` 占位符，填 480），专辑名走 `mobilecdn .../album/info`；匿名曲目常常两条都空，按「没有封面」处理，不拿歌手头像冒充专辑图。
+4. **歌词** `krcs.kugou.com/search` 取 `id / accesskey`，再 `lyrics.kugou.com/download` 下载——**返回的 `content` 是 base64**，解出来才是有 BOM 的 LRC，落盘前去掉 BOM 并把 CRLF 归一。
+5. **链接解析**只认带 `#hash=` 的歌曲链接：酷狗歌曲页是脚本渲染，`mixsong/<数字>.html` 的 HTML 里抠不到 hash，所以不强猜，直接提示改用关键词搜索。
+
+**酷我（`providers/kuwo.py`）**
+
+1. **搜索** `search.kuwo.cn/r.s`（`rformat=json`）返回**单引号风格的 JSON**：解析时只替换「定界」引号，不能整串 `replace("'", '"')`——`Don't` 这类词内撇号会被换掉导致整批解析失败；歌名里的 `&nbsp;`、歌手名里的转义 `&` 要洗掉。
+2. **取流** `antiserver.kuwo.cn/anti.s?type=convert_url&format=mp3&response=url&rid=MUSIC_<rid>`，返回**纯文本直链**（不是 JSON），非 http 开头一律按失败处理。
+3. **歌词 / 详情** `m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=<rid>&httpsStatus=1`：`data.lrclist[]` 给 `{time: 秒浮点, lineLyric}`，自己拼 `[mm:ss.xx]`。该接口只覆盖部分曲目——DJ 版、下架曲会稳定返回 `status=301 音乐查询失败`（不是限流，重试无用），拿不到就歌词留空、封面继续用搜索结果里的专辑图。
+4. **链接解析**支持 `/play_detail/<rid>`、`musicId=`、`rid=MUSIC_` 三种写法。
+
+**音质天花板（实测，必须如实标）**：两家匿名都只有 128K MP3。酷狗 `/i/v2/?br=hq|flac|sq` 对免费曲一律回落 128K；酷我 `format=flac` 与 `br=320kmp3` 直接返回 `refuse request!`，同一首用 `br=320kmp3` 与默认 `mp3` 拿到的是**同一个文件**。因此搜索结果里 `max_quality` 标 `mp3_128`（付费曲标空），下载后按 ffprobe 实测码率写档位，绝不按搜索里的 `320filesize` / `sqfilesize` 或 `FORMATS=MP3H|ALFLAC` 冒充 320K / 无损。
+
+**付费曲**：酷狗主流曲目几乎全是 `pay_type=3 / privilege=10`，取流返回 `The Resource Needs to be Paid`（v2 为 `status=2`），匿名完全拿不到。所以列表里先标「会员」，未登录时入队阶段直接过滤并提示登录，下载阶段再兜一层明确报错（403「需要酷狗会员」），不报成网络失败。酷我搜索结果的 `PAY` 非 0 同样标会员。
+
+**试听片段**：两家落盘后都用 ffprobe 复核时长，实际时长明显短于声明时长（<80%）时删文件并报「只返回了试听片段」，不当整首存下来。
+
+### A6. 界面（已实现）
+
+- 侧边栏新增一级「音乐采集」，位于「网页采集」下方，替代方案初稿中「放进下载页、不新增一级导航」的做法。
+- 页内 tab：**全部平台 / QQ音乐 / 汽水音乐 / 网易云音乐 / 酷狗音乐 / 酷我音乐**（`全部平台` 是聚合视图，不是真实平台），位于页头标题与描述下方、搜索面板上方；窄面板换短名（全部 / QQ / 汽水 / 网易云 / 酷狗 / 酷我）并换行，不靠横向滚动藏页签。
+- 页面结构：
+  - 搜索面板：关键词 / 链接输入、清除、音质下拉（最高可用 / FLAC 无损 / 320K / 128K）、搜索按钮、热门搜索 chips、链接支持提示；
+  - 结果面板：全选、结果计数与预估体积、下载选中、列头（歌曲 / 时长 / 音质）、行内单曲下载、行内试听（桌面独立按钮，窄面板点封面，见 A7）；
+  - 右侧栏：平台账号卡（登录态、登录 / 切换账号、LRC 提示）、下载队列（进度 / 取消 / 空态）、最近完成（音质 / LRC / 打开目录）；
+  - 平台登录弹窗：本机浏览器登录页说明 + 三步指引 + 「检测登录状态 / 重新打开登录页」。
+- 音质降级规则：未登录时会员曲目降到曲目可用的最低档并提示；所选音质高于曲目上限则取上限并提示；队列里标注实际档位。
+- 成品后续进入「音乐」分组，需要补一个 `<audio>` 播放器与 `.flac/.m4a` 的 MIME / Range 播放接口。
+
+前端直连真实接口：搜索 / 解析按请求返回渲染，队列每 2 秒轮询 `GET /api/music/jobs`，完成后弹提示并移入「最近完成」；汽水音乐与 QQ 音乐一样支持关键词搜索与分享链接解析。封面统一走 `GET /api/music/cover` 代理（QQ 图床校验 Referer）。
+
+### A7. 在线试听（已实现）
+
+搜索页可以先听再决定下不下，**试听不落盘**：只解析平台直链、边取边转发，不写文件、不进队列、不建索引。
+
+- 接口：`GET /api/music/preview?platform=&id=&vip=&duration=`，流式回音频；加 `info=1` 只回元数据 `{clip, seconds, quality, size}`，界面据此在播放前就能如实标注。
+- **必须走后端代理**，不能让 `<audio src="平台直链">`：① 防盗链（QQ 校验 Referer、酷狗校验 UA），浏览器直连 403；② 直链带时效签名，几分钟到几小时失效；③ 拖进度条要 `Range`，代理不透传就只剩从头播。代理保留上游的 `206` 与 `Content-Range`，回 `Accept-Ranges: bytes` + `Cache-Control: no-store`。
+- 解析结果按 `(platform, id, vip)` 缓存 **240 秒**——点一次播放会连打两次（元数据 + 音频），缓存让第二次瞬时；直链过期（上游 4xx）时代理会丢掉缓存，再点一次就重新解析。
+
+各平台取流方式（实测）：
+
+| 平台 | 试听直链来源 | 会员曲表现 |
+|---|---|---|
+| 酷狗 | `trackercdn/i/?cmd=4&behavior=play`，与下载同一套接口 | `status=0` 无地址 → 403「需要酷狗会员」 |
+| 酷我 | `antiserver/anti.s?type=convert_url`，纯文本直链 | 匿名给十几秒片段（实测 181 KB）→ 标「试听片段」 |
+| 网易云 | `api/song/enhance/player/url`，**带账号区 `MUSIC_U`**（不启 yt-dlp） | 匿名 `url=null` 连片段都没有；登录后 `freeTrialInfo` → 标片段秒数（实测 39 秒） |
+| QQ | `musicu.fcg` 的 `vkey.GetVkeyServer`，一次问齐 F000/M800/M500/C400/RS02，**带账号区 cookie** | 非会员账号整曲档位回 `result=104003`，平台仍给 `RS02` 试听流（实测 60 秒）→ 标「试听 60 秒」；连 RS02 都没有才 403 |
+| 汽水 | 分享页 `_ROUTER_DATA` 的 `audio.url`，**不启动浏览器嗅探** | 分享页只给试听区间 → 标片段并给出区间长度 |
+
+- **试听一定要带账号区那份真实登录态**。这曾是一个真 bug：QQ 试听为了省一次 cookie 读取写成匿名解析，结果「账号卡显示已登录 59***45，点会员曲却提示需要登录」。现在 QQ 走 vkey 接口时把 `uin/qqmusic_key` 一起发，网易云带 `MUSIC_U`；两者在拿不到整曲时都会退回平台自带的试听流，而不是把已登录的用户赶去登录。403 文案也拆成两种：没登录才说「需要登录」，已登录则说「当前账号没有这首的播放权限」。
+- **QQ 的试听档位按「文件名前缀」一次问齐**，顺序 `F000(flac) → M800(320K) → M500(128K) → C400(aac) → RS02(试听流)`，取第一个有 `purl` 的；`sip + purl` 拼成完整地址。`RS02` 的秒数不写死：用 `Range: bytes=0-0` 问出总字节数再按 128K（16000 B/s）换算，实测 960887 字节 ≈ 60 秒。
+- **片段判定四条依据**，任一成立即标「试听片段」：曲目在搜索结果里标了会员、网易云 `freeTrialInfo` 非空、汽水 `full=false`、代理用 `Range: bytes=0-0` 问出上游总字节数后比「时长 × 16000 B/s（128K 下界）× 0.8」还小。最后这条是兜底：平台不说自己只给了片段时（酷我会员曲），靠字节数也能抓出来；因为 128K 是所有平台的下界，按它算出来的门槛不会把整曲误判成片段。
+- 前端：桌面每行一个播放按钮，**窄面板不单独占一列**（那一列会把标题挤到只剩两三个字），改成点封面播放，封面常驻一个播放图标；播放复用音乐库那个小窗播放器（进度条、音量、收起成悬浮球全白得）。平台只给片段时，播放器标题旁挂「试听 N 秒 / 试听片段」标识。试听失败（会员 / 登录）的提示落**该行下方**，不弹顶部提示条。
+
+### A8. 接口
+
+```
+GET    /api/music/platforms                  # 平台能力与登录地址
+GET    /api/music/status                     # 各平台登录态（读浏览器 profile cookie）
+POST   /api/music/login                      # 打开承载登录态的浏览器
+GET    /api/music/search?platform=qq|soda&q=&page=&limit=
+POST   /api/music/resolve                    # 链接 → 曲目列表（song/playlist/album/toplist/singer）
+POST   /api/music/jobs                       # 选中的曲目 + 音质，按平台 + 曲目去重
+GET    /api/music/jobs                       # 队列与进度
+POST   /api/music/jobs/{id}/cancel           # 取消排队 / 下载中任务
+DELETE /api/music/jobs/{id}                  # 移除已完成 / 失败 / 已取消记录
+POST   /api/music/jobs/clear-finished        # 清掉非活跃记录，不删文件
+POST   /api/music/open-folder                # 打开音乐目录或定位成品文件
+GET    /api/music/cover?u=                   # 封面代理
+GET    /api/music/preview?platform=&id=&vip=&duration=[&info=1]   # 在线试听（代理，透传 Range，不落盘）
+```
+
+任务落盘 `data/downloads/音乐/<平台>/<歌手>/<歌名>.<ext|.lrc|.json|-cover.jpg>`，记录持久化在 `.runtime/music_jobs.json`（等待 / 下载中的任务在服务重启后重新排队；汽水任务依赖的嗅探缓存过期时提示重新解析）。
+
+---
+
+## 方案 B：从已采视频提取音频与字幕
+
+### B1. 音频提取
+
+- 来源：下载库完成文件、采集媒体 `data/<platform>/media/...`、素材库条目；路径统一走 `ensure_within` 防越界。
+- `ffprobe` 先读流：
+  - 编码是 `aac/mp3/alac/flac` → `-c:a copy`，秒级完成、零损失；
+  - 其他编码（如 opus/vorbis 装不进 m4a）→ 转 AAC 192k 或 MP3 256k。
+- 格式默认 `.m4a`（拷贝优先），可选 `.mp3`、`.wav`；多音轨列出让用户选；原片始终保留；已存在默认跳过。
+- 响度归一（`loudnorm`）不做默认项，避免二次处理伤音质。
+
+### B2. 字幕提取：三级优先
+
+1. **平台原生字幕（最优）**
+   - B 站：`/x/player/wbi/v2` 取 `subtitle.subtitles[].subtitle_url`，转 SRT。仓库已有 wbi 签名实现（`server/media_platform/bilibili/help.py`），aid/cid 可从落库 raw（`View.cid`）或 view 接口拿；该接口匿名可调，有无字幕取决于视频与登录态（AI 字幕通常需登录）。
+   - YouTube：yt-dlp `skip_download + writesubtitles + convert-subs srt`，优先 `zh-Hans/zh-CN/zh`。
+2. **内嵌字幕轨**：`ffprobe` 检测 `codec_type=subtitle`，文本轨用 `ffmpeg -map 0:s:N` 导出；PGS/DVD 位图字幕标记「不支持」，不上 OCR。
+3. **ASR 兜底**：本地模型转写，输出 SRT + TXT。
+
+> 歌曲不要用 ASR 转歌词：人声叠伴奏识别率低，歌词一律走平台 LRC。
+
+### B3. ASR 选型
+
+| 方案 | 优点 | 代价 | 结论 |
+|---|---|---|---|
+| faster-whisper（CTranslate2，int8 CPU） | 依赖链简单、多语言、带时间戳、不用 torch | 首次下模型；CPU 速度中等 | 默认方案 |
+| sherpa-onnx + Paraformer-zh | 中文更快、包体小 | 要配 VAD/标点模型，多语言弱 | 基准对比项 |
+| 云 ASR（阿里/腾讯/火山） | 最快最准、长音频省心 | 要密钥、按量计费、内容上传 | 后续可选后端 |
+
+落地前先做 30 分钟基准：3 段 5 分钟中文口播分别跑 faster-whisper small/medium 与 Paraformer，实测速度与错字率再定默认模型。本机无独显，不提前承诺耗时。模型放 `data/models/`，首次使用下载并显示进度，不进安装包；国内网络可配镜像。
+
+### B4. 任务化与落盘
+
+沿用去水印任务的成熟模式（`server/api/services/watermark.py`）：任务写 JSON、`-progress pipe:1` 推进度、可取消、服务重启后收编成品/标记中断；并发设 1（CPU 机器，避免抢资源）。
+
+```
+data/downloads/提取/音频/<原相对目录>/<stem>.m4a
+data/downloads/提取/字幕/<原相对目录>/<stem>.srt
+                                    <stem>.json   # 来源/模式/语言/模型/时长
+```
+
+镜像原目录结构，保留分组关系，也避免不同作品同名互覆盖。
+
+### B5. 界面
+
+- 下载卡片、素材详情：加「提取音频」「生成字幕」（字幕只对视频显示）。
+- 素材库多选：批量提取。
+- 任务进度复用现有任务中心 / 通知，完成后可直接播放或打开目录。
+- 前端需补：音频素材类型、音频播放器、`.flac/.m4a` 的 MIME 与 Range 播放接口。
+
+---
+
+## 里程碑（两条工作流可并行）
+
+| 阶段 | 内容 | 说明 |
+|---|---|---|
+| M1 | QQ 音乐单曲/歌单链接 → 音频 + LRC + 元数据；视频提取音频 | 都小，可独立上线 |
+| M2 | QQ 搜索/歌手/榜单批量；音乐分组 + 播放器；B站/YouTube 原生字幕 | 建立采集与播放闭环 |
+| M3 | 汽水搜索 + 分享页 SSR 下载 + 嗅探兜底；ASR 字幕 | 汽水已完成，ASR 仍待做 |
+| M4 | 批量提取、断点/重试、模型管理、性能与打包 | 收尾 |
+
+每个阶段上线时同步写 `CHANGELOG.md` 的 `## [未发布]`；macOS 打包仍强制走 `harden_app_bundle.py` 四层加固。
+
+## 验收方式（不只看单测）
+
+- QQ：真实搜索 → 免费曲匿名下载 → `ffprobe` 校验时长/码率；登录后取一首 VIP 曲确认 FLAC；LRC 时间戳可解析。
+- 汽水：真实关键词搜索能返回曲目；分享链接与搜索结果都能走分享页 SSR 直接下载成功，`ffprobe` 可读；只有试听区间时明确报权限不足。
+- 音频提取：拿 `data/` 里现成视频出 m4a，校验采样率与时长与原音轨一致；拷贝模式不重新编码。
+- 字幕：B站有 CC 的视频产出 SRT 且行数 > 0；ASR 用 3 分钟片段人工抽检。
+- UI：浏览器真实点一遍搜索、下载、播放、提取，不以类型检查代替。
+
+## 风险与边界
+
+- **登录 / VIP 是硬门槛**：实测已有免费曲提示「仅注册用户」。只按账号权限取可用档位，不绕过付费或地区限制。
+- QQ 搜索与歌词接口不是版本化 API，可能变；yt-dlp 升级是主要兜底。
+- 汽水官方接口需签名，搜索依赖车载公开目录、下载依赖分享页 SSR，两者都可能变；浏览器嗅探是最后兜底，慢但可用。
+- CPU 无独显：ASR 与转码批处理耗时长，先基准再承诺速度。
+- 版权：定位为个人离线备份，不做二次分发。
+
+## 已定默认项
+
+1. 入口：独立一级「音乐采集」菜单，位于「网页采集」下方，页内 QQ音乐 / 汽水音乐双 tab。
+2. 音质：默认最高可用，VIP 无权限自动降级并标注实际档位。
+3. 字幕：默认「平台原生 → 内嵌 → 本地 ASR 兜底」。
+4. 汽水：关键词搜索与分享链接都已支持；试听片段不落盘。

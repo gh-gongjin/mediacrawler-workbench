@@ -1,0 +1,1082 @@
+# Media Workbench 项目架构文档
+
+## 1. 项目概述
+
+### 1.1 项目简介
+
+Media Workbench 是一个多平台自媒体爬虫框架，采用 Python 异步编程实现，支持爬取主流社交媒体平台的内容、评论和创作者信息。
+
+### 1.2 支持的平台
+
+国内自媒体：
+
+| 平台 | 代号 | 主要功能 |
+|------|------|---------|
+| 小红书 | `xhs` | 笔记搜索、详情、创作者 |
+| 抖音 | `dy` | 视频搜索、详情、创作者 |
+| 快手 | `ks` | 视频搜索、详情、创作者 |
+| B站 | `bili` | 视频搜索、详情、UP主 |
+| 微博 | `wb` | 微博搜索、详情、博主 |
+| 百度贴吧 | `tieba` | 帖子搜索、详情 |
+| 知乎 | `zhihu` | 问答搜索、详情、答主（创作者模式只读配置列表） |
+| 头条 | `tt` | 文章与微头条搜索、详情、创作者 |
+
+国外自媒体：
+
+| 平台 | 代号 | 主要功能 |
+|------|------|---------|
+| YouTube | `yt` | 视频搜索、详情、频道、评论（yt-dlp，不启动浏览器） |
+| Reddit | `rdt` | 帖子搜索、详情、社区 |
+| Bluesky | `bsy` | 详情、创作者（公开接口，无关键词检索） |
+| Dev.to | `dvt` | 文章搜索、详情、作者 |
+| Mastodon | `mst` | 帖文搜索、详情、账号 |
+| Instagram | `ig` | 详情、创作者（公开主页匿名可读） |
+| X（Twitter） | `x` | 推文搜索、详情、账号（必须登录） |
+| TikTok | `tk` | 视频搜索、详情、创作者 |
+| Facebook | `fb` | 动态搜索、详情、主页（仅 Cookie 登录） |
+
+其它采集源：
+
+| 来源 | 代号 | 主要功能 |
+|------|------|---------|
+| RSS / Atom 订阅源 | `feed` | 按订阅源抓条目，无关键词检索与评论区 |
+| 国内视频站 | — | 腾讯视频、优酷、爱奇艺、芒果TV、咪咕视频、搜狐视频、B站、红果短剧，按作品名搜索 + 选集下载 |
+| 任意网页链接 | — | `yt-dlp → gallery-dl → 优酷 ups → 浏览器嗅探` 四级解析链 |
+
+### 1.3 核心功能特性
+
+- **多平台支持**：统一的爬虫接口，覆盖 18 个自媒体平台、8 个视频站与任意网页 / RSS 源
+- **WebUI 工作台**：FastAPI 后端 + React 前端，素材库 + 21 个页面分 3 组（内容来源 / 我的内容 / 系统）
+- **桌面包壳**：Windows Electron 宿主内嵌 Python sidecar；也可以直接以 Web 方式在浏览器使用，无账号与云端依赖
+- **多种登录方式**：二维码、手机号、Cookie 三种登录方式（不启动浏览器的平台只吃 Cookie 或凭据）
+- **多种存储方式**：CSV、JSON、JSONL、SQLite、MySQL、PostgreSQL、MongoDB、Excel
+- **数量与实时计数**：按关键词 / 创作者限制内容条数，按内容限制一级评论；全部保存格式均上报实时计数
+- **媒体本地化**：统一下载器保存封面、视频与图文图片，B 站支持 DASH 合流，YouTube 由 yt-dlp 下载
+- **反爬虫对策**：CDP 模式、代理 IP 池、请求签名
+- **异步高并发**：基于 asyncio 的异步架构，高效并发爬取
+- **词云生成**：自动生成评论词云图
+
+---
+
+## 2. 系统架构总览
+
+### 2.1 高层架构图
+
+```mermaid
+flowchart TB
+    subgraph Entry["入口层"]
+        webui["webui<br/>React 工作台"]
+        api["api<br/>FastAPI 服务"]
+        main["main.py<br/>命令行入口"]
+        cmdarg["cmd_arg<br/>命令行参数"]
+        config["config<br/>配置管理"]
+    end
+
+    subgraph Core["核心爬虫层"]
+        factory["CrawlerFactory<br/>爬虫工厂"]
+        base["AbstractCrawler<br/>爬虫基类"]
+        manager["CrawlerManager<br/>子进程管理 / 进度"]
+
+        subgraph Platforms["平台实现"]
+            xhs["XiaoHongShuCrawler"]
+            dy["DouYinCrawler"]
+            ks["KuaishouCrawler"]
+            bili["BilibiliCrawler"]
+            wb["WeiboCrawler"]
+            tieba["TieBaCrawler"]
+            zhihu["ZhihuCrawler"]
+        end
+
+        yt["YoutubeCrawler<br/>yt-dlp"]
+    end
+
+    subgraph Client["API客户端层"]
+        absClient["AbstractApiClient<br/>客户端基类"]
+        xhsClient["XiaoHongShuClient"]
+        dyClient["DouYinClient"]
+        ksClient["KuaiShouClient"]
+        biliClient["BilibiliClient"]
+        wbClient["WeiboClient"]
+        tiebaClient["BaiduTieBaClient"]
+        zhihuClient["ZhiHuClient"]
+    end
+
+    subgraph Storage["数据存储层"]
+        storeFactory["StoreFactory<br/>存储工厂"]
+        csv["CSV存储"]
+        json["JSON存储"]
+        jsonl["JSONL存储"]
+        sqlite["SQLite存储"]
+        mysql["MySQL存储"]
+        postgres["PostgreSQL存储"]
+        mongodb["MongoDB存储"]
+        excel["Excel存储"]
+        media["媒体下载器<br/>media_downloader"]
+    end
+
+    subgraph Infra["基础设施层"]
+        browser["浏览器管理<br/>Playwright/CDP"]
+        proxy["代理IP池"]
+        cache["缓存系统"]
+        login["登录管理"]
+    end
+
+    webui --> api
+    api --> manager
+    manager --> main
+    cmdarg --> main
+    config --> main
+    config --> manager
+    main --> factory
+    factory --> base
+    factory --> Platforms
+    factory --> yt
+    Platforms --> Client
+    Platforms --> media
+    yt --> media
+    Client --> Storage
+    Client --> Infra
+    Storage --> storeFactory
+    storeFactory --> csv & json & jsonl & sqlite & mysql & postgres & mongodb & excel
+```
+
+### 2.2 数据流向图
+
+```mermaid
+flowchart LR
+    subgraph Input["输入"]
+        cli["命令行参数"]
+        webui["WebUI 表单"]
+        config["配置参数"]
+    end
+
+    subgraph Process["处理流程"]
+        manager["爬虫子进程<br/>CrawlerManager"]
+        browser["启动浏览器 / 登录"]
+        yt["yt-dlp（YouTube）"]
+        search["搜索/爬取"]
+        parse["数据解析"]
+        comment["获取评论"]
+        download["媒体下载器"]
+        progress["实时计数<br/>server/store/progress"]
+    end
+
+    subgraph Output["输出"]
+        content["内容数据"]
+        comments["评论数据"]
+        media["媒体文件"]
+    end
+
+    subgraph Storage["存储"]
+        file["文件存储<br/>CSV/JSON/JSONL/Excel"]
+        db["数据库<br/>SQLite/MySQL/PostgreSQL"]
+        nosql["NoSQL<br/>MongoDB"]
+    end
+
+    cli --> manager
+    webui --> manager
+    config --> manager
+    manager --> browser
+    manager --> yt
+    browser --> search
+    yt --> search
+    search --> parse
+    parse --> comment
+    parse --> content
+    parse --> download
+    comment --> comments
+    download --> media
+    content & comments --> file & db & nosql
+    file & db & nosql --> progress
+    media --> file
+```
+
+---
+
+## 3. 目录结构
+
+```
+media-workbench/
+├── main.py                 # 命令行程序入口
+├── var.py                  # 全局上下文变量
+├── pyproject.toml          # 项目配置（uv）
+│
+├── api/                    # FastAPI 后端（WebUI 服务端）
+│   ├── main.py             # 应用入口、元数据接口、静态资源托管
+│   ├── routers/            # crawler / data / creators / contents / websocket
+│   ├── schemas/            # 请求与响应模型
+│   └── services/           # 采集管理、任务历史、登录探测、收藏、抖音解析
+│
+├── webui/                  # React + Vite 前端
+│   ├── src/components/     # 采集、任务、数据、收藏、日志等页面组件
+│   ├── src/store/          # 状态管理
+│   ├── src/i18n/           # 中英文文案
+│   └── vite.config.ts      # 开发代理与构建输出 server/api/webui
+│
+├── server/base/                   # 基础抽象类
+│   └── base_crawler.py     # 爬虫、登录、存储、客户端基类
+│
+├── server/config/                 # 配置管理
+│   ├── base_config.py      # 核心配置
+│   ├── db_config.py        # 数据库配置
+│   ├── youtube_config.py   # YouTube 代理 / 格式配置
+│   └── {platform}_config.py # 平台特定配置
+│
+├── server/media_platform/         # 平台爬虫实现
+│   ├── xhs/                # 小红书
+│   ├── douyin/             # 抖音
+│   ├── kuaishou/           # 快手
+│   ├── bilibili/           # B站
+│   ├── weibo/              # 微博
+│   ├── tieba/              # 百度贴吧
+│   ├── zhihu/              # 知乎
+│   └── youtube/            # YouTube（yt-dlp）
+│
+├── server/media_downloader/       # 统一下载器
+│   ├── downloader.py       # 断点续传、备用地址
+│   ├── ffmpeg.py           # B站 DASH 合流
+│   └── paths.py            # 媒体落盘路径
+│
+├── server/store/                  # 数据存储
+│   ├── excel_store_base.py # Excel存储基类
+│   ├── progress.py         # 数据库 / MongoDB 实时计数代理
+│   └── {platform}/         # 各平台存储实现
+│
+├── server/database/               # 数据库层
+│   ├── models.py           # ORM模型定义
+│   ├── db_session.py       # 数据库会话管理
+│   └── mongodb_store_base.py # MongoDB基类
+│
+├── server/proxy/                  # 代理管理
+│   ├── proxy_ip_pool.py    # IP池管理
+│   ├── proxy_mixin.py      # 代理刷新混入
+│   └── providers/          # 代理提供商
+│
+├── server/cache/                  # 缓存系统
+│   ├── abs_cache.py        # 缓存抽象类
+│   ├── local_cache.py      # 本地缓存
+│   └── redis_cache.py      # Redis缓存
+│
+├── server/tools/                  # 工具模块
+│   ├── app_runner.py       # 应用运行管理
+│   ├── browser_launcher.py # 浏览器启动
+│   ├── cdp_browser.py      # CDP浏览器管理
+│   ├── crawl_progress.py   # 实时进度上报
+│   ├── crawler_util.py     # 爬虫工具
+│   └── async_file_writer.py # 异步文件写入
+│
+├── server/model/                  # 数据模型
+│   └── m_{platform}.py     # Pydantic模型
+│
+├── server/libs/                   # JS脚本库
+│   └── stealth.min.js      # 反检测脚本
+│
+├── tests/                  # pytest 用例（API、媒体、YouTube、平台解析）
+│
+└── server/cmd_arg/                # 命令行参数
+    └── arg.py              # 参数定义
+```
+
+---
+
+## 4. 核心模块详解
+
+### 4.1 爬虫基类体系
+
+```mermaid
+classDiagram
+    class AbstractCrawler {
+        <<abstract>>
+        +start()* 启动爬虫
+        +search()* 搜索功能
+        +launch_browser() 启动浏览器
+        +launch_browser_with_cdp() CDP模式启动
+    }
+
+    class AbstractLogin {
+        <<abstract>>
+        +begin()* 开始登录
+        +login_by_qrcode()* 二维码登录
+        +login_by_mobile()* 手机号登录
+        +login_by_cookies()* Cookie登录
+    }
+
+    class AbstractStore {
+        <<abstract>>
+        +store_content()* 存储内容
+        +store_comment()* 存储评论
+        +store_creator()* 存储创作者
+        +store_image()* 存储图片
+        +store_video()* 存储视频
+    }
+
+    class AbstractApiClient {
+        <<abstract>>
+        +request()* HTTP请求
+        +update_cookies()* 更新Cookies
+    }
+
+    class ProxyRefreshMixin {
+        +init_proxy_pool() 初始化代理池
+        +_refresh_proxy_if_expired() 刷新过期代理
+    }
+
+    class XiaoHongShuCrawler {
+        +xhs_client: XiaoHongShuClient
+        +start()
+        +search()
+        +get_specified_notes()
+        +get_creators_and_notes()
+    }
+
+    class XiaoHongShuClient {
+        +playwright_page: Page
+        +cookie_dict: Dict
+        +request()
+        +pong() 检查登录状态
+        +get_note_by_keyword()
+        +get_note_by_id()
+    }
+
+    AbstractCrawler <|-- XiaoHongShuCrawler
+    AbstractApiClient <|-- XiaoHongShuClient
+    ProxyRefreshMixin <|-- XiaoHongShuClient
+```
+
+### 4.2 爬虫生命周期
+
+```mermaid
+sequenceDiagram
+    participant Main as main.py
+    participant Factory as CrawlerFactory
+    participant Crawler as XiaoHongShuCrawler
+    participant Browser as Playwright/CDP
+    participant Login as XiaoHongShuLogin
+    participant Client as XiaoHongShuClient
+    participant Store as StoreFactory
+
+    Main->>Factory: create_crawler("xhs")
+    Factory-->>Main: crawler实例
+
+    Main->>Crawler: start()
+
+    alt 启用IP代理
+        Crawler->>Crawler: create_ip_pool()
+    end
+
+    alt CDP模式
+        Crawler->>Browser: launch_browser_with_cdp()
+    else 标准模式
+        Crawler->>Browser: launch_browser()
+    end
+    Browser-->>Crawler: browser_context
+
+    Crawler->>Crawler: create_xhs_client()
+    Crawler->>Client: pong() 检查登录状态
+
+    alt 未登录
+        Crawler->>Login: begin()
+        Login->>Login: login_by_qrcode/mobile/cookie
+        Login-->>Crawler: 登录成功
+    end
+
+    alt search模式
+        Crawler->>Client: get_note_by_keyword()
+        Client-->>Crawler: 搜索结果
+        loop 获取详情
+            Crawler->>Client: get_note_by_id()
+            Client-->>Crawler: 笔记详情
+        end
+    else detail模式
+        Crawler->>Client: get_note_by_id()
+    else creator模式
+        Crawler->>Client: get_creator_info()
+    end
+
+    Crawler->>Store: store_content/comment/creator
+    Store-->>Crawler: 存储完成
+
+    Main->>Crawler: cleanup()
+    Crawler->>Browser: close()
+```
+
+YouTube 走的是另一条链路：`CrawlerManager` → `main.py` → `YoutubeCrawler` → yt-dlp，不创建浏览器上下文，也没有登录与 CDP 步骤。
+
+### 4.3 平台爬虫实现结构
+
+每个平台目录包含以下核心文件：
+
+```
+server/media_platform/{platform}/
+├── __init__.py         # 模块导出
+├── core.py             # 爬虫主实现类
+├── client.py           # API客户端
+├── login.py            # 登录实现
+├── field.py            # 字段/枚举定义
+├── exception.py        # 异常定义
+├── help.py             # 辅助函数
+└── {特殊实现}.py       # 平台特定逻辑
+```
+
+YouTube 是例外：只有 `core.py`、`client.py`、`helpers.py`，不包含浏览器与登录逻辑，数据全部由 yt-dlp 获取。
+
+### 4.4 三种爬虫模式
+
+| 模式 | 配置值 | 功能描述 | 适用场景 |
+|------|--------|---------|---------|
+| 搜索模式 | `search` | 根据关键词搜索内容 | 批量获取特定主题内容 |
+| 详情模式 | `detail` | 获取指定ID的详情 | 精确获取已知内容 |
+| 创作者模式 | `creator` | 获取创作者所有内容 | 追踪特定博主/UP主 |
+
+### 4.5 WebUI 与 API 服务
+
+WebUI 不直接执行爬虫，而是通过 FastAPI 以子进程方式调用 `main.py`：
+
+```mermaid
+flowchart TB
+    subgraph UI["WebUI（React）"]
+        crawl["采集页"]
+        tasks["任务页"]
+        dataPage["数据页"]
+        fav["收藏页"]
+        logs["日志页"]
+    end
+
+    subgraph API["FastAPI"]
+        ctrl["/api/crawler<br/>启动 / 停止 / 状态 / 任务历史 / 解析"]
+        dataApi["/api/data<br/>记录 / 批次 / 媒体 / 删除"]
+        favApi["/api/creators & /api/contents<br/>收藏"]
+        ws["/api/ws/logs & /api/ws/status<br/>日志与状态"]
+        notify["/api/notifications<br/>通知列表 / 已读"]
+        notifyWs["/api/ws/notifications<br/>通知推送"]
+        env["/api/env/check<br/>环境检测"]
+    end
+
+    subgraph Runtime[".runtime/"]
+        runs["crawler_runs.json<br/>最多 200 条"]
+        logFiles["crawler_logs/"]
+        progress["crawler_progress.json"]
+        notices["notifications.json<br/>500 条 / 7 天"]
+    end
+
+    crawl --> ctrl
+    tasks --> ctrl
+    dataPage --> dataApi
+    fav --> favApi
+    logs --> ws
+    tasks --> notify
+    logs --> notifyWs
+    ctrl --> runs
+    ctrl --> logFiles
+    ctrl --> progress
+    notify --> notices
+```
+
+- **启动方式**：`uv run uvicorn --app-dir server api.main:app --port 8080`；开发时前端 `npm run dev`（5173，`/api` 代理到 8080），生产时 `npm run build` 输出到 `server/api/webui/` 由 API 直接托管。
+- **采集控制**：`CrawlerManager` 组装 `main.py` 参数后启动子进程，状态为 `idle / running / stopping / error`；窗口模式支持 `auto / headless / headed`，YouTube 不使用浏览器，窗口设置对它无效。
+- **任务历史**：`run_history.py` 把每次运行写入 `.runtime/crawler_runs.json`，只保留最近 200 条；移除只删记录不删数据，重试只对失败任务开放。详情模式会让爬虫把每个没采到的目标连同原因写进进度文件的 `failures`（链接无法解析、短链打不开、作品不可观看、请求异常），任务页在行内提示条数、详情里逐条列出，因此「采到 2/4」也能说明剩下 2 条为什么没采到。
+- **数据浏览**：`/api/data` 按 `run_id` 聚合文件格式的采集结果，详情接口分页返回评论（每页 10 条），媒体接口支持 HTTP Range 与 `?download=1`。
+- **收藏**：创作者收藏按平台存 `creator_id`，抖音额外保存昵称 / 唯一号解析结果并提供别名映射；每条收藏带 `position`，`POST /api/creators/favorites/reorder` 按前端提交的顺序重排，未提交的条目保持原相对顺序；内容收藏保存笔记快照，关联本地媒体；收藏页可按平台筛选两侧列表；「作品」视图拉取抖音作品列表，首批响应附带该作者主页接口返回的公开作品数（`aweme_count`，翻页不再请求），头部创建者名字行据此显示「抖音公开作品 N」；「已采集」视图里的作品可删除，复用数据页的笔记删除链路（连带评论、历史副本、本地媒体与内容收藏）。
+- **日志与进度**：`/api/ws/logs` 推送采集日志，`/api/ws/status` 推送状态；状态中包含目标量、已保存内容数与评论数；「采集全部」档运行时把平台公开作品数累加进进度的 `discovered_contents`，作为内容进度的分母。
+- **应用内通知**：采集开始 / 完成 / 失败 / 停止、链接下载完成 / 失败 / 被拒、视频站整批下载完成 / 失败、去水印完成 / 失败、视频站登录失效分别写入 `.runtime/notifications.json`（最近 500 条 / 7 天）。后端只存 `title_key` / `body_key` 与参数，前端按当前语言渲染；`GET /api/notifications` 拉列表与各分类未读数，`POST /api/notifications/read`、`/read-all` 标记已读，`WS /api/ws/notifications` 推送新事件（hello 带未读汇总，断线按 `since_id` 补齐）。通知写入与推送都是 best-effort，不影响采集 / 下载主流程；视频站单集下载不单独通知，由整批汇总统一发一条。
+- **WebUI 默认值**：保存格式 JSONL、窗口模式「显示窗口」、下载媒体开启；内容 / 评论上限留空时按配置的 15 / 10 执行。
+
+### 4.6 媒体下载与实时计数
+
+**媒体下载**由各平台爬虫在解析出内容后调用 `media_downloader`，不单独开并发队列：
+
+- 落盘路径：`{SAVE_DATA_PATH 或 data}/{platform}/media/{内容ID}/`，文件名分别为 `cover.jpg`、`video.mp4`、`001.jpg` 等
+- 支持平台：小红书、抖音、快手、B站、微博、YouTube；贴吧与知乎没有媒体字段
+- B 站安装 ffmpeg 时走 DASH 音视频合流；未安装或取流被拒时逐档降级到 mp4 直链
+- YouTube 使用 yt-dlp 下载，落盘到 `data/youtube/media/{视频ID}/`
+- 已存在的文件跳过；下载失败只记录日志，不中断采集
+
+**实时计数**由 `server/tools/crawl_progress.py` 写入进度文件（子进程通过 `MEDIA_WORKBENCH_PROGRESS_FILE` 传递路径）：
+
+- 文件格式（JSONL / JSON / CSV / Excel）在 `AsyncFileWriter` / `ExcelStoreBase` 写入成功时自增
+- 数据库与 MongoDB 由 `server/store/progress.py` 的代理包裹 `store_content` / `store_comment` 后自增
+- WebUI 状态接口据此展示已保存内容数、评论数与百分比；保存格式不影响计数能力
+- 百分比的分母优先取配置的内容 / 评论上限；「采集全部」档没有上限，分母改用运行中累加的 `discovered_contents`（各创作者主页公开作品数之和），此时只按内容计算百分比，评论不计入
+
+---
+
+## 5. 数据存储层
+
+### 5.1 存储架构图
+
+```mermaid
+classDiagram
+    class AbstractStore {
+        <<abstract>>
+        +store_content()*
+        +store_comment()*
+        +store_creator()*
+    }
+
+    class StoreFactory {
+        +STORES: Dict
+        +create_store() AbstractStore
+    }
+
+    class CsvStoreImplement {
+        +async_file_writer: AsyncFileWriter
+        +store_content()
+        +store_comment()
+    }
+
+    class JsonStoreImplement {
+        +async_file_writer: AsyncFileWriter
+        +store_content()
+        +store_comment()
+    }
+
+    class DbStoreImplement {
+        +session: AsyncSession
+        +store_content()
+        +store_comment()
+    }
+
+    class SqliteStoreImplement {
+        +session: AsyncSession
+        +store_content()
+        +store_comment()
+    }
+
+    class MongoStoreImplement {
+        +mongo_base: MongoDBStoreBase
+        +store_content()
+        +store_comment()
+    }
+
+    class ExcelStoreImplement {
+        +excel_base: ExcelStoreBase
+        +store_content()
+        +store_comment()
+    }
+
+    AbstractStore <|-- CsvStoreImplement
+    AbstractStore <|-- JsonStoreImplement
+    AbstractStore <|-- DbStoreImplement
+    AbstractStore <|-- SqliteStoreImplement
+    AbstractStore <|-- MongoStoreImplement
+    AbstractStore <|-- ExcelStoreImplement
+    StoreFactory --> AbstractStore
+```
+
+JSONL 复用文件写入实现，PostgreSQL 复用 `DbStoreImplement`；两者在各自的 `StoreFactory` 中映射到不同键。
+
+### 5.2 存储工厂模式
+
+```python
+# 以抖音为例
+class DouyinStoreFactory:
+    STORES = {
+        "csv": DouyinCsvStoreImplement,
+        "db": DouyinDbStoreImplement,
+        "postgres": DouyinDbStoreImplement,
+        "json": DouyinJsonStoreImplement,
+        "jsonl": DouyinJsonlStoreImplement,
+        "sqlite": DouyinSqliteStoreImplement,
+        "mongodb": DouyinMongoStoreImplement,
+        "excel": DouyinExcelStoreImplement,
+    }
+
+    @staticmethod
+    def create_store() -> AbstractStore:
+        store_class = DouyinStoreFactory.STORES.get(config.SAVE_DATA_OPTION)
+        return with_progress_counting(store_class(), config.SAVE_DATA_OPTION)
+```
+
+文件格式由 `AsyncFileWriter` / `ExcelStoreBase` 自行计数；数据库与 MongoDB 通过 `with_progress_counting` 代理包裹，保证所有保存格式都有实时计数。
+
+### 5.3 存储方式对比
+
+| 存储方式 | 配置值 | 优点 | 适用场景 |
+|---------|--------|-----|---------|
+| CSV | `csv` | 简单、通用 | 小规模数据、快速查看 |
+| JSON | `json` | 结构完整、易解析 | API对接、数据交换 |
+| JSONL | `jsonl` | 追加写入、性能好 | 大规模数据、增量爬取（默认） |
+| SQLite | `sqlite` | 轻量、无需服务 | 本地开发、小型项目 |
+| MySQL | `db` | 性能好、支持并发 | 生产环境、大规模数据 |
+| PostgreSQL | `postgres` | 功能完整、类型严格 | 生产环境、需要高级 SQL 能力 |
+| MongoDB | `mongodb` | 灵活、易扩展 | 非结构化数据、快速迭代 |
+| Excel | `excel` | 可视化、易分享 | 报告、数据分析 |
+
+> WebUI 的保存格式下拉提供 JSONL / JSON / CSV / Excel / SQLite / MySQL / MongoDB；PostgreSQL 仅命令行可用。数据库格式的记录不在 WebUI「数据」页展示。
+
+---
+
+## 6. 基础设施层
+
+### 6.1 代理系统架构
+
+```mermaid
+flowchart TB
+    subgraph Config["配置"]
+        enable["ENABLE_IP_PROXY"]
+        provider["IP_PROXY_PROVIDER"]
+        count["IP_PROXY_POOL_COUNT"]
+    end
+
+    subgraph Pool["代理池管理"]
+        pool["ProxyIpPool"]
+        load["load_proxies()"]
+        validate["_is_valid_proxy()"]
+        get["get_proxy()"]
+        refresh["get_or_refresh_proxy()"]
+    end
+
+    subgraph Providers["代理提供商"]
+        kuaidl["快代理<br/>KuaiDaiLiProxy"]
+        wandou["万代理<br/>WanDouHttpProxy"]
+        jishu["技术IP<br/>JiShuHttpProxy"]
+    end
+
+    subgraph Client["API客户端"]
+        mixin["ProxyRefreshMixin"]
+        request["request()"]
+    end
+
+    enable --> pool
+    provider --> Providers
+    count --> load
+    pool --> load
+    load --> validate
+    validate --> Providers
+    pool --> get
+    pool --> refresh
+    mixin --> refresh
+    mixin --> Client
+    request --> mixin
+```
+
+### 6.2 登录流程
+
+```mermaid
+flowchart TB
+    Start([开始登录]) --> CheckType{登录类型?}
+
+    CheckType -->|qrcode| QR[显示二维码]
+    QR --> WaitScan[等待扫描]
+    WaitScan --> CheckQR{扫描成功?}
+    CheckQR -->|是| SaveCookie[保存Cookie]
+    CheckQR -->|否| WaitScan
+
+    CheckType -->|phone| Phone[输入手机号]
+    Phone --> SendCode[发送验证码]
+    SendCode --> Slider{需要滑块?}
+    Slider -->|是| DoSlider[滑动验证]
+    DoSlider --> InputCode[输入验证码]
+    Slider -->|否| InputCode
+    InputCode --> Verify[验证登录]
+    Verify --> SaveCookie
+
+    CheckType -->|cookie| LoadCookie[加载已保存Cookie]
+    LoadCookie --> VerifyCookie{Cookie有效?}
+    VerifyCookie -->|是| SaveCookie
+    VerifyCookie -->|否| Fail[登录失败]
+
+    SaveCookie --> UpdateContext[更新浏览器上下文]
+    UpdateContext --> End([登录完成])
+```
+
+### 6.3 浏览器管理
+
+```mermaid
+flowchart LR
+    subgraph Mode["启动模式"]
+        standard["标准模式<br/>Playwright"]
+        cdp["CDP模式<br/>Chrome DevTools"]
+    end
+
+    subgraph Standard["标准模式流程"]
+        launch["chromium.launch()"]
+        context["new_context()"]
+        stealth["注入stealth.js"]
+    end
+
+    subgraph CDP["CDP模式流程"]
+        detect["检测浏览器路径"]
+        start["启动浏览器进程"]
+        connect["connect_over_cdp()"]
+        cdpContext["获取已有上下文"]
+    end
+
+    subgraph Features["特性"]
+        f1["用户数据持久化"]
+        f2["扩展和设置继承"]
+        f3["反检测能力增强"]
+    end
+
+    standard --> Standard
+    cdp --> CDP
+    CDP --> Features
+```
+
+默认 `ENABLE_CDP_MODE = True`、`CDP_CONNECT_EXISTING = False`：程序检测本机 Chrome/Edge 并启动新的可复用实例；只有把 `CDP_CONNECT_EXISTING` 改为 `True` 才连接已开启远程调试的浏览器。WebUI 的窗口模式 `auto` 会在登录态有效时无头运行，`headed` / `headless` 则显式指定。YouTube 不经过这一层。
+
+### 6.4 缓存系统
+
+```mermaid
+classDiagram
+    class AbstractCache {
+        <<abstract>>
+        +get(key)* 获取缓存
+        +set(key, value, expire)* 设置缓存
+        +keys(pattern)* 获取所有键
+    }
+
+    class ExpiringLocalCache {
+        -_cache: Dict
+        -_expire_times: Dict
+        +get(key)
+        +set(key, value, expire_time)
+        +keys(pattern)
+        -_is_expired(key)
+    }
+
+    class RedisCache {
+        -_client: Redis
+        +get(key)
+        +set(key, value, expire_time)
+        +keys(pattern)
+    }
+
+    class CacheFactory {
+        +create_cache(type) AbstractCache
+    }
+
+    AbstractCache <|-- ExpiringLocalCache
+    AbstractCache <|-- RedisCache
+    CacheFactory --> AbstractCache
+```
+
+---
+
+## 7. 数据模型
+
+### 7.1 ORM模型关系
+
+```mermaid
+erDiagram
+    DouyinAweme {
+        int id PK
+        string aweme_id
+        string aweme_type
+        string title
+        string desc
+        string creator_hash
+        string nickname "已脱敏"
+        int create_time
+        int liked_count
+        int collected_count
+        int comment_count
+        int share_count
+    }
+
+    DouyinAwemeComment {
+        int id PK
+        string comment_id
+        string aweme_id
+        string content
+        string creator_hash
+        string nickname "已脱敏"
+        int create_time
+        int sub_comment_count
+    }
+
+    DouyinAweme ||--o{ DouyinAwemeComment : "aweme_id"
+```
+
+创作者不再单独建表：用户 ID 统一哈希为 `creator_hash`，昵称经 `mask_nickname` 脱敏后内嵌在内容与评论表中，仅用于同一创作者的内容分组。
+
+### 7.2 各平台数据表
+
+| 平台 | 内容表 | 评论表 | 创作者信息 |
+|------|--------|--------|-----------|
+| 抖音 | DouyinAweme | DouyinAwemeComment | 内嵌 creator_hash / 脱敏昵称 |
+| 小红书 | XhsNote | XhsNoteComment | 内嵌 creator_hash / 脱敏昵称 |
+| 快手 | KuaishouVideo | KuaishouVideoComment | 内嵌 creator_hash / 脱敏昵称 |
+| B站 | BilibiliVideo（另有 BilibiliUpDynamic） | BilibiliVideoComment | 内嵌 creator_hash / 脱敏昵称 |
+| 微博 | WeiboNote | WeiboNoteComment | 内嵌 creator_hash / 脱敏昵称 |
+| 贴吧 | TiebaNote | TiebaComment | 内嵌 creator_hash / user_nickname |
+| 知乎 | ZhihuContent | ZhihuComment | 内嵌 creator_hash / user_nickname |
+| YouTube | YoutubeVideo | YoutubeVideoComment | 内嵌 creator_hash / nickname |
+
+---
+
+## 8. 配置系统
+
+### 8.1 核心配置项
+
+```python
+# server/config/base_config.py
+
+# 平台选择
+PLATFORM = "xhs"  # xhs, dy, ks, bili, wb, tieba, zhihu, yt
+
+# 登录配置
+LOGIN_TYPE = "qrcode"  # qrcode, phone, cookie
+SAVE_LOGIN_STATE = True
+
+# 爬虫配置
+CRAWLER_TYPE = "search"  # search, detail, creator
+KEYWORDS = "编程副业,编程兼职"
+CRAWLER_MAX_NOTES_COUNT = 15
+MAX_CONCURRENCY_NUM = 1
+
+# 创作者模式范围（抖音）
+CRAWLER_CREATOR_SCOPE = "latest"  # latest, all, since
+CRAWLER_CREATOR_SINCE_DATE = ""
+CRAWLER_CREATOR_RESUME = ""       # newer, older；留空关闭
+
+# 评论配置
+ENABLE_GET_COMMENTS = True
+ENABLE_GET_SUB_COMMENTS = False
+CRAWLER_MAX_COMMENTS_COUNT_SINGLENOTES = 10
+
+# 浏览器配置
+HEADLESS = False
+ENABLE_CDP_MODE = True
+CDP_CONNECT_EXISTING = False  # 默认启动新的可复用浏览器；True 才连接已开启调试的浏览器
+CDP_DEBUG_PORT = 9222
+AUTO_CLOSE_BROWSER = True
+
+# 代理配置
+ENABLE_IP_PROXY = False
+IP_PROXY_PROVIDER = "kuaidaili"
+IP_PROXY_POOL_COUNT = 2
+
+# 存储配置
+SAVE_DATA_OPTION = "jsonl"  # csv, db, json, jsonl, sqlite, mongodb, excel, postgres
+SAVE_DATA_PATH = ""         # 留空落在 data/
+ENABLE_GET_MEDIA = False    # WebUI 默认开启
+```
+
+YouTube 的代理、Cookie 与清晰度单独在 `server/config/youtube_config.py` 配置（`YT_PROXY`、`YT_COOKIE`、`YT_FORMAT`），不走 `ENABLE_IP_PROXY` 代理池。
+
+### 8.2 数据库配置
+
+```python
+# server/config/db_config.py
+# 连接参数均支持同名环境变量覆盖
+
+# MySQL
+MYSQL_DB_HOST = "localhost"
+MYSQL_DB_PORT = 3306
+MYSQL_DB_NAME = "media_workbench"
+
+# Redis（缓存，非采集数据）
+REDIS_DB_HOST = "127.0.0.1"
+REDIS_DB_PORT = 6379
+
+# MongoDB
+MONGODB_HOST = "localhost"
+MONGODB_PORT = 27017
+MONGODB_DB_NAME = "media_workbench"
+
+# PostgreSQL
+POSTGRES_DB_HOST = "localhost"
+POSTGRES_DB_PORT = 5432
+POSTGRES_DB_NAME = "media_workbench"
+
+# SQLite
+SQLITE_DB_PATH = "data/sqlite_tables.db"
+```
+
+---
+
+## 9. 工具模块
+
+### 9.1 工具函数概览
+
+| 模块 | 文件 | 主要功能 |
+|------|------|---------|
+| 应用运行器 | `app_runner.py` | 信号处理、优雅退出、清理管理 |
+| 浏览器启动 | `browser_launcher.py` | 检测浏览器路径、启动浏览器进程 |
+| CDP管理 | `cdp_browser.py` | CDP连接、浏览器上下文管理 |
+| 进度上报 | `crawl_progress.py` | 子进程写入实时计数 |
+| 爬虫工具 | `crawler_util.py` | 二维码识别、验证码处理、User-Agent |
+| 创作者哈希 | `creator_hash_map.py` | 创作者 ID 与昵称映射 |
+| 解析缓存 | `creator_resolution_cache.py` | 抖音昵称 / 作品解析结果缓存 |
+| 用户匿名化 | `user_hash.py` | 用户 ID 哈希与昵称脱敏 |
+| 文件写入 | `async_file_writer.py` | 异步 CSV / JSON / JSONL 写入、词云生成 |
+| 表头管理 | `file_header_manager.py` | CSV / Excel 表头与格式 |
+| 滑块验证 | `slider_util.py` | 滑动验证码破解 |
+| 时间工具 | `time_util.py` | 时间戳转换、日期处理 |
+
+### 9.2 应用运行管理
+
+```mermaid
+flowchart TB
+    Start([程序启动]) --> Run["run(app_main, app_cleanup)"]
+    Run --> Main["执行 app_main()"]
+    Main --> Running{运行中}
+
+    Running -->|正常完成| Cleanup1["执行 app_cleanup()"]
+    Running -->|SIGINT/SIGTERM| Signal["捕获信号"]
+
+    Signal --> First{第一次信号?}
+    First -->|是| Cleanup2["启动清理流程"]
+    First -->|否| Force["强制退出"]
+
+    Cleanup1 & Cleanup2 --> Cancel["取消其他任务"]
+    Cancel --> Wait["等待任务完成<br/>(超时15秒)"]
+    Wait --> End([程序退出])
+    Force --> End
+```
+
+---
+
+## 10. 模块依赖关系
+
+```mermaid
+flowchart TB
+    subgraph Entry["入口层"]
+        webui["webui/"]
+        api["api/"]
+        main["main.py"]
+        config["server/config/"]
+        cmdarg["server/cmd_arg/"]
+    end
+
+    subgraph Core["核心层"]
+        base["server/base/base_crawler.py"]
+        platforms["server/media_platform/*/"]
+        youtube["server/media_platform/youtube/"]
+    end
+
+    subgraph Client["客户端层"]
+        client["*/client.py"]
+        login["*/login.py"]
+    end
+
+    subgraph Media["媒体层"]
+        downloader["server/media_downloader/"]
+        ffmpeg["ffmpeg / DASH"]
+    end
+
+    subgraph Storage["存储层"]
+        store["server/store/"]
+        database["server/database/"]
+    end
+
+    subgraph Infra["基础设施"]
+        proxy["server/proxy/"]
+        cache["server/cache/"]
+        tools["server/tools/"]
+    end
+
+    subgraph External["外部依赖"]
+        playwright["Playwright"]
+        httpx["httpx"]
+        sqlalchemy["SQLAlchemy"]
+        motor["Motor/MongoDB"]
+        ytdlp["yt-dlp"]
+    end
+
+    webui --> api
+    api --> main
+    main --> config
+    main --> cmdarg
+    main --> Core
+
+    platforms --> base
+    platforms --> Client
+    youtube --> Media
+    platforms --> Media
+    Media --> ffmpeg
+
+    client --> proxy
+    client --> httpx
+    login --> tools
+
+    platforms --> Storage
+    Storage --> sqlalchemy
+    Storage --> motor
+
+    client --> playwright
+    tools --> playwright
+    youtube --> ytdlp
+
+    proxy --> cache
+```
+
+---
+
+## 11. 扩展指南
+
+### 11.1 添加新平台
+
+1. 在 `server/media_platform/` 下创建新目录
+2. 实现以下核心文件：
+   - `core.py` - 继承 `AbstractCrawler`
+   - `client.py` - 继承 `AbstractApiClient` 和 `ProxyRefreshMixin`
+   - `login.py` - 继承 `AbstractLogin`
+   - `field.py` - 定义平台枚举
+3. 在 `server/store/` 下创建对应存储目录
+4. 在 `main.py` 的 `CrawlerFactory.CRAWLERS` 中注册
+5. 在 `server/cmd_arg/arg.py` 的 `PlatformEnum`、`server/api/schemas/crawler.py` 的 `PlatformEnum`、`server/api/main.py` 的平台列表，以及 `webui` 的平台下拉中补充代号
+
+### 11.2 添加新存储方式
+
+1. 在 `server/store/` 下创建新的存储实现类
+2. 继承 `AbstractStore` 基类
+3. 实现 `store_content`、`store_comment`、`store_creator` 方法
+4. 在各平台的 `StoreFactory.STORES` 中注册
+5. 若是数据库类存储，通过 `server/store/progress.py` 的 `with_progress_counting` 包裹以保留实时计数
+
+### 11.3 添加新代理提供商
+
+1. 在 `server/proxy/providers/` 下创建新的代理类
+2. 继承 `BaseProxy` 基类
+3. 实现 `get_proxy()` 方法
+4. 在配置中注册
+
+---
+
+## 12. 快速参考
+
+### 12.1 常用命令
+
+```bash
+# 启动 WebUI 后端（默认 8080）
+uv run server/run.py --reload
+
+# 构建前端后由 API 托管
+cd webui && npm install && npm run build
+
+# 启动爬虫
+uv run server/main.py
+
+# 指定平台、登录方式、爬虫类型
+uv run server/main.py --platform xhs --lt qrcode --type search
+
+# 指定帖子 / 视频与媒体下载
+uv run server/main.py --platform xhs --type detail --specified_id <ID或URL> --get_media true
+
+# YouTube（无需登录，不启动浏览器）
+uv run server/main.py --platform yt --type detail --specified_id "https://www.youtube.com/watch?v=..."
+```
+
+### 12.2 关键文件路径
+
+| 用途 | 文件路径 |
+|------|---------|
+| 命令行入口 | `main.py` |
+| API 入口 | `server/api/main.py` |
+| 前端入口 | `webui/src/App.tsx` |
+| 核心配置 | `server/config/base_config.py` |
+| 数据库配置 | `server/config/db_config.py` |
+| YouTube 配置 | `server/config/youtube_config.py` |
+| 爬虫基类 | `server/base/base_crawler.py` |
+| ORM模型 | `server/database/models.py` |
+| 媒体下载器 | `server/media_downloader/downloader.py` |
+| 实时计数 | `server/tools/crawl_progress.py` / `server/store/progress.py` |
+| 任务历史 | `.runtime/crawler_runs.json` |
+| 代理池 | `server/proxy/proxy_ip_pool.py` |
+| CDP浏览器 | `server/tools/cdp_browser.py` |
+
+---
+
+*文档生成时间: 2026-10-25*

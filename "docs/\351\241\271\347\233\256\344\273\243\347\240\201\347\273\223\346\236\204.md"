@@ -1,0 +1,125 @@
+# 项目代码结构
+
+本项目采用「代码 / 前端 / 文档 / 运行时数据」四分的目录布局：所有 Python 代码与随包资源在 `server/`，前端在 `webui/`，文档在 `docs/`，运行时产物（数据、浏览器配置、日志、任务状态）默认落在仓库根目录下的约定目录，可用环境变量改到任意位置。
+
+```
+media-workbench
+├── server/                       # 服务端：Python 代码 + 随包资源（导入根）
+│   ├── paths.py                  # 路径唯一来源：DATA_HOME / RUNTIME_DIR / DATA_DIR / BROWSER_DATA_DIR / LIBS_DIR / WEBUI_DIR
+│   ├── runtime.py                # 进程入口抽象：crawler_command() / crawler_cwd()（源码、uv、打包三态）
+│   ├── run.py                    # 服务端统一启动入口：注入 sys.path → ensure_dirs() → uvicorn
+│   ├── main.py                   # 命令行入口，支持 --init_db 参数初始化数据库
+│   ├── recv_sms.py               # 短信转发 HTTP SERVER 接口
+│   ├── var.py                    # 全局上下文变量定义
+│   ├── api                       # FastAPI 后端（WebUI 的服务端）
+│   │   ├── main.py               # 应用入口：路由注册、/api/env/check、平台与保存格式元数据、静态资源托管、CORS
+│   │   ├── webui/                # 前端构建产物（npm run build 输出，不入库）
+│   │   ├── routers
+│   │   │   ├── crawler.py        # /api/crawler：启动、停止、状态、任务历史与重试、创作者解析与别名、日志
+│   │   │   ├── data.py           # /api/data：数据浏览、媒体与原始文件、批次、删除、统计
+│   │   │   ├── creators.py       # /api/creators：创作者收藏、已采集作品
+│   │   │   ├── content_favorites.py # /api/contents：内容收藏
+│   │   │   ├── link_download.py  # /api/download：链接下载、进度、分组
+│   │   │   ├── notifications.py  # /api/notifications 与 /api/ws/notifications：通知列表、已读与推送
+│   │   │   └── websocket.py      # /api/ws/logs、/api/ws/status：日志与状态推送
+│   │   ├── schemas
+│   │   │   └── crawler.py        # 采集请求 / 状态 / 任务历史的数据模型
+│   │   └── services
+│   │       ├── crawler_manager.py   # 采集进程生命周期、进度计数、日志落盘
+│   │       ├── run_history.py       # RUNTIME_DIR/crawler_runs.json 任务历史（最多 200 条）
+│   │       ├── login_probe.py       # 登录态探测
+│   │       ├── douyin_resolver.py   # 抖音昵称 / 作品解析
+│   │       ├── auto_tracking.py     # 创作者自动跟踪
+│   │       ├── creator_favorites.py # 创作者收藏服务
+│   │       ├── content_favorites.py # 内容收藏服务
+│   │       ├── link_download.py     # 链接下载服务（yt-dlp / gallery-dl）
+│   │       ├── notifications.py     # 通知存储与推送（.runtime/notifications.json，500 条 / 7 天）
+│   │       └── video_site.py        # 视频站链接解析
+│   ├── base
+│   │   └── base_crawler.py       # 项目的抽象基类
+│   ├── cache
+│   │   ├── abs_cache.py          # 缓存抽象基类
+│   │   ├── cache_factory.py      # 缓存工厂
+│   │   ├── local_cache.py        # 本地缓存实现
+│   │   └── redis_cache.py        # Redis 缓存实现
+│   ├── cmd_arg
+│   │   └── arg.py                # 命令行参数定义
+│   ├── config
+│   │   ├── base_config.py        # 基础配置（平台、数量上限、CDP、媒体、存储）
+│   │   ├── db_config.py          # 数据库配置（SQLite 路径来自 paths.py）
+│   │   ├── youtube_config.py     # YouTube 代理、格式、Cookie 配置
+│   │   └── ...                   # 各平台配置文件
+│   ├── constant                  # 各平台常量定义
+│   ├── database
+│   │   ├── db.py                 # 数据库ORM，封装增删改查
+│   │   ├── db_session.py         # 数据库会话管理
+│   │   ├── models.py             # 数据库模型定义
+│   │   └── mongodb_store_base.py # MongoDB 存储基类
+│   ├── libs                      # 随包 JS 资源
+│   │   ├── douyin.js             # 抖音 Sign 函数
+│   │   ├── stealth.min.js        # 去除浏览器自动化特征的 JS
+│   │   └── zhihu.js              # 知乎 Sign 函数
+│   ├── media_downloader
+│   │   ├── downloader.py         # 统一下载器：断点续传、备用地址、串行下载
+│   │   ├── ffmpeg.py             # B站 DASH 音视频合流
+│   │   ├── paths.py              # 媒体落盘路径规则
+│   │   └── types.py              # 媒体任务数据类型
+│   ├── media_platform            # 18 个平台采集实现：xhs / dy / ks / bili / wb / tieba / zhihu / tt
+│   │                             #   / yt / rdt / bsy / dvt / mst / ig / x / tk / fb / feed
+│   ├── model                     # 各平台 pydantic 数据模型（m_*.py）
+│   ├── proxy
+│   │   ├── base_proxy.py         # 代理基类
+│   │   ├── providers             # 代理提供商实现
+│   │   ├── proxy_ip_pool.py      # 代理IP池
+│   │   └── types.py              # 代理类型定义
+│   ├── store                     # 各平台数据存储实现（与采集平台一一对应）
+│   │   ├── xhs / dy / ks / bili / wb / tieba / zhihu / tt / yt / rdt / bsy / dvt / mst / ig / x / tk / fb / feed
+│   │   ├── excel_store_base.py   # Excel 多工作表存储
+│   │   └── progress.py           # 实时计数（内容 / 评论）
+│   └── tools
+│       ├── app_runner.py         # 信号处理与优雅退出
+│       ├── async_file_writer.py  # 异步 CSV / JSON / JSONL 写入与词云
+│       ├── browser_launcher.py   # 浏览器启动器
+│       ├── cdp_browser.py        # CDP 浏览器连接与控制
+│       ├── crawl_progress.py     # 采集进度上报
+│       ├── crawler_util.py       # 二维码、验证码等爬虫工具
+│       ├── creator_hash_map.py   # 创作者 ID / 昵称映射
+│       ├── creator_resolution_cache.py # 创作者解析缓存
+│       ├── file_header_manager.py # CSV / Excel 表头管理
+│       ├── slider_util.py        # 滑块验证
+│       ├── time_util.py          # 时间戳与日期处理
+│       └── user_hash.py          # 用户标识哈希
+├── webui                         # React + Vite 前端
+│   ├── src
+│   │   ├── App.tsx               # 页面：素材库 / 社交内容 / 视频内容 / 网页内容 / 音乐 / 任务等
+│   │   │                         #   / 采集结果 / 收藏 / 任务中心 / 运行日志 / 采集设置
+│   │   │                         #   / 平台配置
+│   │   ├── components            # 各页面组件（crawler、videosite、download、library、platform 等）
+│   │   ├── hooks                 # useWebSocket 等
+│   │   ├── store                 # Zustand 状态（crawlerStore 等）
+│   │   ├── i18n                  # 中英文文案
+│   │   └── lib                   # 请求与工具函数（API_BASE 可配、platforms 能力表、nav 页签定义）
+│   └── vite.config.ts            # 开发代理 /api → 8080，构建产物输出 server/api/webui
+├── windows_desktop               # Windows 桌面端（Electron 宿主 + 便携 Python sidecar）
+├── browser_extension             # 浏览器扩展（把当前网页媒体投递到本机下载器）
+├── tools                         # 仓库级工具（版本号同步、版权头检查）
+├── docs                          # 使用与开发文档（原生 Markdown）
+├── tests                         # pytest 用例（API、媒体、YouTube、各平台解析）
+├── data/                         # 运行时：采集数据、下载媒体、SQLite 库
+├── browser_data/                 # 运行时：CDP 浏览器用户目录
+├── .runtime/                     # 运行时：进度、任务历史、日志、缓存
+├── README.md / LICENSE / CHANGELOG.md
+└── pyproject.toml / uv.lock / requirements.txt / package.json
+```
+
+> 树内的 `routers` / `services` 只展开核心模块；当前 `server/api/routers/` 有 16 个路由模块，`server/api/services/` 有 24 个服务模块，完整清单以目录为准。
+
+## 导入根约定
+
+`server/` 是 Python 的导入根，因此包内模块之间始终用顶层包名互相导入（`from config import ...`、`from tools import utils`），不需要写 `server.` 前缀：
+
+- 服务端：`uv run uvicorn --app-dir server api.main:app`
+- 命令行：`uv run server/main.py --platform xhs --lt qrcode --type search`（脚本所在目录会自动进 `sys.path`）
+- 测试：`tests/conftest.py` 把 `server/` 插入 `sys.path`
+
+`server/paths.py` 与 `server/runtime.py` 是两个兼容层：前者统一给出代码、数据、日志、浏览器目录，后者统一给出「怎么拉起爬虫子进程」，为将来打包成桌面端留出接口。详见 [多端兼容说明](多端兼容说明.md)。

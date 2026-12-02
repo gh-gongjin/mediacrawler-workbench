@@ -1,0 +1,229 @@
+# 今日头条采集 · 一期方案
+
+> 状态：待评审　｜　平台代号：`tt`　｜　归属：国内自媒体采集　｜　编写日期：2026-10-30
+
+## 1. 背景与目标
+
+现有 16 个平台里，国内只有抖音、快手、B 站、小红书、微博、贴吧、知乎，头条是最大的缺口。头条的内容形态和抖音同源（字节系），但网页端的签名参数不同，不能直接复用 `douyin.js`。
+
+一期只解决一件事：**能按作者主页把这位作者的作品和评论完整采下来，落库、能下载媒体、能断点续采**。搜索留到二期。
+
+## 2. 一期范围
+
+### 2.1 做
+
+| 项 | 说明 |
+|---|---|
+| 作者主页采集 | 输入主页链接或作者 token，分页拉全量作品 |
+| 三种内容形态 | 图文长文（`article`）、微头条（`micro`）、视频（`video`） |
+| 作品详情 | 正文、图集、视频地址、封面、发布时间、点赞/评论数 |
+| 评论 | 一级评论 + 二级回复，受 `max_comments_count` 限制 |
+| 媒体下载 | 图片带 Referer 下载，视频直链下载，走现有 `MediaDownloader` 分层结构 |
+| 断点续采 | 复用抖音的 cursor + 进度文件机制 |
+| 登录态 | 复用项目 profile 里的头条 cookie；无登录给明确提示 |
+
+### 2.2 不做
+
+| 项 | 原因 |
+|---|---|
+| 关键词搜索 | 头条搜索接口风控最重，二期单独攻（见 `docs/头条采集二期方案.md`，二期已交付） |
+| 按昵称找作者 | 依赖搜索接口，一期只收主页链接 / token |
+| 扫码登录 | 头条网页端扫码链路不稳定，一期用 cookie |
+| 推荐流 / 频道页 | 不属于"按作者采集"的产品定位 |
+| 站内私信、发布、点赞 | 只读，不做写操作 |
+
+## 3. 技术路线
+
+### 3.1 方案对比
+
+| 方案 | 做法 | 优点 | 代价 | 结论 |
+|---|---|---|---|---|
+| **A1 页面内 fetch** | 有头浏览器打开作者页，由页面上下文发请求，Python 侧 `page.on("response")` 捕获 JSON | 签名完全交给页面，风控表现最接近真人；不依赖任何签名 JS 的调用形状 | 必须保持一个有头窗口 | **选定** |
+| A2 取签名回 Python | 页面里算出 `_signature`，拿回 Python 用 httpx 打接口 | 拿到签名后翻页快、可脱离页面并发 | 签名时效短、要同步 cookie/UA/时间戳，改版即失效 | 备选 |
+| B 纯 DOM / 内嵌 JSON | 直接解析文章页 HTML 里的内嵌数据 | 完全不碰签名 | 只能拿列表上可见的内容，评论基本没有，量大时慢 | 兜底 |
+| C yt-dlp / gallery-dl | 现成下载器 | 省事 | 头条不在支持列表，做不成采集器 | 否 |
+
+### 3.2 选定路线
+
+沿用抖音已经验证过的骨架：`BrowserLauncher` + `stealth.min.js` 起有头浏览器 → 打开作者主页 → 页面内滚到底 / 调页面 fetch → 捕获响应 → parser 转统一字段 → store 落库 → downloader 下载。
+
+关键决策：**签名不落到 Python**。抓包验证（§4.4）显示，页面内 `fetch` 打列表、评论、回复接口不需要 `_signature`/`a_bogus`/`msToken`，所以一期用 `page.evaluate(fetch)` 直接取 JSON，比"点按钮 + 捕获响应"更可控；抖音里已有同构骨架可照抄：
+
+- `server/media_platform/douyin/core.py` 的 `_capture_page_search_payload()`：`page.on("response")` 里按 URL 前缀匹配并 `json()`（兜底手段）；
+- `server/media_platform/douyin/core.py` 的 `_search_by_page_once()`：在页面里点按钮/滚动触发请求。
+
+抖音那套"页面签名 + 响应捕获"能跑通，头条同属字节系，失败面更小。
+
+## 4. 接口契约（第 0 步实地抓包，2026-10-30 确认）
+
+2026-10-30 用有头 Chrome（真实浏览器 + `stealth.min.js`，未登录）抓包确认，下列路径与参数名均来自真实请求，代码只能按此实现。
+
+### 4.1 作者主页与作品列表
+
+| 项 | 结论 |
+|---|---|
+| 作者主页 | `https://www.toutiao.com/c/user/token/{author_token}/`，`author_token` 形如 `MS4wLjABAAAA...`（与抖音 sec_uid 同构）；**尾部常带 base64 补位的 `=`（如 `…oEIgEDLKWOVw==`），取整段路径并解码，截掉会让作品流静默降级成空列表或 HTTP 400** |
+| 作品列表 | `GET /api/pc/list/user/feed?category={category}&token={author_token}&max_behot_time={cursor}&aid=24&app_name=toutiao_web` |
+| 翻页 | 请求带 `max_behot_time={上一页 next.max_behot_time}`，`0` 为首页；`has_more=false` 或 cursor 为 0 视为到底 |
+| 形态区分 | 同一接口，按 `category` 区分：`profile_all`（全部，`cell_type` 60=文章 / 0=视频）、`pc_profile_video`（视频）、`pc_profile_ugc`（微头条，`cell_type` 32） |
+| 微头条分页 | 同 `pc_profile_ugc` + `max_behot_time`，响应 `next.max_behot_time` 可继续翻 |
+| 文章流 | `category=pc_profile_article` 也能取，但 `next.max_behot_time` 恒为 0、无法翻页；**一期不单独走这个流**，文章从 `profile_all` 里筛 |
+| 响应包 | `{has_more, message, data: [...], next: {max_behot_time}, offset}` |
+
+条目字段（`profile_all` / `pc_profile_video`）：
+
+- 文章：`cell_type=60`、`title`、`abstract`、`article_url`、`group_id`、`source`、`publish_time`、`behot_time`、`comment_count`、`digg_count`、`image_list`、`middle_image`、`large_image_list`、`user_info`
+- 视频：`cell_type=0`、`has_video=true`、`title`、`create_time`、`publish_time`、`video_duration`、`video_detail_info`、`thumb_image_list`、`ugc_video_cover`、`allow_download`、`video_id`、`group_id`
+- 微头条：`cell_type=32`、`content`、`thread_id_str`、`share_url`（`https://m.toutiao.com/w/{thread_id}/`）、`create_time`、`comment_count`、`digg_count`、`origin_image_list`、`thumb_image_list`、`user`
+
+### 4.2 作品详情
+
+| 形态 | 数据来源 |
+|---|---|
+| 文章 | 详情页 SSR：`h1` 取标题，`.article-meta` 取 `2026-10-30 10:12·央视网`（时间·来源），正文在 `.syl-article-base`，图片是 `img[src]` 懒加载（滚动后才换成真图，`data:image/gif` 占位符要丢弃）；页面同时有 `<script id="RENDER_DATA">`（URL 编码 JSON） |
+| 视频 | 详情页 `<script id="RENDER_DATA">` → URL 解码 JSON → `data.initialVideo`：`title`、`userInfo.name`、`userInfo.userId`（= author_token）、`publishTime`、`commentCount`、`diggCount`、`duration`、`coverUrl`、`poster`、`detailUrl`、`videoPlayInfo.video_list[].main_url`（mp4 直链）、`videoPlayInfo.url_expire`（直链过期时间戳） |
+| 微头条 | 列表条目自带全文与图集，无需详情页 |
+
+### 4.3 评论与二级回复
+
+| 项 | 结论 |
+|---|---|
+| 评论列表 | `GET /article/v4/tab_comments/?aid=24&app_name=toutiao_web&offset={offset}&count={count}&group_id={group_id}&item_id={group_id}`（视频页同接口，`count` 默认 10） |
+| 评论翻页 | 响应 `{data: [...], has_more, offset, total_number}`；`offset` 递增下一页起始偏移 |
+| 评论结构 | 每条为 `data[].comment`：`id`、`text`、`create_time`、`digg_count`、`reply_count`、`user_id`、`user_name`、`user_profile_image_url`、`reply_list` |
+| 二级回复 | `GET /2/comment/v4/reply_list/?aid=24&app_name=toutiao_web&id={comment_id}&offset={offset}&count={count}&repost=0`；响应 `{data: {data: [...], has_more, offset, total_count}}`，回复项用 `content`/`text` 与 `user.name` |
+| 评论与回复分页 | 请求参数 `offset` + `count`；回复页面按钮文案形如「查看全部 N 条回复」 |
+
+### 4.4 媒体与登录
+
+| 项 | 结论 |
+|---|---|
+| 视频直链 | `main_url` / `video.src` 带 `x-expires`、`dy_q` 签名，**有时效**（`url_expire` 前有效），必须在采集当次下载 |
+| Referer | 视频、图片直链在**无 Referer** 时均返回 206 + 正常字节，一期不强制带 Referer |
+| 登录 | 未登录即可取列表、评论、回复（`identity.user_is_login=false`）；一期不要求登录，登录态只影响个性化推荐 |
+| 签名 | 页面内 `fetch(credentials:'include')` 打上述 4 个接口**不需要 `_signature`/`a_bogus`/`msToken`**；只有 `/api/pc/user/tabs_info`、`/api/pc/user/fans_stat` 等辅助接口需要，一期不用 |
+
+第 0 步产出：本节契约 + 脱敏响应样本（`tests/fixtures/toutiao/`）。
+
+## 5. 数据模型映射
+
+一期新增两张表，字段对齐现有 `DevToPost` / `RedditPost` 的写法：
+
+`server/database/models.py`：
+
+```python
+class ToutiaoPost(Base):
+    __tablename__ = 'toutiao_post'
+    post_id / post_url / creator_hash / nickname
+    liked_count / comment_count
+    post_type        # article / micro / video
+    title / desc / body_text
+    create_time / cover_url / video_url
+    tags             # 逗号分隔
+    source_keyword
+    add_ts / last_modify_ts
+
+class ToutiaoComment(Base):
+    __tablename__ = 'toutiao_comment'
+    comment_id / post_id / content
+    creator_hash / nickname
+    like_count / sub_comment_count / parent_comment_id
+    create_time / add_ts / last_modify_ts
+```
+
+统一字段 → 头条字段的映射写在 `media_platform/toutiao/field.py`，与抖音的 `field.py` 同风格。`body_images` / `body_videos` 只在下发下载时用，不入库（与 devto / feed / instagram 一致）。
+
+`post_type` 取值固定三种，前端筛选与统计都按这三个值走：
+
+| 值 | 含义 | 媒体 |
+|---|---|---|
+| `article` | 图文长文 | 正文内嵌图片 |
+| `micro` | 微头条 | 图集 |
+| `video` | 视频 | 1 个视频 + 封面 |
+
+## 6. 代码改动清单
+
+### 6.1 新增
+
+| 路径 | 内容 |
+|---|---|
+| `server/media_platform/toutiao/__init__.py` | 导出 `ToutiaoCrawler` |
+| `server/media_platform/toutiao/client.py` | 页面内 fetch + 响应捕获 + 限速 + 异常翻译 |
+| `server/media_platform/toutiao/core.py` | 采集主流程（含断点续采） |
+| `server/media_platform/toutiao/parser.py` | 三种内容形态 → 统一字段 |
+| `server/media_platform/toutiao/field.py` | 字段映射表 |
+| `server/media_platform/toutiao/login.py` | cookie 注入 + 登录态检查 |
+| `server/media_platform/toutiao/media.py` | 媒体地址提取 + Referer |
+| `server/media_platform/toutiao/exception.py` | 平台异常 |
+| `server/store/toutiao/__init__.py`、`_store_impl.py` | 落库（照 `store/feed`、`store/devto`） |
+| `server/config/toutiao_config.py` | 并发、超时、是否下载视频、Referer |
+| `tests/test_toutiao_support.py`、`tests/fixtures/toutiao/*.json` | 离线回归 |
+
+### 6.2 修改（注册点）
+
+| 文件 | 改动 |
+|---|---|
+| `server/main.py` | 导入 + `CrawlerFactory.CRAWLERS["tt"]` |
+| `server/cmd_arg/arg.py` | `PlatformEnum.TOUTIAO = "tt"` |
+| `server/api/schemas/crawler.py` | `PlatformEnum.TOUTIAO = "tt"` |
+| `server/api/routers/data.py` | `PLATFORMS` 加 `tt`；`PLATFORM_ALIASES` 加 `toutiao` / `头条` |
+| `server/api/services/platform_auth.py` | 登录地址、是否需要浏览器 |
+| `server/api/services/login_probe.py` | `LOGIN_COOKIE_NAMES["tt"]` |
+| `server/api/services/crawler_manager.py` | 仅在需要额外 CLI 参数时才改（一期预期不需要） |
+| `webui/src/lib/platforms.ts` | `PLATFORM_CODES` 加 `tt`；`NO_SEARCH_PLATFORM_CODES` 加 `tt` |
+| `webui/src/lib/urlParser.ts` | 识别作者主页 / 文章 / 视频三种链接 |
+| `webui/src/components/crawler/ContentFields.tsx`、`OptionsFields.tsx` | 单位与可选项文案 |
+| `webui/src/i18n/locales/{zh-CN,en-US}/*.json` | 平台名「头条 / Toutiao」 |
+
+### 6.3 不动
+
+`scan_login.py`（一期不做扫码）、`creator_resolver.py` 的 `RESOLVE_PLATFORMS`（一期不收昵称）、`media_downloader/`（只通过 `_media_headers()` 注入 Referer）。
+
+## 7. 任务拆分
+
+| 编号 | 任务 | 依赖 | 产出 | 估算 |
+|---|---|---|---|---|
+| T0 | 抓包定型：补齐第 4 节 8 项契约，产出脱敏响应样本 | — | 契约表 + `tests/fixtures/toutiao/` | 0.5d |
+| T1 | 数据模型 + store：两张表、`store/toutiao`、字段映射 | T0 | 能用假数据落库 | 0.5d |
+| T2 | parser：三种内容形态 → 统一字段 + fixture 测试 | T0,T1 | `parser.py` + 单测 | 1d |
+| T3 | client：有头浏览器 + 页面内 fetch + 响应捕获 + 限速 | T0 | 能拉到第 1 页原始 JSON | 1d |
+| T4 | core 主流程：作者作品分页、详情、评论、断点续采 | T2,T3 | CLI 能跑完一个作者 | 1.5d |
+| T5 | 媒体下载：图片/视频 + Referer + 失败回退 | T4 | 文件落盘可打开 | 0.5d |
+| T6 | 登录态：cookie 注入、`platform_auth` / `login_probe` 注册 | T3 | 未登录有明确提示 | 0.5d |
+| T7 | 后端注册接线 + CLI 参数 | T4 | 8 处注册点全通 | 0.5d |
+| T8 | 前端接入：平台表、链接解析、文案、i18n | T7 | WebUI 能选头条并开跑 | 1d |
+| T9 | 测试与回归：新平台单测 + 全量 pytest + Windows 实跑 | 全部 | 测试报告 | 1d |
+
+**合计约 8 人日**（含 0.5 天缓冲）。T1/T2 可在 T0 出结果前动手写骨架，不算关键路径；关键路径是 T0 → T3 → T4 → T7 → T9。
+
+## 8. 端到端验收
+
+以下每条都要实测，缺一条不算完成：
+
+1. CLI 直跑：`--platform tt --lt cookie --type creator --creator_id <主页链接> --save_data_option db` 退出码 0，`toutiao_post` 有数据。
+2. WebUI：选「头条」→ 创作者模式 → 粘主页链接 → 跑完；数据页三种 `post_type` 都能筛出来。
+3. 评论：`toutiao_comment` 有数据，二级回复的 `parent_comment_id` 指向一级评论。
+4. 媒体：图片本地可打开（不 403），视频文件可播放。
+5. 浏览器复用：第二个作者不额外起 Chrome（同 profile 单实例）。
+6. 断点续采：中途停掉重跑，从上次 cursor 继续，不重复入库。
+7. 未登录：提示「头条登录态不可用，请先登录」而不是空结果。
+8. 回归：`pytest tests/test_toutiao_support.py` 全绿；全量 `pytest tests` 无新增失败（本机 6 项 Redis 基线除外）。
+9. 前端：`npx tsc -b` 无错误。
+
+## 9. 风险与对策
+
+| 风险 | 影响 | 对策 |
+|---|---|---|
+| 签名 / 风控改版 | 列表拉不到 | 走 A1（页面内 fetch），改版只影响页面行为；保留 B 方案兜底；默认限速 |
+| 三种卡片字段不统一 | parser 漏字段 | 按 `post_type` 分支解析，fixture 每种一张 |
+| 视频直链有时效 | 下载 403 | 下载前即时取地址；失败回退页面播放地址；记录失败不算整体失败 |
+| 图片防盗链 | 图片下载失败 | `_media_headers()` 注入 Referer，与 B 站同做法 |
+| 未登录可见范围小 | 用户以为没数据 | T6 先做探针，未登录直接提示，不跑空 |
+| 一期不做搜索被误解 | 用户找不到入口 | 前端 `NO_SEARCH_PLATFORM_CODES` 加 `tt`，UI 直接说明只能按作者采 |
+
+## 10. 合规边界
+
+- 只采当前登录账号本身可见的公开内容，不碰私密、付费、仅粉丝可见的内容。
+- 不破解验证码、不伪造登录凭据、不做批量撞库。
+- 默认限速并遵守目标站点频率；不承诺绕过任何风控。
+- 采集结果供分析师个人研究与内容复盘使用，不再分发。
