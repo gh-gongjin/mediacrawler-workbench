@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """SenseVoice-Small 识别引擎：给转写轨产出带标点、带时间戳的词流。
 
