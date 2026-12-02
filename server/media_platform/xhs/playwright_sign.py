@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 # Xiaohongshu signature generation using xhshow pure-algorithm library
 # 致谢：本签名实现依赖 xhshow 开源库, 由 Cloxl 提供

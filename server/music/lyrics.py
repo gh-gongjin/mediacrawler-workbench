@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """统一歌词 sidecar：把 LRC 解析成带逐字能力的 ``<stem>.lyrics.json``。
 

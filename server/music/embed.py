@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """M2-c2 可选内嵌元数据：把歌名 / 歌手 / 专辑 / 歌词 / 封面写进音频文件。
 
