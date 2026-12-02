@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 # 本文件为 MediaCrawler Workbench 教学版的一部分。
 # 出于教学与防骚扰定位，爬取结果中不保留任何可定位到真人的用户个人信息

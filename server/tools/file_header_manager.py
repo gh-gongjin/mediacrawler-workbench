@@ -2,7 +2,7 @@
 # Copyright (c) 2026 龚进
 #
 # This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root.
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 """
 File header copyright declaration management tool
@@ -26,7 +26,7 @@ LICENSE_TYPE = "MIT"
 
 # License declaration standard text
 DISCLAIMER = """# This file is part of MediaCrawler Workbench project.
-# Licensed under the MIT License. See LICENSE in the project root."""
+# Licensed under the Non-Commercial Learning License. See LICENSE in the project root."""
 
 
 def get_file_relative_path(file_path: str, project_root: str) -> str:
