@@ -12,10 +12,20 @@
 
 ## 使用
 
-1. 在本机启动MediaCrawler Workbench（桌面端或 `server/api` 后端）。
+扩展提供两种投递方式：
+
+### 方式一：解析当前网页（适合 YouTube / B站等页面）
+
+1. 在本机启动 MediaCrawler Workbench（桌面端或 `server/api` 后端）。
+2. 打开目标网页，点扩展图标，点击顶部的「解析当前网页」。
+3. 在弹出的候选栏中选择清晰度或资源项，点击「下载」即可将任务投递至本机下载队列。
+
+### 方式二：捕获播放中的媒体流
+
+1. 在本机启动 MediaCrawler Workbench（桌面端或 `server/api` 后端）。
 2. 打开目标网页，**先把视频播一会儿**——浏览器只在真正请求媒体时才产生记录。
 3. 点扩展图标，看到候选列表（名称、类型、大小、来源域名），按需勾选。
-4. 点「送到MediaCrawler Workbench」。任务直接进入下载页，进度、暂停、重试都在MediaCrawler Workbench 里操作。
+4. 点「送到MediaCrawler Workbench」。任务直接进入下载页，进度、暂停、重试都在 MediaCrawler Workbench 里操作。
 5. 「打开下载目录」在系统文件管理器里定位下载文件夹。
 
 ## 本机服务端口
