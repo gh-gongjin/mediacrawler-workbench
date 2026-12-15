@@ -7,6 +7,9 @@ interface VoiceWaveformProps {
   progress: number
   active: boolean
   onSeek: (ratio: number) => void
+  /** 可选裁剪区间 [startSec, endSec]，传入后支持拖拽框选 */
+  selection?: [number, number] | null
+  onSelectionChange?: (range: [number, number]) => void
 }
 
 function fmtTime(seconds: number): string {
@@ -44,9 +47,19 @@ function roundedBar(
 }
 
 /** 参考音频波形：2px 圆角细柱，已播段用品牌蓝渐变，带播放头与悬停时间 */
-export function VoiceWaveform({ peaks, duration, progress, active, onSeek }: VoiceWaveformProps) {
+export function VoiceWaveform({
+  peaks,
+  duration,
+  progress,
+  active,
+  onSeek,
+  selection,
+  onSelectionChange,
+}: VoiceWaveformProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dragStartRef = useRef<number | null>(null)
+  const didDragRef = useRef(false)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [themeTick, setThemeTick] = useState(0)
   const [hover, setHover] = useState<{ x: number; ratio: number } | null>(null)
@@ -144,15 +157,50 @@ export function VoiceWaveform({ peaks, duration, progress, active, onSeek }: Voi
     <div className="flex min-w-0 flex-1 flex-col">
       <div
         ref={wrapRef}
-        className="relative h-[64px] w-full cursor-crosshair"
-        onClick={(event) => onSeek(ratioFrom(event))}
+        className="relative h-[64px] w-full select-none cursor-crosshair"
+        onMouseDown={(event) => {
+          if (!onSelectionChange || duration <= 0) return
+          dragStartRef.current = ratioFrom(event)
+          didDragRef.current = false
+        }}
         onMouseMove={(event) => {
           const ratio = ratioFrom(event)
           setHover({ x: ratio * event.currentTarget.clientWidth, ratio })
+          if (dragStartRef.current !== null && onSelectionChange && duration > 0) {
+            const delta = Math.abs(ratio - dragStartRef.current)
+            if (delta * duration >= 0.2) {
+              didDragRef.current = true
+              const a = Math.min(dragStartRef.current, ratio) * duration
+              const b = Math.max(dragStartRef.current, ratio) * duration
+              onSelectionChange([Number(a.toFixed(1)), Number(b.toFixed(1))])
+            }
+          }
         }}
-        onMouseLeave={() => setHover(null)}
+        onMouseUp={(event) => {
+          if (dragStartRef.current !== null) {
+            const wasDrag = didDragRef.current
+            dragStartRef.current = null
+            didDragRef.current = false
+            if (wasDrag) return
+          }
+          onSeek(ratioFrom(event))
+        }}
+        onMouseLeave={() => {
+          setHover(null)
+          dragStartRef.current = null
+          didDragRef.current = false
+        }}
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
+        {selection && duration > 0 && (
+          <div
+            className="pointer-events-none absolute inset-y-0 border-x-2 border-info bg-info/15"
+            style={{
+              left: `${Math.max(0, Math.min(100, (selection[0] / duration) * 100))}%`,
+              width: `${Math.max(0, Math.min(100, ((selection[1] - selection[0]) / duration) * 100))}%`,
+            }}
+          />
+        )}
         {hover && (
           <>
             <span

@@ -129,7 +129,9 @@ _ITEM_LOCK = threading.Lock()
 # signature covers every record file's mtime/size plus crawler_runs.json, so
 # any crawl, delete or manual file edit re-derives the cache automatically.
 _COLLECT_CACHE: dict[str, Any] = {"key": None, "collected": None, "counts": None, "sorted": {}}
+_COLLECT_LOCK = threading.Lock()
 _GROUP_CACHE: dict[str, Any] = {"key": None, "groups": []}
+_GROUP_LOCK = threading.Lock()
 # Record counts per file: path -> (mtime_ns, size, record_count)
 _FILE_INFO_CACHE: dict[str, tuple[int, int, Optional[int]]] = {}
 # 文件清单按数据签名缓存：summary / files / stats 在同一签名周期内只遍历一次。
@@ -145,14 +147,19 @@ _MEDIA_INDEX_LOCK = threading.Lock()
 
 def _invalidate_caches() -> None:
     _RECORD_CACHE.clear()
-    _ITEM_CACHE.clear()
-    _COLLECT_CACHE["key"] = None
-    _GROUP_CACHE["key"] = None
+    with _ITEM_LOCK:
+        _ITEM_CACHE.clear()
+    with _COLLECT_LOCK:
+        _COLLECT_CACHE["key"] = None
+    with _GROUP_LOCK:
+        _GROUP_CACHE["key"] = None
     _FILE_INFO_CACHE.clear()
-    _SCAN_FILES_CACHE["key"] = None
-    _MEDIA_INDEX_CACHE["key"] = None
-    # 显式失效时连目录缓存一起清掉，避免删掉文件后仍拿到旧条目
-    _MEDIA_INDEX_CACHE["dirs"].clear()
+    with _SCAN_FILES_LOCK:
+        _SCAN_FILES_CACHE["key"] = None
+    with _MEDIA_INDEX_LOCK:
+        _MEDIA_INDEX_CACHE["key"] = None
+        # 显式失效时连目录缓存一起清掉，避免删掉文件后仍拿到旧条目
+        _MEDIA_INDEX_CACHE["dirs"].clear()
 
 
 def _first(record: dict, keys: tuple[str, ...], default: Any = "") -> Any:
@@ -762,21 +769,25 @@ def _normalize_comment(record: dict, platform: str, source_file: str) -> dict:
 def _collect_records(signature: Optional[tuple] = None) -> dict[str, dict[str, dict]]:
     """Collect de-duplicated notes/comments keyed by platform + id."""
     key = signature if signature is not None else _data_signature()
-    if _COLLECT_CACHE["key"] == key and _COLLECT_CACHE["collected"] is not None:
-        return _COLLECT_CACHE["collected"]
+    with _COLLECT_LOCK:
+        if _COLLECT_CACHE["key"] == key and _COLLECT_CACHE["collected"] is not None:
+            return _COLLECT_CACHE["collected"]
 
-    collected = _collect_records_uncached()
-    counts: dict[str, dict[str, int]] = {"note": {}, "comment": {}}
-    for kind, items in collected.items():
-        for item in items.values():
-            platform = item["platform"]
-            bucket = counts.setdefault(kind, {})
-            bucket[platform] = bucket.get(platform, 0) + 1
-    _COLLECT_CACHE["key"] = key
-    _COLLECT_CACHE["collected"] = collected
-    _COLLECT_CACHE["counts"] = counts
-    _COLLECT_CACHE["sorted"] = {}
-    return collected
+        collected = _collect_records_uncached()
+        counts: dict[str, dict[str, int]] = {"note": {}, "comment": {}}
+        for kind, items in collected.items():
+            for item in items.values():
+                platform = item["platform"]
+                bucket = counts.setdefault(kind, {})
+                bucket[platform] = bucket.get(platform, 0) + 1
+        _COLLECT_CACHE["key"] = key
+        _COLLECT_CACHE["collected"] = collected
+        _COLLECT_CACHE["counts"] = counts
+        _COLLECT_CACHE["sorted"] = {}
+        return collected
+
+
+_ORIGINAL_COLLECT_RECORDS = _collect_records
 
 
 def _collect_records_uncached() -> dict[str, dict[str, dict]]:
@@ -814,8 +825,6 @@ _DELETE_LOCK = threading.Lock()
 
 def _normalize_delete_target(platform: str, record_id: str) -> tuple[str, str]:
     normalized = PLATFORM_ALIASES.get(platform.strip().lower(), platform.strip().lower())
-    if normalized not in PLATFORMS:
-        raise HTTPException(status_code=400, detail="不支持的平台")
     record_id = record_id.strip()
     if (
         not record_id
@@ -824,6 +833,13 @@ def _normalize_delete_target(platform: str, record_id: str) -> tuple[str, str]:
         or any(char in record_id for char in ("/", "\\", "\x00"))
     ):
         raise HTTPException(status_code=400, detail="非法的记录 ID")
+    if normalized not in PLATFORMS:
+        # 兼容历史脏数据（如 data/feed/ 等目录下 platform='unknown' 的记录）：仅当真实命中记录时放行清理
+        is_dirty_unknown = normalized == "unknown" and (
+            (DATA_DIR / normalized).is_dir() or bool(_scan_delete_targets(normalized, record_id))
+        )
+        if not is_dirty_unknown:
+            raise HTTPException(status_code=400, detail="不支持的平台")
     return normalized, record_id
 
 
@@ -1211,85 +1227,86 @@ def _collect_groups() -> tuple[dict, list[dict]]:
     """Attach each unique record to its crawl run and summarize the runs."""
     signature = _data_signature()
     collected = _collect_records(signature)
-    if _GROUP_CACHE["key"] == signature:
-        return collected, _GROUP_CACHE["groups"]
+    with _GROUP_LOCK:
+        if _GROUP_CACHE["key"] == signature:
+            return collected, _GROUP_CACHE["groups"]
 
-    windows = _run_windows()
-    groups: dict[str, dict] = {}
+        windows = _run_windows()
+        groups: dict[str, dict] = {}
 
-    for kind, count_key in (("note", "notes"), ("comment", "comments")):
-        for item in collected[kind].values():
-            raw = item.get("raw") or {}
-            timestamp = _to_int(raw.get("last_modify_ts", 0)) or None
-            window = _match_run(item, timestamp, windows)
+        for kind, count_key in (("note", "notes"), ("comment", "comments")):
+            for item in collected[kind].values():
+                raw = item.get("raw") or {}
+                timestamp = _to_int(raw.get("last_modify_ts", 0)) or None
+                window = _match_run(item, timestamp, windows)
 
-            if window is not None:
-                group_id = window["id"]
-                group = groups.get(group_id)
-                if group is None:
-                    run = window["run"]
-                    group = {
-                        "id": group_id,
-                        "kind": "run",
-                        "platform": window["platform"],
-                        "crawler_type": str(run.get("crawler_type") or "unknown"),
-                        "queries": [str(query) for query in (run.get("queries") or []) if str(query).strip()],
-                        "save_option": run.get("save_option"),
-                        "started_at": run.get("started_at"),
-                        "finished_at": run.get("finished_at"),
-                        "targets": run.get("targets"),
-                        "notes": 0,
-                        "comments": 0,
-                    }
-                    groups[group_id] = group
-            else:
-                group_id = _legacy_group_id(item, timestamp)
-                group = groups.get(group_id)
-                if group is None:
-                    source_file = str(item.get("source_file") or "")
-                    group = {
-                        "id": group_id,
-                        "kind": "legacy",
-                        "platform": item["platform"],
-                        "crawler_type": _crawler_type_from_source(source_file),
-                        "queries": [],
-                        "save_option": Path(source_file).suffix.lstrip(".") or None,
-                        "started_at": None,
-                        "finished_at": None,
-                        "notes": 0,
-                        "comments": 0,
-                        "_min_ts": None,
-                        "_max_ts": None,
-                    }
-                    groups[group_id] = group
-                if timestamp is not None:
-                    min_ts = group["_min_ts"]
-                    max_ts = group["_max_ts"]
-                    group["_min_ts"] = timestamp if min_ts is None else min(min_ts, timestamp)
-                    group["_max_ts"] = timestamp if max_ts is None else max(max_ts, timestamp)
+                if window is not None:
+                    group_id = window["id"]
+                    group = groups.get(group_id)
+                    if group is None:
+                        run = window["run"]
+                        group = {
+                            "id": group_id,
+                            "kind": "run",
+                            "platform": window["platform"],
+                            "crawler_type": str(run.get("crawler_type") or "unknown"),
+                            "queries": [str(query) for query in (run.get("queries") or []) if str(query).strip()],
+                            "save_option": run.get("save_option"),
+                            "started_at": run.get("started_at"),
+                            "finished_at": run.get("finished_at"),
+                            "targets": run.get("targets"),
+                            "notes": 0,
+                            "comments": 0,
+                        }
+                        groups[group_id] = group
+                else:
+                    group_id = _legacy_group_id(item, timestamp)
+                    group = groups.get(group_id)
+                    if group is None:
+                        source_file = str(item.get("source_file") or "")
+                        group = {
+                            "id": group_id,
+                            "kind": "legacy",
+                            "platform": item["platform"],
+                            "crawler_type": _crawler_type_from_source(source_file),
+                            "queries": [],
+                            "save_option": Path(source_file).suffix.lstrip(".") or None,
+                            "started_at": None,
+                            "finished_at": None,
+                            "notes": 0,
+                            "comments": 0,
+                            "_min_ts": None,
+                            "_max_ts": None,
+                        }
+                        groups[group_id] = group
+                    if timestamp is not None:
+                        min_ts = group["_min_ts"]
+                        max_ts = group["_max_ts"]
+                        group["_min_ts"] = timestamp if min_ts is None else min(min_ts, timestamp)
+                        group["_max_ts"] = timestamp if max_ts is None else max(max_ts, timestamp)
 
-            item["run_id"] = group_id
-            group[count_key] += 1
+                item["run_id"] = group_id
+                group[count_key] += 1
 
-            keyword = str(item.get("keyword") or "").strip()
-            if kind == "note" and keyword and keyword not in group["queries"] and len(group["queries"]) < 4:
-                group["queries"].append(keyword)
+                keyword = str(item.get("keyword") or "").strip()
+                if kind == "note" and keyword and keyword not in group["queries"] and len(group["queries"]) < 4:
+                    group["queries"].append(keyword)
 
-    for group in groups.values():
-        if group["kind"] == "legacy":
-            min_ts = group.pop("_min_ts", None)
-            max_ts = group.pop("_max_ts", None)
-            group["started_at"] = _ms_to_iso(min_ts) if min_ts else None
-            group["finished_at"] = _ms_to_iso(max_ts) if max_ts else None
+        for group in groups.values():
+            if group["kind"] == "legacy":
+                min_ts = group.pop("_min_ts", None)
+                max_ts = group.pop("_max_ts", None)
+                group["started_at"] = _ms_to_iso(min_ts) if min_ts else None
+                group["finished_at"] = _ms_to_iso(max_ts) if max_ts else None
 
-    ordered = sorted(
-        groups.values(),
-        key=lambda group: _iso_to_ms(group.get("started_at")) or 0,
-        reverse=True,
-    )
-    _GROUP_CACHE["key"] = signature
-    _GROUP_CACHE["groups"] = ordered
-    return collected, ordered
+        ordered = sorted(
+            groups.values(),
+            key=lambda group: _iso_to_ms(group.get("started_at")) or 0,
+            reverse=True,
+        )
+        _GROUP_CACHE["key"] = signature
+        _GROUP_CACHE["groups"] = ordered
+        return collected, ordered
 
 
 def _batch_members(batch_id: str) -> tuple[dict, str, set[str], set[str], set[str]]:
@@ -1499,12 +1516,13 @@ def _sorted_records(kind: str, records: list[dict], sort: str) -> list[dict]:
 def _ordered_records(kind: str, sort: str) -> list[dict]:
     """Fully ordered record list for a kind/sort pair, cached per data signature."""
     key = f"{kind}:{sort}"
-    cached = _COLLECT_CACHE["sorted"].get(key)
-    if cached is None:
-        collected = _COLLECT_CACHE["collected"] or {"note": {}, "comment": {}}
-        cached = _sorted_records(kind, list(collected[kind].values()), sort)
-        _COLLECT_CACHE["sorted"][key] = cached
-    return cached
+    with _COLLECT_LOCK:
+        cached = _COLLECT_CACHE["sorted"].get(key)
+        if cached is None:
+            collected = _COLLECT_CACHE["collected"] or {"note": {}, "comment": {}}
+            cached = _sorted_records(kind, list(collected[kind].values()), sort)
+            _COLLECT_CACHE["sorted"][key] = cached
+        return cached
 
 
 def _count_records(file_path: Path) -> Optional[int]:

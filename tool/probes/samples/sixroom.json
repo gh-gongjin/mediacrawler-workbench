@@ -1,0 +1,24 @@
+{
+  "platform": "sixroom",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "wlive.6rooms.com/httpflv（单条 FLV，无签名无过期）",
+  "resolution": {
+    "entry": "coop-mobile-getlivelistnew 列表拿 rid/uid → inroom 表单 POST（ruid=主播 uid）→ liveinfo.content 各线路的 flvtitle",
+    "fields": ["content.u0[].rid", "content.u0[].uid", "content.liveinfo.id", "content.liveinfo.flvtitle", "content.liveinfo.content[].flvtitle", "content.liveinfo.content[].streamInfo"],
+    "join_rule": "liveinfo.id 与 flvtitle 都在才在播，只有其一是关播，两者都缺或 flag!=001 一律 unknown；flvTitle 必须匹配 v<uid>-<liveId>（可选 -many）才拼地址，否则丢掉",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 10,
+    "play_lines": 1,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

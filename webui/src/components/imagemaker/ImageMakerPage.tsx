@@ -1,7 +1,21 @@
+import type { DragEvent } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Boxes, Download, ImagePlus, Loader2, RefreshCw } from 'lucide-react'
+import {
+  AlertTriangle,
+  Boxes,
+  Copy,
+  Download,
+  FolderPlus,
+  ImagePlus,
+  Loader2,
+  Redo2,
+  RefreshCw,
+  Scissors,
+  Type,
+  Undo2,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -24,8 +38,11 @@ import type {
 import { EditorStage } from './EditorStage'
 import { ItemRail } from './ItemRail'
 import { LinePanel } from './LinePanel'
-import { exportItemPng } from './export'
-import { MAX_UPLOAD_BYTES, createLine, normalizeLine, rendersLine } from './utils'
+import { MattingWorkspace } from './MattingWorkspace'
+import { copyPngToClipboard, exportItemImage } from './export'
+import { MAX_UPLOAD_BYTES, createEraseBoxLine, createLine, normalizeLine, rendersLine } from './utils'
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|gif)$/i
 
 interface Draft {
   id: string
@@ -59,9 +76,14 @@ const REWRITE_KEYS: (keyof ImageMakerLine)[] = [
   'color2',
   'weight',
   'vertical',
+  'angle',
+  'align',
+  'letter_spacing',
   'font',
   'stroke',
 ]
+
+const MAX_UNDO = 30
 
 function eraseSignature(lines: ImageMakerLine[]): string {
   return lines
@@ -88,13 +110,17 @@ export function ImageMakerPage() {
     refetchInterval: (query) => {
       const data = query.state.data as ImageMakerStatus | undefined
       const busy =
-        data?.download.status === 'downloading' || data?.inpaint.download.status === 'downloading'
+        data?.download.status === 'downloading' ||
+        data?.inpaint.download.status === 'downloading' ||
+        data?.matting?.download.status === 'downloading' ||
+        data?.matting?.models?.ppmattingv2?.download.status === 'downloading'
       return busy ? 1500 : 30000
     },
   })
 
   const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data])
   const status = statusQuery.data
+  const [mode, setMode] = useState<'edit' | 'matting'>('edit')
   const [selectedId, setSelectedId] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [selectedLineId, setSelectedLineId] = useState('')
@@ -110,8 +136,20 @@ export function ImageMakerPage() {
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'error'>('idle')
   const [erasingId, setErasingId] = useState('')
   const [rotating, setRotating] = useState(false)
+  const [exportScale, setExportScale] = useState<1 | 2>(2)
+  const [exportFormat, setExportFormat] = useState<'png' | 'jpeg'>('png')
+  const [savingToLib, setSavingToLib] = useState(false)
+  const [copyingImage, setCopyingImage] = useState(false)
+  const [pageDragging, setPageDragging] = useState(false)
+  const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 })
 
   const draftRef = useRef<Draft | null>(null)
+  const dragCounterRef = useRef(0)
+  const importFilesRef = useRef<(files: File[]) => Promise<void>>(async () => {})
+  const undoRef = useRef<Draft[]>([])
+  const redoRef = useRef<Draft[]>([])
+  const lastUndoAtRef = useRef(0)
+  const pendingPrepareRef = useRef(new Set<string>())
   const selectedIdRef = useRef('')
   const saveTimer = useRef<number | undefined>(undefined)
   const saveChain = useRef<Promise<void>>(Promise.resolve())
@@ -168,11 +206,14 @@ export function ImageMakerPage() {
     if (snapshot) persist(snapshot)
   }
 
-  // 切换图片前先把上一张未落盘的改动发出去
+  // 切换图片前先把上一张未落盘的改动发出去，并清空撤销栈
   useEffect(() => {
     const next = items.find((row) => row.id === selectedId)
     if (!next) {
       draftRef.current = null
+      undoRef.current = []
+      redoRef.current = []
+      setHistoryCounts({ undo: 0, redo: 0 })
       setDraft(null)
       return
     }
@@ -184,11 +225,29 @@ export function ImageMakerPage() {
       lines: next.lines.map((line) => ({ ...line })),
     }
     draftRef.current = fresh
+    undoRef.current = []
+    redoRef.current = []
+    setHistoryCounts({ undo: 0, redo: 0 })
     setDraft(fresh)
     setSelectedLineId(next.lines[0]?.id ?? '')
     setSaveState('idle')
     erasedRef.current = { id: next.id, signature: eraseSignature(next.lines) }
+    if (!next.prepared && !pendingPrepareRef.current.has(next.id)) {
+      pendingPrepareRef.current.add(next.id)
+      void runPrepare(next.id, false).catch(() => {
+        pendingPrepareRef.current.delete(next.id)
+      })
+    }
   }, [selectedId, items])
+
+  useEffect(() => {
+    const pendingId = window.sessionStorage.getItem('im_pending_select')
+    if (pendingId) {
+      window.sessionStorage.removeItem('im_pending_select')
+      setSelectedId(pendingId)
+      void itemsQuery.refetch()
+    }
+  }, [])
 
   useEffect(
     () => () => {
@@ -258,11 +317,67 @@ export function ImageMakerPage() {
     return () => window.clearTimeout(eraseTimer.current)
   }, [eraseSig, selectedId, item?.prepared])
 
-  const patchDraft = (next: Draft) => {
+  const cloneDraft = (snapshot: Draft): Draft => ({
+    id: snapshot.id,
+    name: snapshot.name,
+    lines: snapshot.lines.map((line) => ({ ...line })),
+  })
+
+  const patchDraft = (next: Draft, recordHistory = true, coalesce = false) => {
+    const prev = draftRef.current
+    if (recordHistory && prev && prev.id === next.id) {
+      const now = Date.now()
+      if (!coalesce || now - lastUndoAtRef.current > 500) {
+        undoRef.current = [...undoRef.current.slice(-(MAX_UNDO - 1)), cloneDraft(prev)]
+        lastUndoAtRef.current = now
+      }
+      redoRef.current = []
+      setHistoryCounts({ undo: undoRef.current.length, redo: 0 })
+    }
     draftRef.current = next
     setDraft(next)
     scheduleSave()
   }
+
+  const undo = () => {
+    const prev = undoRef.current.pop()
+    const current = draftRef.current
+    if (!prev || !current || prev.id !== current.id) return
+    redoRef.current = [...redoRef.current.slice(-(MAX_UNDO - 1)), cloneDraft(current)]
+    setHistoryCounts({ undo: undoRef.current.length, redo: redoRef.current.length })
+    draftRef.current = prev
+    setDraft(prev)
+    scheduleSave()
+  }
+
+  const redo = () => {
+    const next = redoRef.current.pop()
+    const current = draftRef.current
+    if (!next || !current || next.id !== current.id) return
+    undoRef.current = [...undoRef.current.slice(-(MAX_UNDO - 1)), cloneDraft(current)]
+    setHistoryCounts({ undo: undoRef.current.length, redo: redoRef.current.length })
+    draftRef.current = next
+    setDraft(next)
+    scheduleSave()
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+      const key = event.key.toLowerCase()
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault()
+        undo()
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault()
+        redo()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const patchLine = (lineId: string, patch: Partial<ImageMakerLine>) => {
     const current = draftRef.current
@@ -300,22 +415,38 @@ export function ImageMakerPage() {
   const moveLine = (lineId: string, cx: number, cy: number) => {
     const current = draftRef.current
     if (!current) return
-    patchDraft({
-      ...current,
-      lines: current.lines.map((line) => (line.id === lineId ? { ...line, cx, cy } : line)),
-    })
+    patchDraft(
+      {
+        ...current,
+        lines: current.lines.map((line) => (line.id === lineId ? { ...line, cx, cy } : line)),
+      },
+      true,
+      true,
+    )
   }
 
   const rename = (name: string) => {
     const current = draftRef.current
     if (!current) return
-    patchDraft({ ...current, name })
+    patchDraft({ ...current, name }, true, true)
   }
 
   const addLine = () => {
     const current = draftRef.current
     if (!current || !item) return
     const line = createLine(item.width, item.height)
+    patchDraft({ ...current, lines: [...current.lines, line] })
+    setSelectedLineId(line.id)
+  }
+
+  const addEraseBox = (box: number[][]) => {
+    const current = draftRef.current
+    if (!current || !item) return
+    if (!status?.inpaint.ready) {
+      toast.warning(t('eraseNeedModel'))
+      return
+    }
+    const line = createEraseBoxLine(box)
     patchDraft({ ...current, lines: [...current.lines, line] })
     setSelectedLineId(line.id)
   }
@@ -354,7 +485,9 @@ export function ImageMakerPage() {
 
   const importFiles = async (fileList: File[]) => {
     if (importing) return
-    const images = fileList.filter((file) => file.type.startsWith('image/'))
+    const images = fileList.filter(
+      (file) => file.type.startsWith('image/') || IMAGE_EXT_RE.test(file.name),
+    )
     const tooLarge = images.filter((file) => file.size > MAX_UPLOAD_BYTES)
     const accepted = images.filter((file) => file.size <= MAX_UPLOAD_BYTES)
     const skipped = fileList.length - images.length
@@ -367,8 +500,12 @@ export function ImageMakerPage() {
     try {
       for (let index = 0; index < accepted.length; index += 1) {
         const file = accepted[index]
+        const rawStem = file.name.replace(/\.[^.]+$/, '').trim()
         const name =
-          file.name.replace(/\.[^.]+$/, '').trim().slice(0, 80) || t('untitled')
+          (!rawStem || /^image$/i.test(rawStem)
+            ? t('clipboardImageName')
+            : rawStem
+          ).slice(0, 80) || t('untitled')
         setProgress({ name, index: index + 1, total: accepted.length })
         try {
           const created = (await imageMakerApi.createItem(file, name)).data
@@ -389,15 +526,58 @@ export function ImageMakerPage() {
     }
     if (done > 0) toast.success(t('imported', { count: done }))
   }
+  importFilesRef.current = importFiles
 
-  const startDownload = async (kind: 'ocr' | 'inpaint') => {
-    const state = kind === 'ocr' ? status?.download : status?.inpaint.download
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const data = event.clipboardData
+      if (!data) return
+      const pasted: File[] = []
+      for (const entry of Array.from(data.items ?? [])) {
+        if (entry.kind === 'file' && entry.type.startsWith('image/')) {
+          const file = entry.getAsFile()
+          if (file) pasted.push(file)
+        }
+      }
+      if (pasted.length === 0 && data.files?.length) {
+        for (const file of Array.from(data.files)) {
+          if (file.type.startsWith('image/') || IMAGE_EXT_RE.test(file.name)) {
+            pasted.push(file)
+          }
+        }
+      }
+      if (pasted.length === 0) return
+      event.preventDefault()
+      void importFilesRef.current(pasted)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
+
+  const startDownload = async (kind: 'ocr' | 'inpaint' | 'matting' | 'ppmattingv2') => {
+    const ppState = status?.matting?.models?.ppmattingv2
+    const state =
+      kind === 'ocr'
+        ? status?.download
+        : kind === 'inpaint'
+          ? status?.inpaint.download
+          : kind === 'ppmattingv2'
+            ? ppState?.download
+            : status?.matting?.download
     const bytes =
-      kind === 'ocr' ? status?.downloaded_bytes ?? 0 : status?.inpaint.bytes ?? 0
+      kind === 'ocr'
+        ? status?.downloaded_bytes ?? 0
+        : kind === 'inpaint'
+          ? status?.inpaint.bytes ?? 0
+          : kind === 'ppmattingv2'
+            ? ppState?.bytes ?? 0
+            : status?.matting?.bytes ?? 0
     const resuming = Boolean(state?.resumable) && (bytes > 0 || state?.status === 'failed')
     try {
       if (kind === 'ocr') await imageMakerApi.downloadOcrModels()
-      else await imageMakerApi.downloadInpaintModels()
+      else if (kind === 'inpaint') await imageMakerApi.downloadInpaintModels()
+      else if (kind === 'ppmattingv2') await imageMakerApi.downloadMattingModels('ppmattingv2')
+      else await imageMakerApi.downloadMattingModels('birefnet')
       toast.message(resuming ? t('downloadResumed') : t('downloadStarted'))
       void statusQuery.refetch()
     } catch (error) {
@@ -405,23 +585,104 @@ export function ImageMakerPage() {
     }
   }
 
-  const exportPng = async () => {
+  const hasRenderableEdits = () => {
+    if (!item || !draft) return false
+    return (
+      item.erased ||
+      draft.lines.some(
+        (line) => (rendersLine(line) && line.text.trim()) || (line.erase && line.box.length > 0),
+      )
+    )
+  }
+
+  const exportImage = async () => {
     if (!item || !draft) return
-    if (!draft.lines.some((line) => rendersLine(line) && line.text.trim())) {
+    if (!hasRenderableEdits()) {
       toast.error(t('exportNoText'))
       return
     }
     try {
-      const size = await exportItemPng(
+      const res = await exportItemImage(
         imageMakerApi.itemFileUrl(item.id, 'base', item.image_stamp || item.updated_at),
         item.width,
         item.height,
         draft.lines,
         draft.name,
+        { scale: exportScale, format: exportFormat, download: true },
       )
-      toast.success(t('exportDone', { w: size.width, h: size.height }))
+      toast.success(
+        t('exportDone', {
+          w: res.width,
+          h: res.height,
+          format: res.format === 'jpeg' ? 'JPG' : 'PNG',
+        }),
+      )
     } catch {
       toast.error(t('exportFailed'))
+    }
+  }
+
+  const saveToLibrary = async () => {
+    if (!item || !draft || savingToLib) return
+    if (!hasRenderableEdits()) {
+      toast.error(t('exportNoText'))
+      return
+    }
+    setSavingToLib(true)
+    try {
+      const res = await exportItemImage(
+        imageMakerApi.itemFileUrl(item.id, 'base', item.image_stamp || item.updated_at),
+        item.width,
+        item.height,
+        draft.lines,
+        draft.name,
+        { scale: exportScale, format: exportFormat, download: false },
+      )
+      const { data } = await imageMakerApi.saveOutput(item.id, res.blob, res.format, draft.name)
+      void queryClient.invalidateQueries({ queryKey: ['library'] })
+      toast.success(t('saveToLibraryDone', { filename: data.filename }))
+    } catch (error) {
+      toast.error(getApiErrorMessage(error))
+    } finally {
+      setSavingToLib(false)
+    }
+  }
+
+  const copyEditedImage = async () => {
+    if (!item || !draft || copyingImage) return
+    setCopyingImage(true)
+    try {
+      const res = await exportItemImage(
+        imageMakerApi.itemFileUrl(item.id, 'base', item.image_stamp || item.updated_at),
+        item.width,
+        item.height,
+        draft.lines,
+        draft.name,
+        { scale: exportScale, format: 'png', download: false },
+      )
+      await copyPngToClipboard(res.blob)
+      toast.success(t('copyImageDone', { w: res.width, h: res.height }))
+    } catch {
+      toast.error(t('copyImageFailed'))
+    } finally {
+      setCopyingImage(false)
+    }
+  }
+
+  /** 涂抹去水印/杂物：直接发送二值灰度掩码 PNG 给后端 LaMa 修补底图 */
+  const brushErase = async (maskBlob: Blob) => {
+    if (!item || rotating || busyId || erasingId === item.id) return
+    setErasingId(item.id)
+    try {
+      const { data } = await imageMakerApi.brushEraseItem(item.id, maskBlob)
+      queryClient.setQueryData<ImageMakerItem[]>(ITEMS_KEY, (current) =>
+        (current ?? []).map((row) => (row.id === data.id ? data : row)),
+      )
+      toast.success(t('brushEraseDone'))
+    } catch (error) {
+      toast.error(getApiErrorMessage(error))
+    } finally {
+      setErasingId((cur) => (cur === item.id ? '' : cur))
     }
   }
 
@@ -501,17 +762,96 @@ export function ImageMakerPage() {
   }
 
   const downloading =
-    status?.download.status === 'downloading' || status?.inpaint.download.status === 'downloading'
+    status?.download.status === 'downloading' ||
+    status?.inpaint.download.status === 'downloading' ||
+    status?.matting?.download.status === 'downloading' ||
+    status?.matting?.models?.ppmattingv2?.download.status === 'downloading'
   const showModelStrip =
     Boolean(status) &&
-    (!status?.ready || !status?.inpaint.ready || downloading)
+    (!status?.ready ||
+      !status?.inpaint.ready ||
+      (mode === 'matting' && !status?.matting?.ready) ||
+      downloading)
+
+  const hasDraggedFiles = (event: DragEvent<HTMLElement>) =>
+    Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
+  const onPageDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return
+    event.preventDefault()
+    dragCounterRef.current += 1
+    setPageDragging(true)
+  }
+
+  const onPageDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  const onPageDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1)
+    if (dragCounterRef.current === 0) setPageDragging(false)
+  }
+
+  const onPageDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return
+    event.preventDefault()
+    dragCounterRef.current = 0
+    setPageDragging(false)
+    const files = Array.from(event.dataTransfer?.files ?? [])
+    if (files.length) void importFiles(files)
+  }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="relative flex h-full min-h-0 flex-col"
+      onDragEnter={onPageDragEnter}
+      onDragOver={onPageDragOver}
+      onDragLeave={onPageDragLeave}
+      onDrop={onPageDrop}
+    >
+      {pageDragging && (
+        <div className="pointer-events-none absolute inset-3 z-50 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-info bg-app-surface/85 backdrop-blur-sm">
+          <ImagePlus className="h-8 w-8 text-info" />
+          <p className="text-[14px] font-medium text-ink">{t('dropOverlay')}</p>
+        </div>
+      )}
       <header className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-        <div className="min-w-0">
-          <h1 className="text-[17px] font-semibold tracking-tight text-ink">{t('title')}</h1>
-          <p className="mt-1 text-[12px] text-ink-muted">{t('subtitle')}</p>
+        <div className="flex items-center gap-4">
+          <div className="min-w-0">
+            <h1 className="text-[17px] font-semibold tracking-tight text-ink">{t('title')}</h1>
+            <p className="mt-1 text-[12px] text-ink-muted">{t('subtitle')}</p>
+          </div>
+          <div className="inline-flex rounded-lg border border-line bg-app-surface-2 p-0.5">
+            <button
+              type="button"
+              onClick={() => setMode('edit')}
+              className={cn(
+                'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors',
+                mode === 'edit'
+                  ? 'bg-app-surface text-ink shadow-sm'
+                  : 'text-ink-muted hover:text-ink',
+              )}
+            >
+              <Type className="h-3.5 w-3.5" />
+              {t('modeEdit')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('matting')}
+              className={cn(
+                'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors',
+                mode === 'matting'
+                  ? 'bg-app-surface text-ink shadow-sm'
+                  : 'text-ink-muted hover:text-ink',
+              )}
+            >
+              <Scissors className="h-3.5 w-3.5" />
+              {t('modeMatting')}
+            </button>
+          </div>
         </div>
         <div className="flex flex-none items-center gap-2">
           {status?.ready && status?.inpaint.ready && (
@@ -519,6 +859,32 @@ export function ImageMakerPage() {
               <span className="h-1.5 w-1.5 rounded-full bg-good" />
               {t('modelsReady')}
             </span>
+          )}
+          {mode === 'edit' && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 px-2"
+                title={t('undo')}
+                aria-label={t('undo')}
+                disabled={!item || historyCounts.undo === 0}
+                onClick={undo}
+              >
+                <Undo2 />
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 px-2"
+                title={t('redo')}
+                aria-label={t('redo')}
+                disabled={!item || historyCounts.redo === 0}
+                onClick={redo}
+              >
+                <Redo2 />
+              </Button>
+            </>
           )}
           <Button
             variant="outline"
@@ -542,16 +908,64 @@ export function ImageMakerPage() {
             <RefreshCw className={itemsQuery.isFetching ? 'animate-spin' : undefined} />
             {t('refresh')}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8"
-            disabled={!item}
-            onClick={() => void exportPng()}
-          >
-            <Download />
-            {t('export')}
-          </Button>
+          <div className="flex items-center overflow-hidden rounded-md border border-line bg-app-surface">
+            <button
+              type="button"
+              disabled={!item}
+              onClick={() => setExportScale((s) => (s === 2 ? 1 : 2))}
+              title={t('exportScaleHint')}
+              className="h-8 px-2 text-[11px] font-mono text-ink-secondary hover:bg-ink/[0.04] disabled:opacity-40"
+            >
+              {exportScale}×
+            </button>
+            <span className="h-4 w-px bg-line" />
+            <button
+              type="button"
+              disabled={!item}
+              onClick={() => setExportFormat((f) => (f === 'png' ? 'jpeg' : 'png'))}
+              className="h-8 px-2 text-[11px] font-mono text-ink-secondary hover:bg-ink/[0.04] disabled:opacity-40"
+            >
+              {exportFormat === 'jpeg' ? 'JPG' : 'PNG'}
+            </button>
+            {mode === 'edit' && (
+              <>
+                <span className="h-4 w-px bg-line" />
+                <button
+                  type="button"
+                  disabled={!item}
+                  onClick={() => void exportImage()}
+                  className="inline-flex h-8 items-center gap-1 px-2.5 text-[12px] font-medium text-ink hover:bg-ink/[0.04] disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t('export')}
+                </button>
+              </>
+            )}
+          </div>
+          {mode === 'edit' && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={!item || copyingImage}
+                onClick={() => void copyEditedImage()}
+              >
+                {copyingImage ? <Loader2 className="animate-spin" /> : <Copy />}
+                {t('copyImage')}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={!item || savingToLib}
+                onClick={() => void saveToLibrary()}
+              >
+                {savingToLib ? <Loader2 className="animate-spin" /> : <FolderPlus />}
+                {t('saveToLibrary')}
+              </Button>
+            </>
+          )}
           <Button size="sm" className="h-8" onClick={() => fileRef.current?.click()}>
             <ImagePlus />
             {t('import')}
@@ -581,6 +995,16 @@ export function ImageMakerPage() {
               onDownload={() => void startDownload('inpaint')}
             />
           )}
+          {status?.matting &&
+            !status.matting.ready &&
+            (mode === 'matting' || status.matting.download.status === 'downloading') && (
+              <StripItem
+                download={status.matting.download}
+                bytes={status.matting.bytes ?? 0}
+                fallback={t('modelsMattingMissing')}
+                onDownload={() => void startDownload('matting')}
+              />
+            )}
         </div>
       )}
 
@@ -597,46 +1021,83 @@ export function ImageMakerPage() {
           }}
           onPick={() => fileRef.current?.click()}
         />
-        <EditorStage
-          item={item}
-          lines={lines}
-          selectedLineId={selectedLineId}
-          busyLabel={
-            progress
-              ? t('progress', { name: progress.name, index: progress.index, total: progress.total })
-              : busyId
-                ? t('reprepareBusy')
-                : erasingId === item?.id
-                  ? t('erasingHint')
-                  : ''
-          }
-          erasing={erasingId === item?.id}
-          onSelectLine={setSelectedLineId}
-          onMoveLine={moveLine}
-          onDeleteLine={deleteLine}
-          onPick={() => fileRef.current?.click()}
-          onDropFiles={(files) => void importFiles(files)}
-          onRotate={(degrees) => void rotate(degrees)}
-          rotating={rotating}
-        />
-        <LinePanel
-          item={item}
-          name={draft?.id === selectedId ? draft.name : item?.name ?? ''}
-          lines={lines}
-          selectedLineId={selectedLineId}
-          saveState={saveState}
-          erasing={erasingId === item?.id}
-          onRename={rename}
-          onSelectLine={setSelectedLineId}
-          onLineChange={patchLine}
-          onDeleteLine={deleteLine}
-          onAddLine={addLine}
-          onReprepare={() => setDialog('reprepare')}
-          onDeleteItem={() => {
-            setDeleteTargetId(item?.id ?? '')
-            setDialog('delete')
-          }}
-        />
+        {mode === 'matting' ? (
+          <MattingWorkspace
+            item={item}
+            mattingStatus={status?.matting}
+            exportScale={exportScale}
+            exportFormat={exportFormat}
+            onPick={() => fileRef.current?.click()}
+            onDropFiles={(files) => void importFiles(files)}
+            onDownloadModel={(modelId) => void startDownload(modelId === 'ppmattingv2' ? 'ppmattingv2' : 'matting')}
+            onItemUpdated={(updated) => {
+              queryClient.setQueryData<ImageMakerItem[]>(ITEMS_KEY, (current) =>
+                (current ?? []).map((row) => (row.id === updated.id ? updated : row)),
+              )
+            }}
+            onSavedToLibrary={(filename) => {
+              void queryClient.invalidateQueries({ queryKey: ['library'] })
+              toast.success(t('saveToLibraryDone', { filename }))
+            }}
+            onSendToEdit={async (blob, name) => {
+              const file = new File([blob], `${name}.png`, { type: 'image/png' })
+              const created = (await imageMakerApi.createItem(file, name)).data
+              queryClient.setQueryData<ImageMakerItem[]>(ITEMS_KEY, (current) => [
+                created,
+                ...(current ?? []),
+              ])
+              setSelectedId(created.id)
+              setMode('edit')
+              await runPrepare(created.id, false)
+              toast.success(t('mattingSentToEdit'))
+            }}
+          />
+        ) : (
+          <>
+            <EditorStage
+              item={item}
+              lines={lines}
+              selectedLineId={selectedLineId}
+              busyLabel={
+                progress
+                  ? t('progress', { name: progress.name, index: progress.index, total: progress.total })
+                  : busyId
+                    ? t('reprepareBusy')
+                    : erasingId === item?.id
+                      ? t('erasingHint')
+                      : ''
+              }
+              erasing={erasingId === item?.id}
+              onSelectLine={setSelectedLineId}
+              onMoveLine={moveLine}
+              onDeleteLine={deleteLine}
+              onAddEraseBox={addEraseBox}
+              onBrushErase={brushErase}
+              onPick={() => fileRef.current?.click()}
+              onDropFiles={(files) => void importFiles(files)}
+              onRotate={(degrees) => void rotate(degrees)}
+              rotating={rotating}
+            />
+            <LinePanel
+              item={item}
+              name={draft?.id === selectedId ? draft.name : item?.name ?? ''}
+              lines={lines}
+              selectedLineId={selectedLineId}
+              saveState={saveState}
+              erasing={erasingId === item?.id}
+              onRename={rename}
+              onSelectLine={setSelectedLineId}
+              onLineChange={patchLine}
+              onDeleteLine={deleteLine}
+              onAddLine={addLine}
+              onReprepare={() => setDialog('reprepare')}
+              onDeleteItem={() => {
+                setDeleteTargetId(item?.id ?? '')
+                setDialog('delete')
+              }}
+            />
+          </>
+        )}
       </div>
 
       <input
@@ -690,6 +1151,38 @@ export function ImageMakerPage() {
                 downloading: (percent: number) => t('downloadingPercent', { percent }),
               }}
               onDownload={() => void startDownload('inpaint')}
+            />
+            <ModelRow
+              title={t('modelsMatting')}
+              desc={t('modelsMattingDesc')}
+              dir={status?.matting?.dir ?? ''}
+              ready={Boolean(status?.matting?.ready)}
+              bytes={status?.matting?.bytes ?? 0}
+              download={status?.matting?.download ?? idleDownload}
+              labels={{
+                ready: t('modelsReadyState'),
+                missing: t('modelsMissing'),
+                download: t('modelsDownload'),
+                resume: t('modelsResume'),
+                downloading: (percent: number) => t('downloadingPercent', { percent }),
+              }}
+              onDownload={() => void startDownload('matting')}
+            />
+            <ModelRow
+              title={t('modelsMattingPortrait')}
+              desc={t('modelsMattingPortraitDesc')}
+              dir={status?.matting?.dir ?? ''}
+              ready={Boolean(status?.matting?.models?.ppmattingv2?.ready)}
+              bytes={status?.matting?.models?.ppmattingv2?.bytes ?? 0}
+              download={status?.matting?.models?.ppmattingv2?.download ?? idleDownload}
+              labels={{
+                ready: t('modelsReadyState'),
+                missing: t('modelsMissing'),
+                download: t('modelsDownload'),
+                resume: t('modelsResume'),
+                downloading: (percent: number) => t('downloadingPercent', { percent }),
+              }}
+              onDownload={() => void startDownload('ppmattingv2')}
             />
           </div>
           <p className="text-[11px] leading-5 text-ink-faint">{t('modelsNote')}</p>

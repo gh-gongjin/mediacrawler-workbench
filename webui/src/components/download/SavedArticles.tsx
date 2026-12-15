@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, FileText, Loader2, RotateCw, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { Archive, ChevronRight, Download, FileText, Loader2, RotateCw, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -27,8 +28,25 @@ const SHOW_LIMIT = 30
 export function SavedArticles() {
   const { t, i18n } = useTranslation('download')
   const locale = i18n.language
+  const queryClient = useQueryClient()
   const [detail, setDetail] = useState<ContentSavedDetail | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
+
+  const removeMutation = useMutation({
+    mutationFn: async (articleId: string) => {
+      await contentApi.remove(articleId)
+      return articleId
+    },
+    onSuccess: (articleId) => {
+      if (detail?.article_id === articleId) setDetail(null)
+      void queryClient.invalidateQueries({ queryKey: ['contentSavedList'] })
+      void queryClient.invalidateQueries({ queryKey: ['contentRecent'] })
+      void queryClient.invalidateQueries({ queryKey: ['contentSavedTotal'] })
+      toast.success('已删除文章')
+    },
+    onError: (error) =>
+      toast.error('删除失败', { description: getApiErrorMessage(error) }),
+  })
 
   const list = useQuery({
     queryKey: ['contentSavedList'],
@@ -230,7 +248,41 @@ export function SavedArticles() {
               <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
                 <MarkdownContent markdown={detail.markdown} />
               </div>
-              <div className="flex flex-none justify-end border-t border-line px-5 py-2.5">
+              <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-[12px]"
+                    asChild
+                  >
+                    <a href={contentApi.exportUrl(detail.article_id, 'md')} download>
+                      <Download className="h-3.5 w-3.5" />
+                      导出 MD
+                    </a>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-[12px]"
+                    asChild
+                  >
+                    <a href={contentApi.exportUrl(detail.article_id, 'zip')} download>
+                      <Archive className="h-3.5 w-3.5" />
+                      导出 ZIP（含图片）
+                    </a>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 text-[12px] text-bad hover:bg-bad-soft hover:text-bad"
+                    disabled={removeMutation.isPending}
+                    onClick={() => removeMutation.mutate(detail.article_id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除
+                  </Button>
+                </div>
                 <Button
                   size="sm"
                   variant="outline"

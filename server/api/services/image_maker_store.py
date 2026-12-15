@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import os
 import re
@@ -33,22 +34,26 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import paths
 
-from . import image_inpaint, image_maker
+from . import image_inpaint, image_maker, image_matting
 
 DIR_NAME = "image_maker"
+OUTPUT_DIR = paths.DOWNLOADS_DIR / "图片制作"
 MAX_ITEMS = 200
 MAX_LINES = 200
 MAX_PIXELS = 50_000_000
 MAX_TEXT = 200
+MAX_ERASE_CACHE = 6
 DEFAULT_COLOR = "#fbe2a8"
 DEFAULT_WEIGHT = 600
 DEFAULT_FONT = "song"
 FONT_KEYS = ("song", "kai", "xingkai", "lishu", "hei")
+ALIGN_VALUES = ("left", "center", "right")
 PAD = 8
 
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _LINE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+_CUSTOM_FONT_RE = re.compile(r"^font[0-9a-f]{12,24}$")
 _WEIGHTS = (400, 500, 600, 700, 800, 900)
 
 _LOCK = threading.RLock()
@@ -159,6 +164,11 @@ def image_path(item_id: str, stage: str = "base") -> Path:
         raise image_maker.ImageMakerError(404, "图片不存在", "")
     if stage == "source":
         return folder / "source.png"
+    if stage == "matte":
+        matte_file = folder / "matte.png"
+        if not matte_file.is_file():
+            raise image_maker.ImageMakerError(404, "尚未生成抠图结果", "")
+        return matte_file
     base = folder / "base.png"
     return base if base.is_file() else folder / "source.png"
 
@@ -236,8 +246,21 @@ def _clean_line(raw: Dict[str, Any], width: int, height: int) -> Dict[str, Any]:
     if weight not in _WEIGHTS:
         weight = DEFAULT_WEIGHT
     font = str(raw.get("font") or DEFAULT_FONT)
-    if font not in FONT_KEYS:
+    if font not in FONT_KEYS and not _CUSTOM_FONT_RE.match(font):
         font = DEFAULT_FONT
+    try:
+        angle = float(raw.get("angle") or 0.0)
+    except (TypeError, ValueError):
+        angle = 0.0
+    angle = round(max(-180.0, min(180.0, angle)), 1)
+    align = str(raw.get("align") or "center").lower()
+    if align not in ALIGN_VALUES:
+        align = "center"
+    try:
+        letter_spacing = float(raw.get("letter_spacing") or 0.0)
+    except (TypeError, ValueError):
+        letter_spacing = 0.0
+    letter_spacing = round(max(-5.0, min(40.0, letter_spacing)), 1)
     erase = raw.get("erase")
     return {
         "id": line_id,
@@ -250,6 +273,9 @@ def _clean_line(raw: Dict[str, Any], width: int, height: int) -> Dict[str, Any]:
         "color2": _clean_color(raw.get("color2")) or None,
         "weight": weight,
         "vertical": bool(raw.get("vertical")),
+        "angle": angle,
+        "align": align,
+        "letter_spacing": letter_spacing,
         "font": font,
         "stroke": bool(raw.get("stroke")),
         "box": _clean_box(raw.get("box"), width, height),
@@ -352,6 +378,12 @@ def rotate_item(item_id: str, degrees: int) -> Dict[str, Any]:
             if base is not None:
                 base_path.write_bytes(_encode_png(cv2.rotate(base, flag)))
         (folder / "source.png").write_bytes(_encode_png(rotated))
+        shutil.rmtree(folder / ".cache", ignore_errors=True)
+        shutil.rmtree(folder / ".matte_cache", ignore_errors=True)
+        (folder / "matte.png").unlink(missing_ok=True)
+        meta["matted"] = False
+        meta["matte_stamp"] = ""
+        meta["matte_roi"] = None
         meta["lines"] = _clean_lines(
             [_rotate_line(line, width, height, degrees) for line in meta.get("lines") or []],
             new_width,
@@ -392,6 +424,9 @@ def _ocr_lines(result: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "color2": _clean_color(row.get("color2")) or None,
                 "weight": DEFAULT_WEIGHT,
                 "vertical": bool(row.get("vertical")),
+                "angle": float(row.get("angle") or 0.0),
+                "align": "center",
+                "letter_spacing": 0.0,
                 "font": DEFAULT_FONT,
                 "stroke": False,
                 "box": row.get("box") or [],
@@ -423,6 +458,7 @@ def prepare(item_id: str, force: bool = False) -> Dict[str, Any]:
             meta = _read_meta(item_id)
             # 重新识别后旧底图对应的行已经不存在，直接丢掉
             (folder / "base.png").unlink(missing_ok=True)
+            shutil.rmtree(folder / ".cache", ignore_errors=True)
             meta["lines"] = _clean_lines(lines, int(meta.get("width") or 0), int(meta.get("height") or 0))
             meta["prepared"] = True
             meta["erased"] = False
@@ -441,12 +477,29 @@ def _erase_entries(meta: Dict[str, Any]) -> List[Tuple[Any, List[str]]]:
     ]
 
 
+def _erase_cache_key(entries: List[Tuple[Any, List[str]]]) -> str:
+    payload = json.dumps(entries, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _write_erase_cache(folder: Path, key: str, data: bytes) -> None:
+    cache_dir = folder / ".cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / f"{key}.png").write_bytes(data)
+    files = sorted(
+        cache_dir.glob("*.png"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    for stale in files[MAX_ERASE_CACHE:]:
+        stale.unlink(missing_ok=True)
+
+
 def erase_item(item_id: str) -> Dict[str, Any]:
     """按当前标记为替换的文字行重新生成底图。
 
     底图始终从源图重算：把要替换的行框并集交给 LaMa，其它区域一个像素都不动。
-    没有要替换的行就删掉底图回到原图；擦失败时保留上一次的底图并抛出错误，
-    由页面把这行的开关退回去，不留下「以为擦了其实没擦」的状态。
+    同一组擦除框与文字颜色会命中局部缓存，撤销/切换替换开关时无需反复跑 LaMa。
     """
     folder = _item_dir(item_id)
     with _LOCK:
@@ -459,15 +512,21 @@ def erase_item(item_id: str) -> Dict[str, Any]:
                 meta = _read_meta(item_id)
             entries = _erase_entries(meta)
             if entries:
-                if not (image_inpaint.runtime_ready() and image_inpaint.files_ready()):
-                    raise image_maker.ImageMakerError(
-                        409, "擦字模型未下载", "下载擦字模型后才能替换原文字"
-                    )
-                data = (folder / "source.png").read_bytes()
-                boxes = [box for box, _colors in entries]
-                colors = [_colors for _box, _colors in entries]
-                painted = image_inpaint.inpaint(data, boxes, PAD, colors=colors)
-                base_bytes = _b64_png(painted.get("image") or "")
+                cache_key = _erase_cache_key(entries)
+                cached_file = folder / ".cache" / f"{cache_key}.png"
+                if cached_file.is_file():
+                    base_bytes = cached_file.read_bytes()
+                else:
+                    if not (image_inpaint.runtime_ready() and image_inpaint.files_ready()):
+                        raise image_maker.ImageMakerError(
+                            409, "擦字模型未下载", "下载擦字模型后才能替换原文字"
+                        )
+                    data = (folder / "source.png").read_bytes()
+                    boxes = [box for box, _colors in entries]
+                    colors = [_colors for _box, _colors in entries]
+                    painted = image_inpaint.inpaint(data, boxes, PAD, colors=colors)
+                    base_bytes = _b64_png(painted.get("image") or "")
+                    _write_erase_cache(folder, cache_key, base_bytes)
 
     with _LOCK:
         meta = _read_meta(item_id)
@@ -479,3 +538,131 @@ def erase_item(item_id: str) -> Dict[str, Any]:
         meta["updated_at"] = _now()
         meta["image_stamp"] = meta["updated_at"]
         return _write_meta(meta)
+
+
+def brush_erase_item(item_id: str, mask_bytes: bytes) -> Dict[str, Any]:
+    """按用户涂抹的灰度掩码擦除底图上的水印、Logo 或杂物，保留原图 source.png。"""
+    folder = _item_dir(item_id)
+    with _PREPARE_LOCK:
+        with _LOCK:
+            _read_meta(item_id)
+        base_path = folder / "base.png"
+        target_bytes = base_path.read_bytes() if base_path.is_file() else (folder / "source.png").read_bytes()
+        out_bytes = image_inpaint.inpaint_mask(target_bytes, mask_bytes)
+        base_path.write_bytes(out_bytes)
+
+    with _LOCK:
+        meta = _read_meta(item_id)
+        meta["erased"] = True
+        meta["updated_at"] = _now()
+        meta["image_stamp"] = meta["updated_at"]
+        return _write_meta(meta)
+
+
+def _matte_cache_key(roi_norm: Optional[Tuple[int, int, int, int]], model: str = "birefnet") -> str:
+    payload = json.dumps({"model": model, "roi": list(roi_norm) if roi_norm else "full"}, sort_keys=True)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def matte_item(
+    item_id: str,
+    *,
+    model: str = "birefnet",
+    roi: Optional[List[float]] = None,
+    decontaminate: bool = True,
+    feather: float = 0.0,
+    erode: float = 0.0,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """执行或调参更新工作项的 AI 抠图结果。
+
+    原始 Alpha 遮罩按模型与 ROI 缓存在 ``.matte_cache/`` 下；当用户调整「去白边」或
+    「边缘羽化」时直接从缓存合成 RGBA PNG，无需重新跑 ONNX 推理。
+    """
+    import cv2
+    import numpy as np
+
+    model_key = image_matting.normalize_model(model)
+    folder = _item_dir(item_id)
+    with _LOCK:
+        meta = _read_meta(item_id)
+        width = int(meta.get("width") or 0)
+        height = int(meta.get("height") or 0)
+
+    roi_norm = image_matting._normalize_roi(roi, width, height)
+    cache_key = _matte_cache_key(roi_norm, model=model_key)
+    cache_dir = folder / ".matte_cache"
+    alpha_cache = cache_dir / f"{cache_key}.png"
+
+    with _PREPARE_LOCK:
+        source_bytes = (folder / "source.png").read_bytes()
+        if not force and alpha_cache.is_file():
+            img = image_matting._decode(source_bytes)
+            alpha_u8 = cv2.imread(str(alpha_cache), cv2.IMREAD_GRAYSCALE)
+            if alpha_u8 is not None and alpha_u8.shape[:2] == img.shape[:2]:
+                alpha = alpha_u8.astype(np.float32) / 255.0
+            else:
+                img, alpha = image_matting.predict_alpha(source_bytes, roi=roi, model=model_key)
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                ok, abuf = cv2.imencode(".png", np.clip((alpha * 255.0).round(), 0, 255).astype(np.uint8))
+                if ok:
+                    alpha_cache.write_bytes(abuf.tobytes())
+        else:
+            img, alpha = image_matting.predict_alpha(source_bytes, roi=roi, model=model_key)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            ok, abuf = cv2.imencode(".png", np.clip((alpha * 255.0).round(), 0, 255).astype(np.uint8))
+            if ok:
+                alpha_cache.write_bytes(abuf.tobytes())
+
+        rgba_bytes = image_matting.compose_rgba(
+            img, alpha, decontaminate=decontaminate, feather=feather, erode=erode
+        )
+
+    with _LOCK:
+        meta = _read_meta(item_id)
+        (folder / "matte.png").write_bytes(rgba_bytes)
+        stamp = _now()
+        meta["matted"] = True
+        meta["matte_stamp"] = stamp
+        meta["matte_model"] = model_key
+        meta["matte_roi"] = list(roi_norm) if roi_norm else None
+        meta["updated_at"] = stamp
+        return _write_meta(meta)
+
+
+def save_output(
+    item_id: str,
+    data: bytes,
+    fmt: str = "png",
+    name: str = "",
+) -> Dict[str, Any]:
+    """把导出的成品图写入下载目录并登记进下载库，打通素材闭环。"""
+    import cv2
+
+    from .link_download import link_download_manager
+
+    with _LOCK:
+        meta = _read_meta(item_id)
+    img, _, _ = _decode_image(data)
+    ext = "jpg" if str(fmt or "").lower() in ("jpg", "jpeg") else "png"
+    base_name = re.sub(r'[\\/:*?"<>|]+', "_", (name or meta.get("name") or "未命名图片")).strip(" ._") or "未命名图片"
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = OUTPUT_DIR / f"{base_name}-制作-{uuid.uuid4().hex[:6]}.{ext}"
+    if ext == "jpg":
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 94])
+    else:
+        ok, buf = cv2.imencode(".png", img)
+    if not ok:
+        raise image_maker.ImageMakerError(500, "成品图片编码失败", "")
+    out_path.write_bytes(buf.tobytes())
+    job = link_download_manager.register_watermark_output(
+        "",
+        out_path,
+        "web",
+        title=base_name,
+    )
+    return {
+        "job_id": job.id if job else "",
+        "filename": out_path.name,
+        "path": str(out_path),
+    }

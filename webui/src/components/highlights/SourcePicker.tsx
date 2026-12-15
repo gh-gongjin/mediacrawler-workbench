@@ -35,6 +35,10 @@ interface Props {
   checked: Set<string>
   /** 只有合集才允许跨素材；切片点行就是切素材 */
   multiEnabled: boolean
+  /** 批量一键排队模式下，未分析过的素材也允许勾选 */
+  allowUnanalyzedCheck?: boolean
+  onToggleMulti?: () => void
+  onCheckSeason?: (ids: string[]) => void
   search: string
   only: SourceFilter
   analyzedCount: number
@@ -64,15 +68,25 @@ interface RowProps {
   active: boolean
   on: boolean
   multiEnabled: boolean
+  allowUnanalyzedCheck?: boolean
   onSelect: (materialId: string) => void
   onCheck: (materialId: string) => void
   onPreview?: (item: HighlightSourceItem) => void
 }
 
-function SourceRow({ item, active, on, multiEnabled, onSelect, onCheck, onPreview }: RowProps) {
+function SourceRow({
+  item,
+  active,
+  on,
+  multiEnabled,
+  allowUnanalyzedCheck,
+  onSelect,
+  onCheck,
+  onPreview,
+}: RowProps) {
   const { t } = useTranslation('highlights')
-  // 未分析的素材没有候选段，勾进合集只会得到一个 404，直接禁掉更诚实
-  const canCheck = item.analyzed
+  // 未分析的素材没有候选段，勾进合集只会得到一个 404，但批量一键排队允许未分析素材
+  const canCheck = Boolean(allowUnanalyzedCheck) || item.analyzed
   return (
     <div
       role="button"
@@ -189,6 +203,9 @@ export function SourcePicker({
   activeId,
   checked,
   multiEnabled,
+  allowUnanalyzedCheck,
+  onToggleMulti,
+  onCheckSeason,
   search,
   only,
   analyzedCount,
@@ -261,8 +278,22 @@ export function SourcePicker({
     if (entry.items.length === 0) {
       return <p className="py-2 pl-2 text-[11px] text-ink-faint">{t('sources.seasonEmpty')}</p>
     }
+    const seasonIds = entry.items.map((item) => item.material_id)
+    const allChecked =
+      seasonIds.length > 0 && seasonIds.every((id) => checked.has(id))
     return (
       <div className="flex flex-col gap-0.5">
+        {multiEnabled && onCheckSeason && seasonIds.length > 0 && (
+          <div className="mb-0.5 flex items-center justify-end pr-1">
+            <button
+              type="button"
+              onClick={() => onCheckSeason(seasonIds)}
+              className="rounded border border-line bg-app-surface px-1.5 py-[1px] text-[10.5px] text-ink-secondary hover:border-line-strong"
+            >
+              {allChecked ? t('sources.uncheckSeason') : t('sources.checkSeason', { count: seasonIds.length })}
+            </button>
+          </div>
+        )}
         {entry.items.map((item) => (
           <SourceRow
             key={item.material_id}
@@ -270,6 +301,7 @@ export function SourcePicker({
             active={item.material_id === activeId}
             on={multiEnabled && checked.has(item.material_id)}
             multiEnabled={multiEnabled}
+            allowUnanalyzedCheck={allowUnanalyzedCheck}
             onSelect={onSelect}
             onCheck={onCheck}
             onPreview={onPreview}
@@ -286,15 +318,32 @@ export function SourcePicker({
     <section className="flex min-h-[360px] flex-col overflow-hidden rounded-xl border border-line bg-app-surface shadow-card xl:min-h-0">
       <div className="flex flex-none items-center justify-between gap-2 border-b border-line px-3.5 py-3">
         <h2 className="text-[13px] font-semibold text-ink">{t('sources.title')}</h2>
-        {onGoLibrary && (
-          <button
-            type="button"
-            onClick={onGoLibrary}
-            className="text-[11.5px] text-info hover:underline"
-          >
-            {t('sources.toLibrary')}
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {onToggleMulti && (
+            <button
+              type="button"
+              onClick={onToggleMulti}
+              aria-pressed={multiEnabled}
+              className={cn(
+                'rounded-md border px-2 py-0.5 text-[11px] transition-colors',
+                multiEnabled
+                  ? 'border-ink bg-ink text-app-surface'
+                  : 'border-line bg-app-surface text-ink-secondary hover:border-line-strong',
+              )}
+            >
+              {multiEnabled ? t('sources.batchDone') : t('sources.batchSelect')}
+            </button>
+          )}
+          {onGoLibrary && (
+            <button
+              type="button"
+              onClick={onGoLibrary}
+              className="text-[11.5px] text-info hover:underline"
+            >
+              {t('sources.toLibrary')}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex-none px-3 pt-2.5">
@@ -535,6 +584,7 @@ export function SourcePicker({
               active={item.material_id === activeId}
               on={multiEnabled && checked.has(item.material_id)}
               multiEnabled={multiEnabled}
+              allowUnanalyzedCheck={allowUnanalyzedCheck}
               onSelect={onSelect}
               onCheck={onCheck}
               onPreview={onPreview}

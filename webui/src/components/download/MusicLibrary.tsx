@@ -263,6 +263,26 @@ export function MusicLibrary({ onGoMusic }: MusicLibraryProps) {
     )
   }, [flatTracks, selecting])
 
+  const embedMutation = useMutation({
+    mutationFn: async (tracks: MusicLibraryTrack[]) =>
+      (await musicApi.embedTracks(tracks.map((t) => t.path))).data,
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['musicLibrary'] })
+      toast.success(`元数据补嵌完成：更新 ${res.updated} 首，跳过 ${res.skipped} 首`)
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err)),
+  })
+
+  const transcodeMutation = useMutation({
+    mutationFn: async (tracks: MusicLibraryTrack[]) =>
+      (await musicApi.transcodeTracks(tracks.map((t) => t.path), 'mp3', '320k')).data,
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['musicLibrary'] })
+      toast.success(`转码完成：生成 ${res.converted} 首，跳过 ${res.skipped} 首`)
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err)),
+  })
+
   const deleteMutation = useMutation({
     mutationFn: async (tracks: MusicLibraryTrack[]) => {
       // 正在播放的成品被 <audio> 占着，Windows 会拒绝删除：先停播，稍等句柄释放
@@ -701,6 +721,26 @@ export function MusicLibrary({ onGoMusic }: MusicLibraryProps) {
               <span className="num text-[11px] text-ink-faint">
                 {t('music.selected', { count: pickedTracks.length })}
               </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2.5 text-[11.5px]"
+                disabled={pickedTracks.length === 0 || embedMutation.isPending}
+                onClick={() => embedMutation.mutate(pickedTracks)}
+              >
+                {embedMutation.isPending ? '补嵌中…' : '补嵌元数据'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2.5 text-[11.5px]"
+                disabled={pickedTracks.length === 0 || transcodeMutation.isPending}
+                onClick={() => transcodeMutation.mutate(pickedTracks)}
+              >
+                {transcodeMutation.isPending ? '转码中…' : '转为 MP3'}
+              </Button>
               <Button
                 type="button"
                 variant="destructive"

@@ -1,0 +1,26 @@
+{
+ "name": "活力女声 · 种草",
+ "prompt_text": "姐妹们快看过来，今天分享的这个实用好物真的太省心了，上手简单而且效率直接翻倍！",
+ "duration": 7.27,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "女声",
+  "口播",
+  "活力"
+ ],
+ "default_speed": 1.1,
+ "default_instruct": "开心兴奋",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 7.27,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.6,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.162,
+  "snr_db": 39.3,
+  "issues": []
+ }
+}

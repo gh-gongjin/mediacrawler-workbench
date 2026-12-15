@@ -736,6 +736,28 @@ export function MusicPage() {
     }
   }
 
+  const retryItem = async (job: MusicJob) => {
+    try {
+      const { data: updated } = await musicApi.retryJob(job.id)
+      setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+    } catch (error) {
+      toast.error(getApiErrorMessage(error))
+    }
+  }
+
+  const retryAllFailed = async () => {
+    try {
+      const { data } = await musicApi.retryFailedJobs()
+      const byId = new Map(data.jobs.map((j) => [j.id, j]))
+      setJobs((prev) => prev.map((item) => byId.get(item.id) ?? item))
+      if (data.jobs.length > 0) {
+        toast.success(`已重新加入队列 ${data.jobs.length} 首`)
+      }
+    } catch (error) {
+      toast.error(getApiErrorMessage(error))
+    }
+  }
+
   const startLogin = async (target: MusicPlatformId) => {
     setLoginTarget(target)
     setLoginBusy(true)
@@ -1549,7 +1571,18 @@ export function MusicPage() {
                     </span>
                   )}
                 </div>
-                <ListMusic className="h-3.5 w-3.5 text-ink-faint" />
+                <div className="flex items-center gap-1.5">
+                  {failedJobs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void retryAllFailed()}
+                      className="rounded px-1.5 py-0.5 text-[10.5px] text-ink-muted transition-colors hover:bg-app-surface-3 hover:text-ink"
+                    >
+                      重试全部
+                    </button>
+                  )}
+                  <ListMusic className="h-3.5 w-3.5 text-ink-faint" />
+                </div>
               </div>
               {activeJobs.length + failedJobs.length === 0 ? (
                 <div className="flex flex-col items-center gap-1 px-5 py-6 text-center">
@@ -1619,6 +1652,17 @@ export function MusicPage() {
                           <span className="num shrink-0 text-[10px] text-ink-faint">
                             {formatSize(job.size)}
                           </span>
+                          {failed && (
+                            <button
+                              type="button"
+                              onClick={() => void retryItem(job)}
+                              aria-label={t('queue.retry')}
+                              title={t('queue.retry')}
+                              className="rounded p-0.5 text-ink-muted transition-colors hover:bg-app-surface-3 hover:text-ink"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void (failed ? removeItem(job) : cancelItem(job))}

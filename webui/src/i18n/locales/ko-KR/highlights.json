@@ -41,7 +41,11 @@
     "seasonLoading": "이 시즌을 불러오는 중…",
     "seasonFailed": "이 시즌을 불러오지 못했습니다. 눌러서 다시 시도",
     "seasonEmpty": "이 시즌에 사용할 수 있는 영상 파일이 없습니다",
-    "looseHint": "{{count}}개의 단편 작품이 시리즈에 속하지 않습니다. 「전체 소재」에서 확인하세요."
+    "looseHint": "{{count}}개의 단편 작품이 시리즈에 속하지 않습니다. 「전체 소재」에서 확인하세요.",
+    "batchSelect": "일괄 선택",
+    "batchDone": "선택 완료",
+    "checkSeason": "시즌 전체 선택 ({{count}})",
+    "uncheckSeason": "선택 해제"
   },
   "auto": {
     "title": "원클릭 내보내기",
@@ -103,7 +107,7 @@
       "swapTitle": "다른 구간",
       "swapEmpty": "이 소재에 다른 후보 구간이 없습니다",
       "drop": "제외",
-      "trim": "자르기",
+      "trim": "길이",
       "undo": "수정 취소",
       "regenerate": "수정대로 다시 내보내기",
       "regenerating": "다시 내보내는 중",
@@ -116,7 +120,16 @@
       "bundleOnDemand": "패키지를 내려받을 때 제목·설명·태그를 생성합니다",
       "delete": "기록 삭제",
       "confirmDelete": "완성 파일도 함께 삭제됩니다. 계속할까요?",
-      "cancel": "유지"
+      "cancel": "유지",
+      "trimStart": "시작",
+      "previewSource": "원본 구간 미리보기",
+      "replayClip": "다시 재생",
+      "heatmap": "전체 하이라이트 분포",
+      "heatmapHint": "진한색=선택됨 · 컬러=후보(클릭하여 추가/미리보기)",
+      "heatmapPicked": "선택됨 · 클릭하여 미리보기",
+      "heatmapAdd": "클릭하여 추가",
+      "safeGuide": "안전영역 가이드",
+      "sendToCompose": "비디오 생성으로 보내기"
     },
     "bundle": {
       "title": "게시 소재",
@@ -124,7 +137,14 @@
       "desc": "설명",
       "tags": "태그",
       "copy": "복사",
-      "perClip": "클립마다 한 세트씩, 게시로 불러올 때 해당 클립의 문구를 사용합니다"
+      "perClip": "클립마다 한 세트씩, 게시로 불러올 때 해당 클립의 문구를 사용합니다",
+      "edit": "문구 편집",
+      "save": "저장",
+      "saved": "게시 문구가 저장되었습니다",
+      "saveFailed": "문구 저장 실패",
+      "polish": "AI 다듬기",
+      "polished": "AI 문구 다듬기 완료",
+      "polishFailed": "AI 다듬기 실패"
     },
     "legacy": {
       "title": "이전 완성본",
@@ -139,7 +159,34 @@
       "viewAll": "전체 소재의 이전 완성본 보기 ({{count}}개)",
       "backToSource": "현재 소재만 보기",
       "delete": "삭제"
-    }
+    },
+    "enqueue": "대기열 추가",
+    "startBatch": "일괄 대기열 ({{count}})",
+    "batchStarted": "{{count}}개 소재를 대기열에 추가했습니다",
+    "subStyle": "자막 스타일",
+    "subStyleClassic": "클래식 흰색",
+    "subStyleBoldYellow": "강조 노란색",
+    "subStyleBoxed": "어두운 박스",
+    "subStyleSafeTop": "안전영역 상단",
+    "preset": "콘텐츠 유형",
+    "presetGeneral": "균형(기본)",
+    "presetTalk": "토크/지식",
+    "presetDrama": "드라마/스토리",
+    "presetAction": "액션/하이라이트",
+    "recordsScopeSource": "현재 영상 ({{count}})",
+    "recordsScopeAll": "전체 ({{count}})",
+    "recordsEmptyForSource": "선택한 영상의 내보내기 기록이 아직 없습니다. 위 버튼으로 시작하세요.",
+    "viewAllRecords": "전체 기록 보기 ({{count}}개)",
+    "allRecords": "전체 기록",
+    "allRecordsActive": "{{count}}개 진행 중",
+    "allRecordsTitle": "전체 내보내기 기록",
+    "allRecordsSearch": "영상 제목으로 검색",
+    "allRecordsFilterAll": "전체",
+    "allRecordsFilterActive": "진행 중",
+    "allRecordsFilterCompleted": "완료",
+    "allRecordsFilterFailed": "실패/취소",
+    "allRecordsLocate": "이 영상으로 이동",
+    "allRecordsEmptyFiltered": "조건에 맞는 기록이 없습니다"
   },
   "candidates": {
     "title": "후보 구간",

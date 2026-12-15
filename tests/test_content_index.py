@@ -83,3 +83,57 @@ def test_targeted_media_scan_only_reads_requested_notes(monkeypatch, tmp_path):
     assert entries[("dy", "9")]["cover"]["path"] == "dy/media/9/cover.jpeg"
     assert entries[("dy", "9")]["video"]["path"] == "dy/media/9/video.mp4"
     assert ("dy", "missing") not in entries
+
+
+def test_sync_from_disk_is_incremental_and_direct_queries_skip_full_scan(monkeypatch, tmp_path):
+    data_dir = tmp_path / "data"
+    jsonl_dir = data_dir / "douyin" / "jsonl"
+    jsonl_dir.mkdir(parents=True)
+    file_a = jsonl_dir / "creator_contents_a.jsonl"
+    file_b = jsonl_dir / "creator_contents_b.jsonl"
+    file_a.write_text(
+        '{"aweme_id":"101","title":"旧作品","creator_hash":"hash_a","create_time":1700000100}\n',
+        encoding="utf-8",
+    )
+    file_b.write_text(
+        '{"aweme_id":"102","title":"新作品","creator_hash":"hash_a","create_time":1700000200}\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(paths, "RUNTIME_DIR", tmp_path / ".runtime")
+    monkeypatch.setattr(data_router, "DATA_DIR", data_dir)
+    data_router._invalidate_caches()
+    content_index.reset_cache()
+
+    parsed_files: list[str] = []
+    orig_cached_items = data_router._cached_items
+
+    def spy_cached_items(file_path):
+        parsed_files.append(file_path.name)
+        return orig_cached_items(file_path)
+
+    monkeypatch.setattr(data_router, "_cached_items", spy_cached_items)
+
+    # 首次同步会解析 creator_contents_a.jsonl 与 creator_contents_b.jsonl
+    assert content_index.get_collected_note_ids("dy", {"hash_a"}) == {"101", "102"}
+    assert sorted(parsed_files) == ["creator_contents_a.jsonl", "creator_contents_b.jsonl"]
+
+    # 未变动时再次查询：0 文件解析
+    parsed_files.clear()
+    boundary = content_index.get_latest_creator_boundary("dy", "hash_a")
+    assert boundary == {"creator_boundary": 1700000200, "creator_boundary_id": "102"}
+    assert parsed_files == []
+
+    # 删除 creator_contents_a.jsonl、更新 creator_contents_b.jsonl：只重新解析 b，并清理 a 的旧记录
+    file_a.unlink()
+    file_b.write_text(
+        '{"aweme_id":"102","title":"新作品","creator_hash":"hash_a","create_time":1700000200}\n'
+        '{"aweme_id":"103","title":"最新作品","creator_hash":"hash_a","create_time":1700000300}\n',
+        encoding="utf-8",
+    )
+    assert content_index.get_collected_note_ids("dy", {"hash_a"}) == {"102", "103"}
+    assert parsed_files == ["creator_contents_b.jsonl"]
+    assert content_index.get_latest_creator_boundary("dy", "hash_a") == {
+        "creator_boundary": 1700000300,
+        "creator_boundary_id": "103",
+    }

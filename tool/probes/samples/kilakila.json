@@ -1,0 +1,24 @@
+{
+  "platform": "kilakila",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "pull.live.hongrenshuo.com.cn/hrs/<本场 id>.flv|.m3u8（auth_key 签名，30 天）",
+  "resolution": {
+    "entry": "pcLive/timeline 热门时间线找在播主播 → Tg/personalH5 拿本场 roomIdStr → LiveRoom/getRoomInfo?roomId=<本场 id>",
+    "fields": ["data.body.b.data[].dataType", "data.body.b.data[].roomResq.uid", "data.body.b.data[].roomResq.status", "data.userResp.nickname", "data.liveCard.roomIdStr", "data.liveCard.status", "b.flvPlayUrl", "b.hlsPlayUrl"],
+    "join_rule": "liveCard 只有 roomSourceType/recommendSource 两个路由字段即没在播；status 4 在播、10 已结束、其它 unknown；线路必须 https + pull 主机 + /hrs/<本场 id>.<后缀> 且带 auth_key，推流地址一律不收",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 10,
+    "play_lines": 2,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

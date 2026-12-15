@@ -42,6 +42,8 @@ from media_downloader.ffmpeg import encoder_args, ffmpeg_path, ffprobe_path, vid
 from tools import utils
 
 from ..schemas.video_compose import (
+    VideoComposeBgm,
+    VideoComposeBgmUpload,
     VideoComposeClip,
     VideoComposeClipItem,
     VideoComposeClipListResponse,
@@ -115,6 +117,9 @@ _CN_UNITS = {"十": 10, "百": 100, "千": 1000}
 # 水印图片走 raw-body 上传，限 5 MB / 4096 px 边，避免把超大图塞进 ffmpeg
 MAX_WATERMARK_BYTES = 5 * 1024 * 1024
 MAX_WATERMARK_SIDE = 4096
+MAX_BGM_BYTES = 50 * 1024 * 1024
+MAX_CLIP_IMAGE_BYTES = 24 * 1024 * 1024
+_BGM_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma"}
 # 水印字体：黑/宋/楷随包分发开源字体（OFL 子集），行楷/隶书读本机系统字体
 _WATERMARK_FONT_ROOT = Path(__file__).resolve().parents[1] / "assets" / "watermark_fonts"
 _WATERMARK_BUNDLED_FONTS = {
@@ -520,8 +525,31 @@ def _watermark_xy(
     return max(0, x), max(0, y)
 
 
+def _quality_encoder_args(quality: str = "standard") -> List[str]:
+    args = list(encoder_args(video_encoder()))
+    q = quality if quality in ("fast", "high") else "standard"
+    if q == "standard":
+        return args
+    if "libx264" in args:
+        out: List[str] = []
+        skip = False
+        for item in args:
+            if skip:
+                skip = False
+                continue
+            if item in ("-preset", "-crf"):
+                skip = True
+                continue
+            out.append(item)
+        out += ["-preset", "veryfast" if q == "fast" else "slow", "-crf", "25" if q == "fast" else "17"]
+        return out
+    return args
+
+
 def _clip_span(clip: Dict[str, Any]) -> float:
-    return max(0.05, float(clip["end"]) - float(clip["start"]))
+    raw = max(0.05, float(clip["end"]) - float(clip["start"]))
+    speed = max(0.5, min(2.0, float(clip.get("speed") or 1.0)))
+    return max(0.05, raw / speed)
 
 
 def _group_duration(group: List[Dict[str, Any]], cell_order: str = "together") -> float:
@@ -709,6 +737,12 @@ class VideoComposeManager:
             watermark=VideoComposeWatermark(**(task.get("watermark") or {}))
             if task.get("watermark")
             else None,
+            bgm=VideoComposeBgm(**(task.get("bgm") or {}))
+            if task.get("bgm")
+            else None,
+            transition=task.get("transition") if task.get("transition") in ("fade", "dissolve") else "none",
+            transition_duration=float(task.get("transition_duration") or 0.5),
+            quality=task.get("quality") if task.get("quality") in ("fast", "high") else "standard",
             plan=VideoComposePlan(**plan) if isinstance(plan, dict) else VideoComposePlan(),
             created_at=task.get("created_at") or _now(),
             finished_at=task.get("finished_at"),
@@ -1360,6 +1394,174 @@ class VideoComposeManager:
 
     # ------------------------------------------------------------------ 水印
 
+    def _bgm_dir(self) -> Path:
+        return paths.RUNTIME_DIR / "video_compose_bgm"
+
+    def bgm_audio_file(self, audio_id: str) -> Path:
+        clean = re.sub(r"[^0-9a-f]", "", str(audio_id or "").lower())
+        if len(clean) != 16:
+            raise VideoComposeError("背景音乐不存在", status_code=404)
+        folder = self._bgm_dir()
+        if folder.is_dir():
+            for ext in _BGM_EXTENSIONS:
+                candidate = folder / f"{clean}{ext}"
+                if candidate.is_file():
+                    return candidate
+        raise VideoComposeError("背景音乐文件已失效，请重新上传", status_code=404)
+
+    def save_bgm_audio(self, data: bytes, filename: str = "bgm") -> VideoComposeBgmUpload:
+        if not data:
+            raise VideoComposeError("请先选择背景音乐文件")
+        if len(data) > MAX_BGM_BYTES:
+            raise VideoComposeError("背景音乐不能超过 50 MB")
+        ext = Path(str(filename or "")).suffix.lower()
+        if ext not in _BGM_EXTENSIONS:
+            ext = ".mp3"
+        audio_id = hashlib.sha256(data).hexdigest()[:16]
+        folder = self._bgm_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{audio_id}{ext}"
+        if not target.is_file():
+            target.write_bytes(data)
+        duration = 0.0
+        if ffprobe_path():
+            try:
+                info = self._probe(target)
+                duration = float(info.get("duration") or 0.0)
+                if not info.get("has_audio") or duration <= 0:
+                    target.unlink(missing_ok=True)
+                    raise VideoComposeError("未检测到有效音轨，请更换音频文件")
+            except VideoComposeError:
+                raise
+            except Exception:
+                pass
+        display_name = Path(str(filename or "bgm")).stem or "bgm"
+        return VideoComposeBgmUpload(id=audio_id, name=display_name[:120], duration=round(duration, 2))
+
+    async def _mix_bgm(
+        self, task: Dict[str, Any], source: Path, output: Path, bgm: VideoComposeBgm
+    ) -> None:
+        ffmpeg = ffmpeg_path()
+        if not ffmpeg:
+            raise VideoComposeError("缺少音视频处理组件，无法混入背景音乐", status_code=500)
+        bgm_path = self.bgm_audio_file(bgm.audio_id)
+        info = self._probe(source)
+        duration = max(0.1, float(info.get("duration") or task.get("duration") or 1.0))
+        has_orig = bool(info.get("has_audio"))
+        cmd: List[str] = [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-i",
+            str(source),
+        ]
+        if bgm.loop:
+            cmd += ["-stream_loop", "-1"]
+        cmd += ["-i", str(bgm_path)]
+
+        bgm_chain = f"[1:a]atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,volume={bgm.volume:.2f}"
+        if bgm.fade_out > 0.05 and duration > bgm.fade_out + 0.1:
+            start_fade = max(0.0, duration - bgm.fade_out)
+            bgm_chain += f",afade=t=out:st={start_fade:.3f}:d={bgm.fade_out:.3f}"
+        if has_orig:
+            fc = (
+                f"[0:a]volume={bgm.orig_volume:.2f}[a0];"
+                f"{bgm_chain}[a1];"
+                f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
+            )
+        else:
+            fc = f"{bgm_chain}[aout]"
+        cmd += [
+            "-filter_complex",
+            fc,
+            "-map",
+            "0:v:0",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            AUDIO_BITRATE,
+            "-ar",
+            str(AUDIO_SAMPLE_RATE),
+            "-ac",
+            str(AUDIO_CHANNELS),
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            "-progress",
+            "pipe:1",
+            "-nostats",
+            str(output),
+        ]
+        await self._run_ffmpeg(task, cmd, duration, lambda _s, _e: None)
+
+    def _clip_images_dir(self) -> Path:
+        return paths.RUNTIME_DIR / "video_compose_clip_images"
+
+    def clip_image_file(self, image_id: str) -> Path:
+        clean = re.sub(r"[^0-9a-f]", "", str(image_id or "").lower())
+        if len(clean) != 16:
+            raise VideoComposeError("图片片段不存在", status_code=404)
+        path = self._clip_images_dir() / f"{clean}.png"
+        if not path.is_file():
+            raise VideoComposeError("图片片段已失效，请重新上传", status_code=404)
+        return path
+
+    def save_clip_image(self, data: bytes, filename: str = "image") -> VideoComposeClipItem:
+        from PIL import Image, ImageOps
+
+        if not data:
+            raise VideoComposeError("请先选择图片文件")
+        if len(data) > MAX_CLIP_IMAGE_BYTES:
+            raise VideoComposeError("图片文件不能超过 24 MB")
+        try:
+            with Image.open(io.BytesIO(data)) as raw:
+                img = ImageOps.exif_transpose(raw)
+                if img.mode != "RGBA":
+                    img = img.convert("RGBA")
+                w, h = img.size
+                if max(w, h) > MAX_WATERMARK_SIDE:
+                    img.thumbnail((MAX_WATERMARK_SIDE, MAX_WATERMARK_SIDE), Image.Resampling.LANCZOS)
+                    w, h = img.size
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                png_bytes = buf.getvalue()
+        except Exception as exc:
+            raise VideoComposeError("无法识别的图片格式", str(exc)) from exc
+
+        image_id = hashlib.sha256(png_bytes).hexdigest()[:16]
+        folder = self._clip_images_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{image_id}.png"
+        if not target.is_file():
+            target.write_bytes(png_bytes)
+        title = Path(str(filename or "图片")).stem[:120] or "图片"
+        url = f"/api/video-compose/clip-images/{image_id}"
+        return VideoComposeClipItem(
+            id=image_id,
+            kind="image",
+            title=title,
+            source="local",
+            platform_label="图片",
+            local_path="",
+            local_dir="",
+            duration=3.0,
+            width=w,
+            height=h,
+            fps=30.0,
+            size=len(png_bytes),
+            has_audio=False,
+            cover=url,
+            preview_url=url,
+            thumb_url=url,
+        )
+
     def _watermarks_dir(self) -> Path:
         return _runtime_dir() / "video_compose_watermarks"
 
@@ -1739,6 +1941,10 @@ class VideoComposeManager:
         output_dir: Optional[str] = None,
         groups: Optional[List[Dict[str, Any]]] = None,
         watermark: Optional[Dict[str, Any]] = None,
+        bgm: Optional[Dict[str, Any]] = None,
+        transition: str = "none",
+        transition_duration: float = 0.5,
+        quality: str = "standard",
     ) -> VideoComposeTask:
         if not ffmpeg_path():
             raise VideoComposeError("缺少音视频处理组件，无法合成视频", status_code=500)
@@ -1762,6 +1968,15 @@ class VideoComposeManager:
                     ):
                         raise VideoComposeError("所选字体不存在，请重新选择")
                 watermark_spec = candidate
+        bgm_spec: Optional[VideoComposeBgm] = None
+        if bgm:
+            try:
+                candidate_bgm = VideoComposeBgm(**bgm)
+            except (TypeError, ValueError) as exc:
+                raise VideoComposeError("背景音乐设置不合法") from exc
+            if candidate_bgm.active():
+                self.bgm_audio_file(candidate_bgm.audio_id)
+                bgm_spec = candidate_bgm
         if len(clips) > MAX_CLIPS:
             raise VideoComposeError(f"一次最多合成 {MAX_CLIPS} 段视频")
         if layout not in LAYOUT_SPECS:
@@ -1806,6 +2021,39 @@ class VideoComposeManager:
         prepared: List[Dict[str, Any]] = []
         total = 0.0
         for clip in clips:
+            if clip.kind == "image":
+                path = self.clip_image_file(clip.ref)
+                from PIL import Image
+
+                with Image.open(path) as im:
+                    iw, ih = im.size
+                span = max(0.5, min(30.0, float(clip.duration or 3.0)))
+                title = path.stem
+                prepared.append(
+                    {
+                        "kind": "image",
+                        "ref": clip.ref,
+                        "title": title,
+                        "source": "local",
+                        "path": str(path),
+                        "start": 0.0,
+                        "end": round(span, 3),
+                        "duration": round(span, 3),
+                        "ken_burns": bool(getattr(clip, "ken_burns", False)),
+                        "speed": 1.0,
+                        "volume": 0.0,
+                        "rotate": int(getattr(clip, "rotate", 0) or 0),
+                        "info": {
+                            "width": iw,
+                            "height": ih,
+                            "duration": span,
+                            "fps": 30.0,
+                            "has_audio": False,
+                        },
+                    }
+                )
+                total += span
+                continue
             path, title, source = (
                 self._resolve_material(clip.ref, material_index)
                 if clip.kind == "material"
@@ -1820,6 +2068,11 @@ class VideoComposeManager:
             end = min(duration, end)
             if end - start < 0.05:
                 raise VideoComposeError(f"「{title}」的裁切区间不合法")
+            speed = max(0.5, min(2.0, float(getattr(clip, "speed", 1.0) or 1.0)))
+            volume = max(0.0, min(2.0, float(getattr(clip, "volume", 1.0) if getattr(clip, "volume", None) is not None else 1.0)))
+            rotate = int(getattr(clip, "rotate", 0) or 0)
+            if rotate not in (0, 90, 180, 270):
+                rotate = 0
             prepared.append(
                 {
                     "kind": clip.kind,
@@ -1829,11 +2082,14 @@ class VideoComposeManager:
                     "path": str(path),
                     "start": round(start, 3),
                     "end": round(end, 3),
+                    "speed": round(speed, 2),
+                    "volume": round(volume, 2),
+                    "rotate": rotate,
                     "duration": duration,
                     "info": info,
                 }
             )
-            total += end - start
+            total += (end - start) / speed
 
         target_dir = (
             self._writable_dir(output_dir)
@@ -1942,11 +2198,24 @@ class VideoComposeManager:
         else:
             display_layout = layout
 
+        transition = transition if transition in ("fade", "dissolve") else "none"
+        transition_duration = max(0.2, min(2.0, float(transition_duration or 0.5)))
+        quality = quality if quality in ("fast", "high") else "standard"
         task_id = f"vc_{uuid.uuid4().hex[:10]}"
         tmp_dir = target_dir / ".video_compose_tmp" / task_id
         plan = {
             "clips": [
-                {"kind": item["kind"], "ref": item["ref"], "start": item["start"], "end": item["end"]}
+                {
+                    "kind": item["kind"],
+                    "ref": item["ref"],
+                    "start": item["start"],
+                    "end": item["end"],
+                    "duration": item["duration"] if item["kind"] == "image" else None,
+                    "ken_burns": bool(item.get("ken_burns", False)),
+                    "speed": item["speed"],
+                    "volume": item["volume"],
+                    "rotate": item["rotate"],
+                }
                 for item in prepared
             ],
             "mode": mode,
@@ -1959,9 +2228,13 @@ class VideoComposeManager:
             "fit": fit,
             "cell_order": cell_order,
             "groups": normalized_groups,
+            "transition": transition,
+            "transition_duration": round(transition_duration, 2),
+            "quality": quality,
             "filename": name,
             "output_dir": str(target_dir),
             "watermark": watermark_spec.model_dump() if watermark_spec else None,
+            "bgm": bgm_spec.model_dump() if bgm_spec else None,
         }
         task: Dict[str, Any] = {
             "id": task_id,
@@ -1989,6 +2262,9 @@ class VideoComposeManager:
             "groups": normalized_groups,
             "group_size": group_size,
             "group_count": len(group_slices),
+            "transition": transition,
+            "transition_duration": round(transition_duration, 2),
+            "quality": quality,
             "output_dir": self._display_path(target_dir),
             "output_path": str(output),
             "part_path": str(output.with_name(f"{output.stem}.part{output.suffix}")),
@@ -1996,9 +2272,13 @@ class VideoComposeManager:
             "output_size": None,
             "error": None,
             "watermark": watermark_spec.model_dump() if watermark_spec else None,
+            "bgm": bgm_spec.model_dump() if bgm_spec else None,
             "plan": plan,
             "clips": [
-                {key: item[key] for key in ("path", "start", "end", "duration", "info")}
+                {
+                    key: item.get(key)
+                    for key in ("kind", "path", "start", "end", "ken_burns", "speed", "volume", "rotate", "duration", "info")
+                }
                 for item in prepared
             ],
             "created_at": _now(),
@@ -2071,6 +2351,8 @@ class VideoComposeManager:
         # 多格画面必然要重排像素，没有不转码的路
         if int(task.get("group_size") or 1) > 1:
             return False
+        if str(task.get("transition") or "none") != "none" and len(clips) > 1:
+            return False
         first = clips[0]["info"]
         # 模糊背景要合成前景与背景两路画面，任何情况都得重编码
         if str(task.get("fit") or "contain") == "blur":
@@ -2087,8 +2369,16 @@ class VideoComposeManager:
         ):
             return False
         for clip in clips:
+            if clip.get("kind") == "image":
+                return False
             info = clip["info"]
             duration = float(clip.get("duration") or 0)
+            if abs(float(clip.get("speed") or 1.0) - 1.0) > 1e-3:
+                return False
+            if abs(float(clip.get("volume") if clip.get("volume") is not None else 1.0) - 1.0) > 1e-3:
+                return False
+            if int(clip.get("rotate") or 0) != 0:
+                return False
             if float(clip.get("start") or 0) > 0.05:
                 return False
             if duration and float(clip.get("end") or 0) < duration - 0.05:
@@ -2149,15 +2439,33 @@ class VideoComposeManager:
             raise VideoComposeError("缺少音视频处理组件", status_code=500)
         Path(str(task["tmp_dir"])).mkdir(parents=True, exist_ok=True)
         start = float(clip.get("start") or 0)
-        duration = max(0.05, float(clip.get("end") or 0) - start)
+        raw_duration = max(0.05, float(clip.get("end") or 0) - start)
+        speed = max(0.5, min(2.0, float(clip.get("speed") or 1.0)))
+        volume = max(0.0, min(2.0, float(clip.get("volume") if clip.get("volume") is not None else 1.0)))
+        rotate = int(clip.get("rotate") or 0)
+        out_duration = max(0.05, raw_duration / speed)
         info = clip.get("info") or {}
+        has_audio = bool(info.get("has_audio")) and volume > 0.01
         width = int(width or task.get("width") or 0) or 1280
         height = int(height or task.get("height") or 0) or 720
         fps_expr = str(task.get("fps_expr") or "30")
         fit_mode = str(task.get("fit") or "contain")
+
+        pre_v: List[str] = []
+        if rotate == 90:
+            pre_v.append("transpose=1")
+        elif rotate == 180:
+            pre_v.append("transpose=1,transpose=1")
+        elif rotate == 270:
+            pre_v.append("transpose=2")
+        if abs(speed - 1.0) > 1e-3:
+            pre_v.append(f"setpts=PTS/{speed:.4f}")
+        pre_prefix = (",".join(pre_v) + ",") if pre_v else ""
+
         if fit_mode == "cover":
             # 铺满格子：先按短边放大到覆盖整格，再居中裁掉多余部分，不留黑边
             vf = (
+                f"{pre_prefix}"
                 f"scale={width}:{height}:force_original_aspect_ratio=increase,"
                 f"crop={width}:{height},"
                 f"setsar=1,fps={fps_expr},format=yuv420p"
@@ -2168,7 +2476,7 @@ class VideoComposeManager:
             small_width = max(16, (width // 8) // 2 * 2)
             small_height = max(16, (height // 8) // 2 * 2)
             vf = (
-                f"[0:v]split=2[bgsrc][fgsrc];"
+                f"[0:v]{pre_prefix}split=2[bgsrc][fgsrc];"
                 f"[bgsrc]scale={width}:{height}:force_original_aspect_ratio=increase,"
                 f"crop={width}:{height},scale={small_width}:{small_height},"
                 f"boxblur=luma_radius=6:luma_power=2,"
@@ -2180,10 +2488,73 @@ class VideoComposeManager:
         else:
             # 完整显示：等比缩放到能放进格子，四周补黑边，画面不裁切
             vf = (
+                f"{pre_prefix}"
                 f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                 f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
                 f"setsar=1,fps={fps_expr},format=yuv420p"
             )
+        if str(clip.get("kind") or "") == "image":
+            fps_num = _fps_value(fps_expr) or 30.0
+            frames = max(1, int(round(out_duration * fps_num)))
+            if clip.get("ken_burns"):
+                kb_vf = (
+                    f"{pre_prefix}"
+                    f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
+                    f"crop={width * 2}:{height * 2},"
+                    f"zoompan=z='min(zoom+0.0012,1.15)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps_expr},"
+                    f"setsar=1,format=yuv420p"
+                )
+            else:
+                kb_vf = vf
+            cmd = [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-loop",
+                "1",
+                "-t",
+                f"{out_duration:.3f}",
+                "-i",
+                str(clip["path"]),
+                "-f",
+                "lavfi",
+                "-t",
+                f"{out_duration:.3f}",
+                "-i",
+                f"anullsrc=channel_layout=stereo:sample_rate={AUDIO_SAMPLE_RATE}",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+            ]
+            if fit_mode == "blur" and not clip.get("ken_burns"):
+                cmd += ["-filter_complex", kb_vf, "-map", "[vout]"]
+            else:
+                cmd += ["-vf", kb_vf]
+            cmd += [
+                *_quality_encoder_args(str(task.get("quality") or "standard")),
+                "-pix_fmt",
+                "yuv420p",
+                "-video_track_timescale",
+                "90000",
+                "-c:a",
+                "aac",
+                "-b:a",
+                AUDIO_BITRATE,
+                "-ar",
+                str(AUDIO_SAMPLE_RATE),
+                "-ac",
+                str(AUDIO_CHANNELS),
+                "-shortest",
+                "-progress",
+                "pipe:1",
+                "-nostats",
+                str(output),
+            ]
+            return cmd
         cmd = [
             ffmpeg,
             "-y",
@@ -2193,28 +2564,30 @@ class VideoComposeManager:
             "-nostdin",
             "-ss",
             f"{start:.3f}",
+            "-t",
+            f"{raw_duration:.3f}",
             "-i",
             str(clip["path"]),
         ]
-        if not info.get("has_audio"):
+        if not has_audio:
             cmd += [
                 "-f",
                 "lavfi",
+                "-t",
+                f"{out_duration:.3f}",
                 "-i",
                 f"anullsrc=channel_layout=stereo:sample_rate={AUDIO_SAMPLE_RATE}",
             ]
         cmd += [
             "-map",
-            "0:a:0" if info.get("has_audio") else "1:a:0",
-            "-t",
-            f"{duration:.3f}",
+            "0:a:0" if has_audio else "1:a:0",
         ]
         if fit_mode == "blur":
             cmd += ["-filter_complex", vf, "-map", "[vout]"]
         else:
             cmd += ["-map", "0:v:0", "-vf", vf]
         cmd += [
-            *encoder_args(video_encoder()),
+            *_quality_encoder_args(str(task.get("quality") or "standard")),
             "-pix_fmt",
             "yuv420p",
             "-video_track_timescale",
@@ -2232,9 +2605,17 @@ class VideoComposeManager:
         ]
         if normalize is None:
             normalize = bool(task.get("normalize_audio")) and task.get("audio_mix") != "mute"
-        if normalize and info.get("has_audio"):
-            cmd += ["-af", LOUDNORM]
-        if not info.get("has_audio"):
+        af_parts: List[str] = []
+        if has_audio:
+            if abs(speed - 1.0) > 1e-3:
+                af_parts.append(f"atempo={speed:.4f}")
+            if abs(volume - 1.0) > 1e-3:
+                af_parts.append(f"volume={volume:.2f}")
+            if normalize:
+                af_parts.append(LOUDNORM)
+        if af_parts:
+            cmd += ["-af", ",".join(af_parts)]
+        if not has_audio:
             cmd += ["-shortest"]
         cmd += ["-progress", "pipe:1", "-nostats", str(output)]
         return cmd
@@ -2451,7 +2832,7 @@ class VideoComposeManager:
         for index, clip in enumerate(clips, start=1):
             if task.get("_cancel"):
                 raise asyncio.CancelledError()
-            clip_duration = max(0.05, float(clip.get("end") or 0) - float(clip.get("start") or 0))
+            clip_duration = _clip_span(clip)
             base = done_duration
             self._touch_progress(
                 task,
@@ -2482,30 +2863,40 @@ class VideoComposeManager:
         self._touch_progress(
             task, int(prepare_weight * 100), stage="concat", stage_index=clip_total, force=True
         )
-        listing = self._concat_list(task, prepared_paths)
         concat_base = prepare_weight * 100
-        cmd = [
-            ffmpeg_path() or "ffmpeg",
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(listing),
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            "-progress",
-            "pipe:1",
-            "-nostats",
-            str(part),
-        ]
+        transition = str(task.get("transition") or "none")
+        if transition in ("fade", "dissolve") and len(prepared_paths) > 1:
+            cmd = self._transition_concat_command(
+                prepared_paths,
+                [_clip_span(clip) for clip in clips],
+                part,
+                transition=transition,
+                duration=float(task.get("transition_duration") or 0.5),
+            )
+        else:
+            listing = self._concat_list(task, prepared_paths)
+            cmd = [
+                ffmpeg_path() or "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(listing),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                "-progress",
+                "pipe:1",
+                "-nostats",
+                str(part),
+            ]
 
         def concat_progress(seconds: float, expected: float) -> None:
             ratio = min(1.0, seconds / expected) if expected else 0.0
@@ -2513,6 +2904,61 @@ class VideoComposeManager:
 
         await self._run_ffmpeg(task, cmd, total, concat_progress)
         await self._finalize(task, part)
+
+    def _transition_concat_command(
+        self,
+        paths: List[Path],
+        durations: List[float],
+        output: Path,
+        *,
+        transition: str,
+        duration: float,
+    ) -> List[str]:
+        """用 xfade + acrossfade 拼接已标准化规格的片段。"""
+        ffmpeg = ffmpeg_path() or "ffmpeg"
+        xf_name = "fadeblack" if transition == "fade" else "fade"
+        cmd: List[str] = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostdin"]
+        for p in paths:
+            cmd += ["-i", str(p)]
+        filters: List[str] = []
+        v_prev = "[0:v]"
+        a_prev = "[0:a]"
+        acc = max(0.05, durations[0])
+        for idx in range(1, len(paths)):
+            cur_dur = max(0.05, durations[idx])
+            td = max(0.1, min(duration, acc * 0.4, cur_dur * 0.4))
+            offset = max(0.0, acc - td)
+            v_next = f"[v{idx}]" if idx < len(paths) - 1 else "[vout]"
+            a_next = f"[a{idx}]" if idx < len(paths) - 1 else "[aout]"
+            filters.append(
+                f"{v_prev}[{idx}:v]xfade=transition={xf_name}:duration={td:.3f}:offset={offset:.3f}{v_next}"
+            )
+            filters.append(f"{a_prev}[{idx}:a]acrossfade=d={td:.3f}{a_next}")
+            v_prev = v_next
+            a_prev = a_next
+            acc = offset + cur_dur
+        cmd += [
+            "-filter_complex",
+            ";".join(filters),
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            *encoder_args(video_encoder()),
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            AUDIO_BITRATE,
+            "-movflags",
+            "+faststart",
+            "-progress",
+            "pipe:1",
+            "-nostats",
+            str(output),
+        ]
+        return cmd
 
     # ------------------------------------------------------------------ 版式合成
 
@@ -2675,7 +3121,7 @@ class VideoComposeManager:
         cmd += [
             "-t",
             f"{duration:.3f}",
-            *encoder_args(video_encoder()),
+            *_quality_encoder_args(str(task.get("quality") or "standard")),
             "-pix_fmt",
             "yuv420p",
             "-video_track_timescale",
@@ -2856,6 +3302,16 @@ class VideoComposeManager:
             raise VideoComposeError("合成完成但没有生成文件", status_code=500)
         target = Path(str(task["output_path"]))
         target.parent.mkdir(parents=True, exist_ok=True)
+        bgm = task.get("bgm")
+        if bgm and bgm.get("audio_id"):
+            bgm_dir = Path(str(task.get("tmp_dir") or "")) if task.get("tmp_dir") else target.parent
+            bgm_dir.mkdir(parents=True, exist_ok=True)
+            mixed = bgm_dir / f"bgm_mixed{target.suffix}"
+            self._touch_progress(task, max(92, int(task.get("progress") or 0)), stage="finalizing", force=True)
+            await self._mix_bgm(task, part, mixed, VideoComposeBgm(**bgm))
+            if not mixed.is_file() or mixed.stat().st_size <= 0:
+                raise VideoComposeError("背景音乐混音没有生成文件", status_code=500)
+            part = mixed
         watermark = task.get("watermark")
         if watermark:
             # 拼接产物先叠水印、再整体编码一次；音频直通，画质只损失这一道

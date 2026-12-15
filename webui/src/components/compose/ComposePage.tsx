@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Clapperboard, FolderOpen, ImagePlus, Layers, Loader2, Monitor, Play, RefreshCw, Smartphone, X } from 'lucide-react'
+import { Clapperboard, FolderOpen, ImagePlus, Layers, Loader2, Monitor, Music, Play, RefreshCw, Smartphone, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,12 +20,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { videoComposeApi } from '@/lib/api'
+import { musicApi, videoComposeApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { cn } from '@/lib/utils'
+import { useComposeHandoffStore } from '@/store/composeHandoffStore'
 import type {
   ComposeClip,
   VideoComposeAudioMix,
+  VideoComposeBgm,
+  VideoComposeBgmUpload,
   VideoComposeCellOrder,
   VideoComposeClipItem,
   VideoComposeFit,
@@ -34,8 +37,10 @@ import type {
   VideoComposeLayout,
   VideoComposeMode,
   VideoComposePresetLayout,
+  VideoComposeQuality,
   VideoComposeStartPayload,
   VideoComposeTask,
+  VideoComposeTransition,
   VideoComposeWatermark,
   VideoComposeWatermarkIconLayout,
   VideoComposeWatermarkImage,
@@ -75,7 +80,30 @@ interface ComposePageProps {
   active: boolean
 }
 
-const RESOLUTIONS = ['auto', 'source', '1920x1080', '1280x720', '1080x1920', '3840x2160']
+interface ComposeTemplatePreset {
+  id: string
+  name: string
+  mode: VideoComposeMode
+  quality: VideoComposeQuality
+  resolution: string
+  fps: string
+  fit: VideoComposeFit
+  normalize: boolean
+  transition: VideoComposeTransition
+  transitionDuration: number
+}
+
+const COMPOSE_PRESETS_KEY = 'mw_compose_presets_v1'
+
+function loadSavedPresets(): ComposeTemplatePreset[] {
+  try {
+    const raw = localStorage.getItem(COMPOSE_PRESETS_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
 const FRAME_RATES = ['source', '30', '25', '60']
 type ComposeOrientation = 'landscape' | 'portrait'
 const ORIENTATION_RESOLUTIONS: Record<ComposeOrientation, string> = {
@@ -123,6 +151,7 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
   const { t } = useTranslation('compose')
   const queryClient = useQueryClient()
 
+const RESOLUTIONS = ['auto', 'source', '1920x1080', '1280x720', '1080x1920', '3840x2160']
   const [view, setView] = useState<'studio' | 'library'>('studio')
   const [source, setSource] = useState<PickerSource>('all')
   const [keyword, setKeyword] = useState('')
@@ -139,6 +168,10 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
   const [audioMix, setAudioMix] = useState<VideoComposeAudioMix>('first')
   // 完整显示默认开启：格子里的画面等比缩放不裁切，竖屏素材放进横屏不被切掉
   const [fit, setFit] = useState<VideoComposeFit>('contain')
+  const [quality, setQuality] = useState<VideoComposeQuality>('standard')
+  const [savedPresets, setSavedPresets] = useState<ComposeTemplatePreset[]>(() => loadSavedPresets())
+  const [transition, setTransition] = useState<VideoComposeTransition>('none')
+  const [transitionDuration, setTransitionDuration] = useState(0.5)
   const [resolution, setResolution] = useState('auto')
   const [fps, setFps] = useState('30')
   const [normalize, setNormalize] = useState(true)
@@ -173,6 +206,17 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
   const [watermarkOpacity, setWatermarkOpacity] = useState(65)
   const [watermarkUploading, setWatermarkUploading] = useState(false)
   const [fontUploading, setFontUploading] = useState(false)
+  const [bgmOn, setBgmOn] = useState(false)
+  const [bgmAudio, setBgmAudio] = useState<VideoComposeBgmUpload | null>(null)
+  const [bgmVolume, setBgmVolume] = useState(0.35)
+  const [bgmOrigVolume, setBgmOrigVolume] = useState(1.0)
+  const [bgmLoop, setBgmLoop] = useState(true)
+  const [bgmFadeOut, setBgmFadeOut] = useState(1.5)
+  const [bgmUploading, setBgmUploading] = useState(false)
+  const [musicPickerOpen, setMusicPickerOpen] = useState(false)
+  const [musicSearch, setMusicSearch] = useState('')
+  const bgmFileRef = useRef<HTMLInputElement>(null)
+  const clipImageFileRef = useRef<HTMLInputElement>(null)
   const watermarkFileRef = useRef<HTMLInputElement>(null)
   const iconFileRef = useRef<HTMLInputElement>(null)
   const fontFileRef = useRef<HTMLInputElement>(null)
@@ -298,6 +342,43 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
       return next
     })
   }, [clips, tasksQuery.data])
+
+  useEffect(() => {
+    const pending = useComposeHandoffStore.getState().consume()
+    if (!pending.length) return
+    let cancelled = false
+    const loadAndAppend = async () => {
+      try {
+        const res = await videoComposeApi.clips(undefined, '', 0, 0)
+        if (cancelled) return
+        const byId = new Map<string, VideoComposeClipItem>(
+          res.data.items.map((item: VideoComposeClipItem) => [item.id, item]),
+        )
+        const addedClips: ComposeClip[] = []
+        const addedTrims: Record<string, TrimDraft> = {}
+        for (const entry of pending) {
+          const item = byId.get(entry.materialId)
+          if (!item) continue
+          const uid = newClipUid()
+          const start = Math.max(0, Number(entry.start || 0))
+          const end = Math.max(start + 0.5, Math.min(item.duration || entry.end, Number(entry.end || item.duration)))
+          addedClips.push({ uid, item, start, end })
+          addedTrims[uid] = { start: formatDuration(start), end: formatDuration(end) }
+        }
+        if (addedClips.length > 0) {
+          setClips((current) => [...current, ...addedClips])
+          setTrims((current) => ({ ...current, ...addedTrims }))
+          toast.success(`已从高光燃剪导入 ${addedClips.length} 段素材到时间线`)
+        }
+      } catch {
+        // 忽略拉取失败
+      }
+    }
+    void loadAndAppend()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     const task = activeQuery.data
@@ -563,6 +644,53 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
     }
   }
 
+  const adjustClip = (
+    uid: string,
+    patch: { speed?: number; volume?: number; rotate?: 0 | 90 | 180 | 270; ken_burns?: boolean; duration?: number },
+  ) => {
+    setClips((current) =>
+      current.map((item) => {
+        if (item.uid !== uid) return item
+        if (patch.duration !== undefined && item.item.kind === 'image') {
+          const nextDur = Math.max(0.5, Math.min(30, patch.duration))
+          setTrims((tMap) => ({
+            ...tMap,
+            [uid]: { start: formatDuration(0), end: formatDuration(nextDur) },
+          }))
+          return {
+            ...item,
+            ...patch,
+            item: { ...item.item, duration: nextDur },
+            start: 0,
+            end: nextDur,
+          }
+        }
+        return { ...item, ...patch }
+      }),
+    )
+  }
+
+  const pickClipImage = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      const { data } = await videoComposeApi.uploadClipImage(file, file.name)
+      const uid = newClipUid()
+      const dur = data.duration || 3
+      setClips((current) => [
+        ...current,
+        { uid, item: data, start: 0, end: dur, ken_burns: true, speed: 1, volume: 0, rotate: 0 },
+      ])
+      setTrims((current) => ({
+        ...current,
+        [uid]: { start: formatDuration(0), end: formatDuration(dur) },
+      }))
+    } catch (error) {
+      toast.error(t('clips.addImageFailed'), { description: getApiErrorMessage(error) })
+    } finally {
+      if (clipImageFileRef.current) clipImageFileRef.current.value = ''
+    }
+  }
+
   const resetTrim = (uid: string) => {
     const clip = clips.find((item) => item.uid === uid)
     if (!clip) return
@@ -572,7 +700,9 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
     }))
     setClips((current) =>
       current.map((item) =>
-        item.uid === uid ? { ...item, start: 0, end: item.item.duration } : item,
+        item.uid === uid
+          ? { ...item, start: 0, end: item.item.duration, speed: 1, volume: 1, rotate: 0 }
+          : item,
       ),
     )
   }
@@ -666,6 +796,66 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
 
   const pickIconImage = (file: File | undefined) => uploadWatermarkFile(file, setIconImage, iconFileRef)
 
+  const pickBgmAudio = async (file: File | undefined) => {
+    if (!file) return
+    if (file.size > 50 * 1024 * 1024) {
+      toast.error(t('bgm.tooLarge'))
+      return
+    }
+    setBgmUploading(true)
+    try {
+      const { data } = await videoComposeApi.uploadBgmAudio(file, file.name)
+      setBgmAudio(data)
+      setBgmOn(true)
+    } catch (error) {
+      toast.error(t('bgm.uploadFailed'), { description: getApiErrorMessage(error) })
+    } finally {
+      setBgmUploading(false)
+      if (bgmFileRef.current) bgmFileRef.current.value = ''
+    }
+  }
+
+  const musicLibraryQuery = useQuery({
+    queryKey: ['music', 'library', 'composeBgm'],
+    queryFn: async () => (await musicApi.library()).data,
+    enabled: musicPickerOpen,
+    staleTime: 15_000,
+  })
+  const musicTracks = useMemo(() => {
+    const groups = musicLibraryQuery.data?.groups ?? []
+    const seen = new Set<string>()
+    const list: (typeof groups)[number]['tracks'] = []
+    const q = musicSearch.trim().toLowerCase()
+    for (const group of groups) {
+      for (const track of group.tracks) {
+        if (!track.path || seen.has(track.path)) continue
+        seen.add(track.path)
+        if (q) {
+          const hay = `${track.title} ${track.artist} ${track.album}`.toLowerCase()
+          if (!hay.includes(q)) continue
+        }
+        list.push(track)
+      }
+    }
+    return list
+  }, [musicLibraryQuery.data, musicSearch])
+
+  const pickMusicLibraryTrack = async (track: (typeof musicTracks)[number]) => {
+    setBgmUploading(true)
+    try {
+      const filename = `${track.title || 'bgm'}.${track.ext || 'mp3'}`
+      const { data } = await videoComposeApi.bgmFromPath(track.path, filename)
+      setBgmAudio(data)
+      setBgmOn(true)
+      setMusicPickerOpen(false)
+      toast.success(`已选曲库音乐：${track.title}`)
+    } catch (error) {
+      toast.error(t('bgm.uploadFailed'), { description: getApiErrorMessage(error) })
+    } finally {
+      setBgmUploading(false)
+    }
+  }
+
   const pickFontFile = async (file: File | undefined) => {
     if (!file) return
     const lower = file.name.toLowerCase()
@@ -696,12 +886,28 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
       size: screen.items.length,
       layout: screen.items.length > 1 ? screen.layout : 'single',
     }))
+    const bgmSpec: VideoComposeBgm | null =
+      bgmOn && bgmAudio?.id
+        ? {
+            audio_id: bgmAudio.id,
+            name: bgmAudio.name,
+            volume: bgmVolume,
+            orig_volume: bgmOrigVolume,
+            loop: bgmLoop,
+            fade_out: bgmFadeOut,
+          }
+        : null
     startMutation.mutate({
       clips: clips.map((clip) => ({
         kind: clip.item.kind,
         ref: clip.item.id,
         start: Math.round(clip.start * 1000) / 1000,
         end: Math.round(clip.end * 1000) / 1000,
+        duration: clip.item.kind === 'image' ? Math.round((clip.end - clip.start) * 1000) / 1000 : undefined,
+        ken_burns: clip.item.kind === 'image' ? Boolean(clip.ken_burns) : false,
+        speed: clip.speed ?? 1,
+        volume: clip.volume ?? 1,
+        rotate: clip.rotate ?? 0,
       })),
       filename: filename.trim(),
       mode,
@@ -715,7 +921,11 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
       audio_mix: audioMix,
       fit,
       cell_order: cellOrder,
+      transition: hasMultiScreen ? 'none' : transition,
+      transition_duration: transitionDuration,
+      quality,
       watermark: watermarkSpec,
+      bgm: bgmSpec,
       output_dir: outputDir.trim() || undefined,
     })
   }
@@ -731,7 +941,15 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
       if (!item) return
       const uid = newClipUid()
       const end = planned.end ?? item.duration
-      nextClips.push({ uid, item, start: planned.start, end })
+      nextClips.push({
+        uid,
+        item,
+        start: planned.start,
+        end,
+        speed: planned.speed ?? 1,
+        volume: planned.volume ?? 1,
+        rotate: planned.rotate ?? 0,
+      })
       nextTrims[uid] = { start: formatDuration(planned.start), end: formatDuration(end) }
     })
     setClips(nextClips)
@@ -741,6 +959,9 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
     setCellOrder(plan.cell_order ?? 'together')
     setAudioMix(plan.audio_mix ?? 'first')
     setFit(plan.fit ?? 'contain')
+    setQuality(plan.quality ?? 'standard')
+    setTransition(plan.transition ?? 'none')
+    setTransitionDuration(plan.transition_duration ?? 0.5)
     setResolution(plan.resolution)
     setFps(plan.fps)
     setNormalize(plan.normalize_audio)
@@ -769,6 +990,15 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
           ? { id: restoredWatermark.image_id, width: 0, height: 0 }
           : null,
       )
+    }
+    const restoredBgm = task.bgm ?? plan.bgm ?? null
+    setBgmOn(Boolean(restoredBgm?.audio_id))
+    if (restoredBgm?.audio_id) {
+      setBgmAudio({ id: restoredBgm.audio_id, name: restoredBgm.name || 'BGM', duration: 0 })
+      setBgmVolume(restoredBgm.volume ?? 0.35)
+      setBgmOrigVolume(restoredBgm.orig_volume ?? 1.0)
+      setBgmLoop(restoredBgm.loop ?? true)
+      setBgmFadeOut(restoredBgm.fade_out ?? 1.5)
     }
     setDoneTask(null)
     setView('studio')
@@ -811,7 +1041,11 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
       audio_mix: plan.audio_mix ?? 'first',
       fit: plan.fit ?? 'contain',
       cell_order: plan.cell_order ?? 'together',
+      transition: plan.transition ?? 'none',
+      transition_duration: plan.transition_duration ?? 0.5,
+      quality: plan.quality ?? 'standard',
       watermark: restoredWatermark,
+      bgm: restoredBgm,
       output_dir: outputDir.trim() || plan.output_dir || undefined,
     })
   }
@@ -995,6 +1229,8 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
               onApplyPreset={applyPreset}
               onScreenLayoutChange={changeScreenLayout}
               onTrimChange={updateTrim}
+              onClipAdjust={adjustClip}
+              onAddImageClip={() => clipImageFileRef.current?.click()}
               onReset={resetTrim}
               onMove={moveClip}
               onRemove={removeClip}
@@ -1008,10 +1244,85 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
           </div>
 
           <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-app-surface">
-            <div className="flex-none border-b border-line px-3.5 py-2.5">
+            <div className="flex flex-none items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
               <h2 className="text-[13px] font-semibold text-ink">{t('settings.title')}</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  const label = `${resolutionLabel(resolution, t('settings.sourceResolution'), t('settings.autoResolution'))} · ${t(`settings.quality_${quality}`)}`
+                  const next: ComposeTemplatePreset = {
+                    id: `tpl_${Date.now().toString(36)}`,
+                    name: label,
+                    mode,
+                    quality,
+                    resolution,
+                    fps,
+                    fit,
+                    normalize,
+                    transition,
+                    transitionDuration,
+                  }
+                  const updated = [next, ...savedPresets].slice(0, 8)
+                  setSavedPresets(updated)
+                  try {
+                    localStorage.setItem(COMPOSE_PRESETS_KEY, JSON.stringify(updated))
+                  } catch {
+                    // ignore storage quota
+                  }
+                  toast.success(t('settings.presetSaved'))
+                }}
+                className="rounded border border-line bg-app-surface-2 px-2 py-0.5 text-[10.5px] text-ink-secondary hover:border-line-strong hover:text-ink"
+              >
+                {t('settings.savePreset')}
+              </button>
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 py-3">
+              {savedPresets.length > 0 && (
+                <div className="space-y-1">
+                  <span className="block text-[10.5px] text-ink-faint">{t('settings.presetsTitle')}</span>
+                  <div className="flex flex-wrap gap-1">
+                    {savedPresets.map((tpl) => (
+                      <span
+                        key={tpl.id}
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-app-surface-2 px-1.5 py-0.5 text-[10.5px] text-ink-secondary"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode(tpl.mode)
+                            setQuality(tpl.quality)
+                            setResolution(tpl.resolution)
+                            setFps(tpl.fps)
+                            setFit(tpl.fit)
+                            setNormalize(tpl.normalize)
+                            setTransition(tpl.transition)
+                            setTransitionDuration(tpl.transitionDuration)
+                            toast.success(t('settings.presetApplied', { name: tpl.name }))
+                          }}
+                          className="hover:text-ink"
+                        >
+                          {tpl.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = savedPresets.filter((p) => p.id !== tpl.id)
+                            setSavedPresets(updated)
+                            try {
+                              localStorage.setItem(COMPOSE_PRESETS_KEY, JSON.stringify(updated))
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="text-ink-faint hover:text-bad"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="mb-1 block text-[11px] text-ink-muted" htmlFor="compose-filename">
                   {t('settings.filename')}
@@ -1047,6 +1358,27 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
                 <p className="mt-1.5 text-[10.5px] leading-4 text-ink-faint">
                   {multiCell ? t('settings.modeHintMulti') : t('settings.modeHint')}
                 </p>
+              </div>
+
+              <div>
+                <span className="mb-1 block text-[11px] text-ink-muted">{t('settings.quality')}</span>
+                <div className="grid grid-cols-3 gap-0.5 rounded-lg border border-line bg-app-surface-2 p-0.5">
+                  {(['fast', 'standard', 'high'] as const).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setQuality(key)}
+                      className={cn(
+                        'rounded-md px-2 py-1 text-[11px] transition-colors',
+                        quality === key
+                          ? 'bg-app-surface font-medium text-ink shadow-card'
+                          : 'text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      {t(`settings.quality_${key}`)}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="rounded-lg border border-line bg-app-surface-2/60 px-2.5 py-2">
@@ -1438,6 +1770,121 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
                 )}
               </div>
 
+              <div className="rounded-lg border border-line bg-app-surface-2/60 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-ink">
+                    <Music className="h-3.5 w-3.5 text-ink-muted" />
+                    {t('bgm.title')}
+                  </span>
+                  <Switch checked={bgmOn} onCheckedChange={setBgmOn} />
+                </div>
+                {bgmOn && (
+                  <div className="mt-2.5 space-y-2 border-t border-line pt-2.5">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => bgmFileRef.current?.click()}
+                        disabled={bgmUploading}
+                        className="flex items-center gap-1 rounded border border-line bg-app-surface px-2 py-1 text-[11px] text-ink-secondary hover:border-line-strong hover:text-ink disabled:opacity-60"
+                      >
+                        {bgmUploading && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {bgmAudio ? t('bgm.change') : t('bgm.pick')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMusicPickerOpen(true)}
+                        disabled={bgmUploading}
+                        className="flex items-center gap-1 rounded border border-line bg-app-surface px-2 py-1 text-[11px] text-ink-secondary hover:border-line-strong hover:text-ink disabled:opacity-60"
+                      >
+                        <Music className="h-3 w-3" />
+                        从音乐库选择
+                      </button>
+                      {bgmAudio && (
+                        <span className="min-w-0 flex-1 truncate text-[11px] text-ink" title={bgmAudio.name}>
+                          {bgmAudio.name}
+                          {bgmAudio.duration > 0 ? ` (${formatDuration(bgmAudio.duration)})` : ''}
+                        </span>
+                      )}
+                      {bgmAudio && (
+                        <button
+                          type="button"
+                          onClick={() => setBgmAudio(null)}
+                          className="text-[10.5px] text-ink-faint hover:text-bad"
+                        >
+                          {t('watermark.clear')}
+                        </button>
+                      )}
+                      <input
+                        ref={bgmFileRef}
+                        type="file"
+                        accept="audio/*"
+                        className="hidden"
+                        onChange={(e) => void pickBgmAudio(e.target.files?.[0])}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10.5px] text-ink-muted">
+                        <span>{t('bgm.origVolume')}</span>
+                        <span className="font-mono">{Math.round(bgmOrigVolume * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1.5}
+                        step={0.05}
+                        value={bgmOrigVolume}
+                        onChange={(e) => setBgmOrigVolume(Number(e.target.value))}
+                        className="w-full accent-info"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10.5px] text-ink-muted">
+                        <span>{t('bgm.bgmVolume')}</span>
+                        <span className="font-mono">{Math.round(bgmVolume * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1.5}
+                        step={0.05}
+                        value={bgmVolume}
+                        onChange={(e) => setBgmVolume(Number(e.target.value))}
+                        className="w-full accent-info"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-ink-muted">
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={bgmLoop}
+                          onChange={(e) => setBgmLoop(e.target.checked)}
+                          className="accent-info"
+                        />
+                        <span>{t('bgm.loop')}</span>
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <span>{t('bgm.fadeOut')}</span>
+                        <Select
+                          value={String(bgmFadeOut)}
+                          onValueChange={(v) => setBgmFadeOut(Number(v))}
+                        >
+                          <SelectTrigger className="h-6 w-[62px] px-1.5 font-mono text-[10.5px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {[0, 0.5, 1, 1.5, 2, 3].map((s) => (
+                              <SelectItem key={s} value={String(s)} className="font-mono text-[11px]">
+                                {s}s
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <span className="mb-1 block text-[11px] text-ink-muted">
                   {t('settings.orientation')}
@@ -1536,6 +1983,46 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
                   </SelectContent>
                 </Select>
               </div>
+
+              {!hasMultiScreen && (
+                <div>
+                  <span className="mb-1 block text-[11px] text-ink-muted">
+                    {t('settings.transition')}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Select
+                      value={transition}
+                      onValueChange={(v) => setTransition(v as VideoComposeTransition)}
+                    >
+                      <SelectTrigger className="h-8 flex-1 text-[12px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">{t('settings.transitionNone')}</SelectItem>
+                        <SelectItem value="dissolve">{t('settings.transitionDissolve')}</SelectItem>
+                        <SelectItem value="fade">{t('settings.transitionFade')}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {transition !== 'none' && (
+                      <Select
+                        value={String(transitionDuration)}
+                        onValueChange={(v) => setTransitionDuration(Number(v))}
+                      >
+                        <SelectTrigger className="h-8 w-[76px] text-[12px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {[0.3, 0.5, 1.0, 1.5].map((sec) => (
+                            <SelectItem key={sec} value={String(sec)}>
+                              {sec}s
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <span className="mb-1 block text-[11px] text-ink-muted">
@@ -1720,6 +2207,13 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
         </div>
       )}
 
+      <input
+        ref={clipImageFileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void pickClipImage(e.target.files?.[0])}
+      />
       <ImportFolderDialog open={importOpen} onOpenChange={setImportOpen} onImported={addImported} />
       <OutputDirDialog
         open={dirOpen}
@@ -1764,6 +2258,68 @@ export function ComposePage({ focusTaskId, onConsumeFocus, onGoLibrary, onGoPubl
         watermark={watermarkSpec}
         watermarkAspect={watermarkAspect}
       />
+
+      <Dialog open={musicPickerOpen} onOpenChange={setMusicPickerOpen}>
+        <DialogContent className="flex max-h-[80vh] max-w-[540px] flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[14px]">
+              <Music className="h-4 w-4 text-ink-secondary" />
+              从音乐库选择背景音乐
+            </DialogTitle>
+            <DialogDescription className="text-[11.5px]">
+              直接选用本地音乐库已下载的歌曲作为背景音乐，无需手动导出再上传。
+            </DialogDescription>
+          </DialogHeader>
+          <input
+            value={musicSearch}
+            onChange={(e) => setMusicSearch(e.target.value)}
+            placeholder="搜索歌名、歌手或专辑…"
+            className="h-8 w-full rounded-lg border border-line bg-app-surface-2 px-3 text-[12px] text-ink outline-none focus:border-line-strong focus:bg-app-surface"
+          />
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+            {musicLibraryQuery.isPending ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-[12px] text-ink-muted">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                正在读取音乐库…
+              </div>
+            ) : musicTracks.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-line py-8 text-center text-[11.5px] text-ink-muted">
+                没有找到可用的曲库音乐，可先前往「音乐内容」下载歌曲。
+              </p>
+            ) : (
+              musicTracks.map((track) => (
+                <button
+                  key={track.path}
+                  type="button"
+                  disabled={bgmUploading}
+                  onClick={() => void pickMusicLibraryTrack(track)}
+                  className="flex w-full items-center gap-2.5 rounded-lg border border-line bg-app-surface-2 px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-app-surface disabled:opacity-50"
+                >
+                  <Music className="h-3.5 w-3.5 flex-none text-ink-muted" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12px] font-medium text-ink">
+                      {track.title}
+                    </span>
+                    <span className="block truncate text-[10.5px] text-ink-muted">
+                      {[track.artist, track.album, track.quality].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                  {track.duration > 0 && (
+                    <span className="flex-none font-mono text-[10.5px] text-ink-faint">
+                      {formatDuration(track.duration)}
+                    </span>
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setMusicPickerOpen(false)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

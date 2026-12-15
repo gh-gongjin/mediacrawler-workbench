@@ -292,4 +292,20 @@ export interface MusicCollectionPatch {
 export interface MusicSettings {
   /** 下载完成后把歌名 / 歌手 / 专辑 / 歌词 / 封面写进音频文件自身 */
   embed_metadata: boolean
+  max_concurrency?: number
+  default_quality?: string
+  auto_fallback_quality?: boolean
+  filename_template?: string
+}
+
+export interface MusicSubscription {
+  id: string
+  platform: MusicPlatformId
+  url: string
+  title: string
+  quality: MusicQualityOption
+  known_count: number
+  last_synced_at: number
+  last_added: number
+  created_at: number
 }

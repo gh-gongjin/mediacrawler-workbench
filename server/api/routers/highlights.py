@@ -24,7 +24,9 @@ from ..schemas.highlights import (
     HighlightAnalyzedItem,
     HighlightAnalyzedResponse,
     HighlightAutoApplyRequest,
+    HighlightAutoBatchRequest,
     HighlightAutoBundleResponse,
+    HighlightAutoBundleUpdateRequest,
     HighlightAutoJob,
     HighlightAutoJobsResponse,
     HighlightAutoPreview,
@@ -334,6 +336,15 @@ async def start_auto(payload: HighlightAutoRequest) -> HighlightAutoJob:
     return HighlightAutoJob(**job)
 
 
+@router.post("/auto/batch", response_model=HighlightAutoJobsResponse)
+async def start_auto_batch(payload: HighlightAutoBatchRequest) -> HighlightAutoJobsResponse:
+    try:
+        jobs = auto_manager.start_batch(payload.model_dump())
+    except auto_service.HighlightsAutoError as exc:
+        raise _auto_error(exc) from exc
+    return HighlightAutoJobsResponse(items=[HighlightAutoJob(**item) for item in jobs])
+
+
 @router.get("/auto/jobs", response_model=HighlightAutoJobsResponse)
 async def list_auto_jobs() -> HighlightAutoJobsResponse:
     return HighlightAutoJobsResponse(
@@ -404,6 +415,24 @@ async def build_auto_bundle(job_id: str) -> HighlightAutoBundleResponse:
     except auto_service.HighlightsAutoError as exc:
         raise _auto_error(exc) from exc
     return HighlightAutoBundleResponse(**data)
+
+
+@router.patch("/auto/jobs/{job_id}/bundle", response_model=HighlightAutoJob)
+async def update_auto_bundle(
+    job_id: str, payload: HighlightAutoBundleUpdateRequest
+) -> HighlightAutoJob:
+    try:
+        return HighlightAutoJob(**auto_manager.update_bundle(job_id, payload.model_dump()))
+    except auto_service.HighlightsAutoError as exc:
+        raise _auto_error(exc) from exc
+
+
+@router.post("/auto/jobs/{job_id}/bundle/polish", response_model=HighlightAutoJob)
+async def polish_auto_bundle(job_id: str) -> HighlightAutoJob:
+    try:
+        return HighlightAutoJob(**await auto_manager.polish_bundle(job_id))
+    except auto_service.HighlightsAutoError as exc:
+        raise _auto_error(exc) from exc
 
 
 @router.get("/auto/jobs/{job_id}/bundle.zip")

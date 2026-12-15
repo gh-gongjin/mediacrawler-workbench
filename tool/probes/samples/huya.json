@@ -1,0 +1,25 @@
+{
+  "platform": "huya",
+  "batch": "A",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.flv.huya.com",
+  "resolution": {
+    "entry": "www.huya.com/<room> 的 hyPlayerConfig（JS 对象字面量，按字段抽取，不做整体 JSON 解析）",
+    "fields": ["sFlvUrl", "sStreamName", "sFlvAntiCode", "lPresenterUid"],
+    "join_rule": "fm 查询参数是 base64 模板，四个占位符分别填循环左移后的 uid、流名、seqid 与 ctype 的 md5、wsTime，再对模板取 md5 作为新的 wsSecret；剔除旧签名参数后按服务端原位置补回，播放地址是 base 与流名加 .flv 后缀拼接",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "page_http_status": 200,
+    "anti_code_template_resigned": true,
+    "media_request_attempted": true,
+    "media_bytes": 4096,
+    "note": "2026-11-10 旧记录的权限拒绝是未重签 anticode 裸请求所致，不是域名被拦"
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

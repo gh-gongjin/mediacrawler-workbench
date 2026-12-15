@@ -885,6 +885,11 @@ export function YoutubeInsightsPage({
           <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="text-[10.5px] text-ink-faint">
               {t('page.lastSync')} <b className="font-mono font-normal text-ink-secondary">{fmtSync(status.data?.last_sync || '')}</b>
+              {status.data?.data_until ? (
+                <span className="ml-2">
+                  {t('page.dataUntil')} <b className="font-mono font-normal text-ink-secondary">{status.data.data_until}</b>
+                </span>
+              ) : null}
             </span>
             <div className="inline-flex overflow-hidden rounded-md border border-line-strong bg-app-surface">
               {RANGES.map((value) => (

@@ -191,6 +191,8 @@ export interface WatermarkTask {
   filename: string
   quality: WatermarkQuality
   region: WatermarkRegion
+  regions?: WatermarkRegion[]
+  method?: string
   status: WatermarkStatus
   progress: number
   eta_seconds: number | null
@@ -216,9 +218,19 @@ export interface WatermarkInspect {
   size: number
   preview_url: string
   region: WatermarkRegion
+  regions?: WatermarkRegion[]
   region_source: 'preset' | 'default'
+  lama_ready?: boolean
   options: WatermarkQualityOption[]
   task: WatermarkTask | null
+}
+
+export interface WatermarkLamaStatus {
+  ready: boolean
+  runtime_ready: boolean
+  status: 'idle' | 'downloading' | 'ready' | 'error'
+  percent: number
+  error?: string
 }
 
 /** 内容提取(网页文章)的预览结果 */
@@ -235,6 +247,38 @@ export interface ContentExtractResult {
   word_count: number
   elapsed: number
   notice: string
+  rendered_by?: 'static' | 'browser'
+}
+
+export interface ContentDiscoverItem {
+  url: string
+  title: string
+  same_host: boolean
+  path_match: boolean
+}
+
+export interface ContentDiscoverResponse {
+  url: string
+  title: string
+  total: number
+  items: ContentDiscoverItem[]
+}
+
+export interface ContentBatchSaveItem {
+  url: string
+  ok: boolean
+  article_id?: string
+  title?: string
+  images_saved?: number
+  videos_saved?: number
+  error?: string
+}
+
+export interface ContentBatchSaveResponse {
+  total: number
+  succeeded: number
+  failed: number
+  results: ContentBatchSaveItem[]
 }
 
 export interface ContentSaveResult {

@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { modelSettingsApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { LocalModelsBoard } from './LocalModelsBoard'
 import { rememberKey, selectProvider } from './modelSettingsDraft'
 import { cn } from '@/lib/utils'
 import type {
@@ -407,6 +408,8 @@ export function ModelSettingsPage() {
             </div>
           </div>
         </section>
+
+        <LocalModelsBoard />
       </div>
     </div>
   )

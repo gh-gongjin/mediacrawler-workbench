@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   AlertCircle,
   Check,
+  Download,
   FolderOpen,
   ListMusic,
   Loader2,
@@ -595,6 +596,32 @@ export function MusicCollections({ library }: MusicCollectionsProps) {
                 >
                   <Plus className="h-3 w-3" />
                   {addOpen ? t('collections.addClose') : t('collections.addTracks')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-collection-action="export-m3u8"
+                  className="h-7 gap-1 px-2 text-[11px]"
+                  onClick={() => {
+                    window.open(musicApi.exportCollectionUrl(active.collection_id, 'm3u8'), '_blank')
+                  }}
+                >
+                  <Download className="h-3 w-3" />
+                  M3U8
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-collection-action="export-zip"
+                  className="h-7 gap-1 px-2 text-[11px]"
+                  onClick={() => {
+                    window.open(musicApi.exportCollectionUrl(active.collection_id, 'zip'), '_blank')
+                  }}
+                >
+                  <Download className="h-3 w-3" />
+                  ZIP
                 </Button>
                 <Button
                   type="button"

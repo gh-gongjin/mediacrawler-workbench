@@ -10,12 +10,151 @@ import subprocess
 import time
 import socket
 import signal
+import json
+import shutil
 from typing import Optional, List, Tuple
 import asyncio
 from pathlib import Path
 
 from tools import utils
 from tools.console_decode import decode_console
+
+
+# ---------------------------------------------------------------------------
+# 启动开关与 profile 体积治理
+#
+# 采集/发布共用的 Chromium profile 会被浏览器自己塞进一堆与采集无关的东西：
+# 2026-12 实测单个抖音 profile 里 OptGuideManifestModel 堆到 3.5G、
+# component_crx_cache 2.4G，23 个 profile 合计 9.7G，其中真正的登录态只有 0.5G。
+# 处理分两端：启动参数关掉模型下载（不再产生），启动前清掉历史残留（已产生的）。
+# ---------------------------------------------------------------------------
+
+#: 统一禁用的 Chromium 特性。OptimizationGuide* 是那几 GB 模型权重的来源，
+#: TranslateUI 是既有行为，合并成一条 --disable-features（Chromium 只认最后一条）。
+DISABLED_CHROMIUM_FEATURES: Tuple[str, ...] = (
+    "TranslateUI",
+    "OptimizationGuideModelDownloading",
+    "OptimizationGuideOnDeviceModel",
+    "OptimizationHints",
+)
+
+#: 每次启动都清：纯 Chrome 自产垃圾，与登录态无关。
+#: 注意前两项是**两个不同的目录名**——抖音采集 profile 用 OptGuideManifestModel，
+#: 扫码/发布 profile 用 OptimizationGuideModelsManifest，漏一个就会漏清。
+_PROFILE_ALWAYS_PURGE: Tuple[str, ...] = (
+    "OptGuideManifestModel",
+    "OptimizationGuideModelsManifest",
+    "component_crx_cache",
+    "BrowserMetrics",
+)
+
+#: 按间隔清：着色器缓存，删了自动重建
+_PROFILE_PERIODIC_PURGE: Tuple[str, ...] = (
+    "GrShaderCache",
+    "ShaderCache",
+    "DawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GPUPersistentCache",
+)
+
+#: 按间隔清，位于 Default/ 下。这些删了浏览器要重新下资源，别每次启动都动
+_PROFILE_PERIODIC_PURGE_IN_DEFAULT: Tuple[str, ...] = (
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "Media Cache",
+    "Service Worker/CacheStorage",
+)
+
+_PROFILE_CLEANUP_MARKER = ".mw_profile_cleanup"
+_PROFILE_CLEANUP_INTERVAL_SECONDS = 7 * 24 * 60 * 60
+
+
+def merge_disabled_features(args: List[str]) -> List[str]:
+    """把统一禁用的特性并进已有的 ``--disable-features``，返回新的参数列表。
+
+    Chromium 只认最后一条 ``--disable-features``，直接追加会把调用方自己写的
+    特性集顶掉（例如去掉 TranslateUI 的旧写法后仍要保留其它调用方的项）。
+    这里先摘掉所有同名参数，合并去重后再补一条。
+    """
+    merged: List[str] = []
+    rest: List[str] = []
+    for arg in args:
+        if arg.startswith("--disable-features="):
+            merged.extend(item for item in arg.split("=", 1)[1].split(",") if item)
+        else:
+            rest.append(arg)
+    for feature in DISABLED_CHROMIUM_FEATURES:
+        if feature not in merged:
+            merged.append(feature)
+    rest.append("--disable-features=" + ",".join(merged))
+    return rest
+
+
+def _remove_cache_dir(path: Path) -> str:
+    """删掉一个缓存目录；被浏览器占用时静默跳过，下次启动再试。"""
+    try:
+        if not path.is_dir():
+            return ""
+        shutil.rmtree(path)
+        return path.name
+    except Exception:  # noqa: BLE001 - 清缓存失败不影响启动
+        return ""
+
+
+def _periodic_purge_due(marker: Path, now: float) -> bool:
+    try:
+        payload = json.loads(marker.read_text(encoding="utf-8"))
+        last = float(payload.get("last_periodic_purge") or 0)
+    except Exception:  # noqa: BLE001 - 标记损坏按「该清了」处理
+        last = 0.0
+    return (now - last) >= _PROFILE_CLEANUP_INTERVAL_SECONDS
+
+
+def purge_profile_cache(user_data_dir: Optional[str], *, now: Optional[float] = None) -> List[str]:
+    """清理 profile 里与登录态无关的缓存，返回被删掉的目录名。
+
+    只动白名单路径：Cookies / Local Storage / IndexedDB / Web Data / Login Data /
+    Preferences 一律不碰。目录被占用就跳过，不抛异常、不阻塞启动。
+    """
+    if not user_data_dir:
+        return []
+    root = Path(user_data_dir)
+    if not root.is_dir():
+        return []
+
+    timestamp = time.time() if now is None else now
+    removed: List[str] = []
+
+    for name in _PROFILE_ALWAYS_PURGE:
+        hit = _remove_cache_dir(root / name)
+        if hit:
+            removed.append(hit)
+
+    marker = root / _PROFILE_CLEANUP_MARKER
+    if _periodic_purge_due(marker, timestamp):
+        for name in _PROFILE_PERIODIC_PURGE:
+            hit = _remove_cache_dir(root / name)
+            if hit:
+                removed.append(hit)
+        for name in _PROFILE_PERIODIC_PURGE_IN_DEFAULT:
+            hit = _remove_cache_dir(root / "Default" / Path(*name.split("/")))
+            if hit:
+                removed.append(name)
+        try:
+            marker.write_text(
+                json.dumps({"last_periodic_purge": timestamp}),
+                encoding="utf-8",
+            )
+        except Exception:  # noqa: BLE001 - 写不了标记只会多清一次
+            pass
+
+    if removed:
+        utils.logger.info(
+            f"[ProfileCache] 已清理 {root.name}: {', '.join(removed)}"
+        )
+    return removed
 
 
 class BrowserLauncher:
@@ -122,7 +261,6 @@ class BrowserLauncher:
             "--disable-background-timer-throttling",
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
-            "--disable-features=TranslateUI",
             "--disable-ipc-flooding-protection",
             "--disable-hang-monitor",
             "--disable-prompt-on-repost",
@@ -162,8 +300,12 @@ class BrowserLauncher:
                 "--start-maximized",  # Maximize window, more like real user
             ])
 
+        # 统一禁用特性（只留一条 --disable-features）并清掉 profile 里的历史缓存
+        args = merge_disabled_features(args)
+
         # User data directory
         if user_data_dir:
+            purge_profile_cache(user_data_dir)
             args.append(f"--user-data-dir={user_data_dir}")
 
         utils.logger.info(f"[BrowserLauncher] Launching browser: {browser_path}")
@@ -396,6 +538,8 @@ def ensure_playwright_chromium_fallback() -> None:
             for flag in default_flags:
                 if flag not in extra_args:
                     extra_args.append(flag)
+            # 关掉优化指南模型下载等无用户价值、却会把 profile 撑到 GB 级的特性
+            extra_args = merge_disabled_features(extra_args)
             kwargs["args"] = extra_args
 
             if kwargs.get("executablePath") or kwargs.get("channel"):
@@ -420,6 +564,9 @@ def ensure_playwright_chromium_fallback() -> None:
 
         async def _patched_launch_persistent(self, userDataDir, *args, **kwargs):
             _inject_system_browser_if_needed(self, kwargs)
+            # 持久 profile 起之前先清缓存：登录态在 Cookies/IndexedDB 里，不受影响
+            if getattr(self, "name", "") == "chromium" and userDataDir:
+                purge_profile_cache(str(userDataDir))
             return await orig_launch_persistent(self, userDataDir, *args, **kwargs)
 
         BrowserType.launch = _patched_launch

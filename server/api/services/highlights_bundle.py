@@ -23,6 +23,7 @@ import jieba
 from . import highlights as analysis
 from . import highlights_platforms as platforms
 from . import highlights_render as render
+from . import model_settings
 
 _STOPWORDS = {
     "我们", "你们", "他们", "自己", "这个", "那个", "就是", "不是", "可以", "什么",
@@ -167,6 +168,94 @@ def build_meta(
         "tags": tags,
         "cover": "",
         "items": clip_materials(picks, title, codes),
+    }
+
+
+async def polish_meta(
+    picks: List[Dict[str, Any]],
+    title: str,
+    codes: List[str],
+    current_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """用已配置大模型把规则物料润色成更有传播力的平台标题、简介与话题。"""
+    try:
+        config = model_settings.resolve_settings()
+    except model_settings.ModelSettingsError as exc:
+        raise ValueError("请先在「模型设置」中配置大模型，再使用 AI 润色") from exc
+
+    base = dict(current_meta or build_meta(picks, title, codes))
+    limit = platforms.title_limit(codes) or 30
+    tag_limit = 5
+    for code in codes:
+        try:
+            tag_limit = min(tag_limit, int(platforms.get_platform(code).get("max_tags") or 5))
+        except platforms.PlatformError:
+            continue
+
+    clips_brief = [
+        {
+            "i": int(pick.get("i") or 0),
+            "kind": str(pick.get("kind") or ""),
+            "text": str(pick.get("text") or pick.get("first") or "")[:300],
+        }
+        for pick in picks
+    ]
+    prompt = (
+        "你是短视频爆款运营编辑。请根据以下高光片段内容，生成更有吸引力且不夸大事实的发布文案。\n"
+        f"要求：\n1. 每条标题不超过 {limit} 字；\n"
+        f"2. 话题词 tags 最多 {tag_limit} 个，不带 #；\n"
+        "3. 严格返回 JSON 对象，格式为："
+        '{"titles":["总标题1","总标题2"],"desc":"整批简介","tags":["话题1","话题2"],'
+        '"items":[{"i":段号,"title":"该段爆款标题","desc":"该段简介"}]}\n\n'
+        f"原片标题：{title}\n"
+        f"片段列表：{json.dumps(clips_brief, ensure_ascii=False)}"
+    )
+    reply = await model_settings.chat(
+        config,
+        [{"role": "user", "content": prompt}],
+        temperature=0.5,
+    )
+    parsed = analysis._extract_json(reply)
+    if not isinstance(parsed, dict):
+        raise ValueError("模型返回的文案格式无法解析")
+
+    titles = [
+        _clean_title(str(item), limit)
+        for item in (parsed.get("titles") or [])
+        if _clean_title(str(item), limit)
+    ][:3] or list(base.get("titles") or [])
+    desc = str(parsed.get("desc") or base.get("desc") or "").strip()[:300]
+    tags = [
+        str(item).strip().lstrip("#")
+        for item in (parsed.get("tags") or [])
+        if str(item).strip().lstrip("#")
+    ][:tag_limit] or list(base.get("tags") or [])
+
+    raw_items = {
+        int(row.get("i") or 0): row
+        for row in (parsed.get("items") or [])
+        if isinstance(row, dict)
+    }
+    items: List[Dict[str, Any]] = []
+    for row in base.get("items") or []:
+        seg_i = int(row.get("i") or 0)
+        ai_row = raw_items.get(seg_i) or {}
+        ai_title = _clean_title(str(ai_row.get("title") or ""), limit)
+        ai_desc = str(ai_row.get("desc") or "").strip()
+        items.append(
+            {
+                "i": seg_i,
+                "title": ai_title or str(row.get("title") or ""),
+                "desc": ai_desc or str(row.get("desc") or ""),
+            }
+        )
+
+    return {
+        "titles": titles,
+        "desc": desc,
+        "tags": tags,
+        "cover": str(base.get("cover") or ""),
+        "items": items,
     }
 
 

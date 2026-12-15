@@ -94,7 +94,12 @@ async def fetch_platform(request: PlatformSubtitleRequest):
 async def generate(request: SubtitleGenerateRequest):
     try:
         return await subtitle_manager.generate(
-            request.path, request.target, request.keep_source, request.model, request.fast
+            request.path,
+            request.target,
+            request.keep_source,
+            request.model,
+            request.fast,
+            request.high_quality,
         )
     except SubtitleError as exc:
         raise _http_error(exc) from exc

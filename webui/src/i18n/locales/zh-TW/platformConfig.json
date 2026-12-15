@@ -1,0 +1,177 @@
+{
+  "page": {
+    "title": "平台設定",
+    "description": "各平台的登入狀態集中儲存一份，採集時直接重複使用，不用每次掃碼。",
+    "loading": "正在讀取平台登入狀態…",
+    "empty": "沒有可設定的平台",
+    "localOnly": "登入狀態僅儲存在本機，不會上傳至任何伺服器。"
+  },
+  "summary": {
+    "configured": "{{count}} 個平台已設定",
+    "incomplete": "{{count}} 個待完善"
+  },
+  "action": {
+    "checkAll": "重新驗證全部",
+    "checking": "驗證中…",
+    "check": "重新驗證",
+    "delete": "刪除登入狀態",
+    "saveCookie": "儲存 Cookie",
+    "clear": "清空",
+    "cancel": "取消",
+    "save": "儲存"
+  },
+  "state": {
+    "saved": "已設定",
+    "incomplete": "待完善",
+    "expired": "已失效",
+    "missing": "未設定",
+    "scanning": "登入中",
+    "savedApiBlocked": "已登入 · 介面異常",
+    "savedBrowser": "已登入",
+    "notRequired": "無需登入"
+  },
+  "group": {
+    "domestic": "自媒體採集 · 國內",
+    "foreign": "自媒體採集 · 國外",
+    "video_site": "影音網站"
+  },
+  "rail": {
+    "total": "共 {{count}} 個平台"
+  },
+  "card": {
+    "loginMethod": "登入方式",
+    "account": "帳號",
+    "savedAt": "儲存時間",
+    "lastChecked": "最後驗證",
+    "profileState": "採集瀏覽器的登入狀態",
+    "storage": "儲存位置",
+    "storageBrowser": "本機瀏覽器設定檔目錄與本機設定中",
+    "storageLocal": "本機設定中",
+    "methodCookie": "貼上 Cookie",
+    "methodBrowser": "瀏覽器登入",
+    "browserTitle": "瀏覽器登入",
+    "browserHint": "點開後會開啟該平台的登入頁；登入成功（會員帳號也算）後，工作階段就會留在本機瀏覽器設定中，採集時自動重複使用，不用再登入一次。",
+    "browserNotRequired": "該平台採訪客模式採集，不需要登入。",
+    "browserOpen": "開啟瀏覽器登入",
+    "browserOpening": "正在開啟瀏覽器…",
+    "browserOpened": "瀏覽器已開啟，登入完成後切換回本頁會自動驗證",
+    "browserOpenFailed": "開啟瀏覽器失敗：{{message}}",
+    "browserStatusTitle": "登入狀態",
+    "browserStatusHint": "登入狀態儲存在本機瀏覽器設定檔目錄中；過期後這裡會提示未登入，點擊「重新驗證」可隨時重新讀取本機 Cookie 確認。",
+    "waysTitle": "設定方式",
+    "scanTitle": "掃碼登入",
+    "scanBadge": "推薦",
+    "scanVideoSite": "影音網站在下載頁的瀏覽器中登入，工作階段會留在該瀏覽器裡，這裡不單獨設定。",
+    "scanNoBrowser": "該平台採集時不啟動瀏覽器，登入狀態就是一段 Cookie，只能貼上。",
+    "scanCookieOnly": "該平台暫不支援在這裡掃碼登入；貼上 Cookie 後每次採集會自動帶上，也可以在採集開啟的視窗中手動登入。",
+    "scanPlanned": "點開後自動開啟瀏覽器，掃碼即儲存；下次採集直接重複使用，不用再掃。",
+    "scanOpen": "開啟掃碼登入",
+    "scanBrowserTitle": "瀏覽器登入",
+    "scanBrowserHint": "點開後會開啟該平台的登入頁，在視窗裡用你自己的帳號登入完成即可；登入狀態會自動識別並儲存，不用手動複製 Cookie。",
+    "scanBrowserOpen": "開啟登入視窗",
+    "scanWorking": "正在開啟瀏覽器…",
+    "cookieTitle": "貼上 Cookie",
+    "cookieHint": "從已登入的瀏覽器中複製整段 Cookie 貼進來，儲存後每次採集自動帶上。",
+    "cookiePlaceholder": "貼上完整 Cookie 字串…",
+    "accountPlaceholder": "帳號備註（選填，方便自己區分）",
+    "cookieMeta": "{{length}} 字元 · 上次儲存 {{time}}",
+    "cookieEmpty": "還沒有儲存過 Cookie",
+    "maskedHint": "欄位內是上次儲存的遮罩預覽，貼上新的 Cookie 才會覆蓋。",
+    "cookieUnsupported": "該平台只走瀏覽器登入，不支援貼上 Cookie。",
+    "usageTitle": "採集時怎麼用",
+    "neverChecked": "未驗證"
+  },
+  "profile": {
+    "notApplicable": "該平台不用瀏覽器登入",
+    "unknown": "未偵測",
+    "valid": "已登入",
+    "missing": "未登入"
+  },
+  "check": {
+    "cookieOk": "含登入憑證",
+    "cookieIncomplete": "缺登入憑證",
+    "cookieExpired": "登入狀態已失效",
+    "cookieUnknown": "無法離線判定",
+    "apiOk": "介面可用",
+    "apiBlocked": "介面無法使用",
+    "apiUnknown": "介面未偵測"
+  },
+  "options": {
+    "hint": "在此統一設定該平台採集時的瀏覽器視窗、起始頁與儲存格式；開始採集時將直接從設定中心讀取。"
+  },
+  "usage": {
+    "source": "登入方式",
+    "sourceValue": "預設取這裡儲存的登入狀態",
+    "manual": "採集頁手動填寫的 Cookie",
+    "manualValue": "優先於這裡",
+    "expired": "這裡的登入狀態失效時",
+    "expiredValue": "採集頁提示「前往平台設定重新登入」",
+    "auto": "自動追蹤更新 / 定時採集",
+    "autoValue": "同樣重複使用，不額外彈窗"
+  },
+  "accounts": {
+    "rename": "重新命名",
+    "renameTitle": "修改帳號名稱",
+    "renameDescription": "為 {{platform}} 的帳號「{{account}}」換個好認的名稱，登入狀態與採集設定不受影響。",
+    "title": "帳號（{{count}}）",
+    "hint": "同一平台可以儲存多個帳號，採集時系統會自動在這些帳號間輪換；也可以在採集頁固定使用某一個。每個帳號各自使用一份獨立的瀏覽器設定檔目錄。",
+    "add": "新增帳號",
+    "addTitle": "新增帳號",
+    "addDescription": "為 {{platform}} 新增一個帳號欄位。可以現在貼上 Cookie，也可以建立後用掃碼登入補齊。",
+    "namePlaceholder": "帳號名稱（例如：主帳號 / 副帳號）",
+    "cookiePlaceholder": "貼上該帳號的完整 Cookie（選填）",
+    "addHint": "儲存後預設帳號不變；沒有預設帳號時，第一個帳號會成為預設帳號。",
+    "create": "建立帳號",
+    "empty": "還沒有帳號。使用下方的掃碼登入或貼上 Cookie 會建立第一個帳號。",
+    "defaultTag": "預設",
+    "setDefault": "設為預設",
+    "check": "驗證",
+    "delete": "刪除",
+    "deleteTitle": "刪除帳號",
+    "deleteDescription": "刪除後，{{platform}} 的這個帳號（{{account}}）及其儲存的登入狀態會一併移除，其他帳號不受影響。"
+  },
+  "delete": {
+    "title": "刪除登入狀態",
+    "description": "刪除後，{{platform}} 的採集會回到開啟瀏覽器掃碼的方式。已儲存的 Cookie 會從本機設定中移除。"
+  },
+  "scan": {
+    "title": "{{platform}} · 掃碼登入",
+    "browserTitle": "{{platform}} · 瀏覽器登入",
+    "description": "瀏覽器已經開啟至 {{platform}} 登入頁，掃碼後本頁會自動識別並儲存登入狀態；儲存完成後此視窗會自動關閉。",
+    "browserDescription": "登入視窗已開啟至 {{platform}} 登入頁，在視窗裡用你自己的帳號登入即可；識別到登入狀態後會自動儲存並關閉視窗。",
+    "qrAlt": "{{platform}} 登入 QR Code",
+    "qrPlaceholder": "正在取得 QR Code…",
+    "keepWindow": "瀏覽器視窗在背景執行，請勿關閉",
+    "confirm": "我已掃碼，儲存登入狀態",
+    "browserConfirm": "我已登入，儲存登入狀態",
+    "confirming": "正在檢查…",
+    "notReady": "尚未識別到登入憑證，確認掃碼完成後再點擊一次",
+    "expired": "掃碼登入工作階段已過期，請重新開啟掃碼登入",
+    "status": {
+      "starting": "正在開啟瀏覽器",
+      "waiting": "等待掃碼",
+      "saved": "已儲存登入狀態",
+      "failed": "掃碼登入失敗",
+      "cancelled": "已取消"
+    }
+  },
+  "toast": {
+    "saved": "Cookie 已儲存",
+    "saveFailed": "儲存失敗：{{message}}",
+    "deleted": "登入狀態已刪除",
+    "deleteFailed": "刪除失敗：{{message}}",
+    "checked": "驗證完成",
+    "checkedAll": "全部平台驗證完成",
+    "checkFailed": "驗證失敗：{{message}}",
+    "scanSaved": "{{platform}} 登入狀態已儲存",
+    "scanFailed": "掃碼登入失敗：{{message}}",
+    "accountCreated": "帳號已建立",
+    "accountCreateFailed": "建立帳號失敗：{{message}}",
+    "accountUpdated": "帳號已更新",
+    "accountUpdateFailed": "更新帳號失敗：{{message}}",
+    "accountDeleted": "帳號已刪除",
+    "accountDeleteFailed": "刪除帳號失敗：{{message}}",
+    "defaultAccountSet": "已設為預設帳號",
+    "defaultAccountFailed": "設定預設帳號失敗：{{message}}"
+  }
+}

@@ -41,7 +41,7 @@ def store(tmp_path, monkeypatch):
 
 
 def test_settings_default_to_off_without_file_or_env(store):
-    assert store.get() == {"embed_metadata": False}
+    assert store.get() == dict(settings_mod.DEFAULTS)
     assert store.path.is_file() is False, "只是读一下不应该凭空造出配置文件"
 
 
@@ -72,7 +72,7 @@ def test_update_persists_and_survives_restart(store):
     assert store.update({"embed_metadata": True})["embed_metadata"] is True
 
     saved = json.loads(store.path.read_text(encoding="utf-8"))
-    assert saved == {"embed_metadata": True}
+    assert saved["embed_metadata"] is True
     assert store.path.with_name(store.path.name + ".tmp").exists() is False, "原子写不能留临时文件"
 
     # 模拟重启：新实例从盘上读回来
@@ -101,7 +101,8 @@ def test_non_boolean_values_are_normalized(store, raw, expected):
 
 def test_unknown_fields_are_dropped(store):
     data = store.update({"embed_metadata": True, "whatever": "x"})
-    assert data == {"embed_metadata": True}
+    assert data["embed_metadata"] is True
+    assert "whatever" not in data
 
 
 def test_string_false_values_are_not_truthy(store):
@@ -118,7 +119,7 @@ def test_empty_update_keeps_current_value(store):
 def test_corrupt_file_falls_back_to_default(store):
     store.path.parent.mkdir(parents=True, exist_ok=True)
     store.path.write_text("{ not json", encoding="utf-8")
-    assert MusicSettings().get() == {"embed_metadata": False}
+    assert MusicSettings().get() == dict(settings_mod.DEFAULTS)
 
 
 def test_reload_picks_up_a_new_data_home(store, tmp_path, monkeypatch):
@@ -156,14 +157,14 @@ def test_settings_endpoint_round_trip(store, monkeypatch):
 
     first = client.get("/api/music/settings")
     assert first.status_code == 200
-    assert first.json() == {"embed_metadata": False}
+    assert first.json()["embed_metadata"] is False
 
     saved = client.patch("/api/music/settings", json={"embed_metadata": True})
     assert saved.status_code == 200
-    assert saved.json() == {"embed_metadata": True}
-    assert json.loads(store.path.read_text(encoding="utf-8")) == {"embed_metadata": True}
+    assert saved.json()["embed_metadata"] is True
+    assert json.loads(store.path.read_text(encoding="utf-8"))["embed_metadata"] is True
 
-    assert client.get("/api/music/settings").json() == {"embed_metadata": True}
+    assert client.get("/api/music/settings").json()["embed_metadata"] is True
 
 
 def test_settings_endpoint_ignores_empty_patch(store, monkeypatch):
@@ -173,4 +174,4 @@ def test_settings_endpoint_ignores_empty_patch(store, monkeypatch):
     store.update({"embed_metadata": True})
     client = TestClient(app)
 
-    assert client.patch("/api/music/settings", json={}).json() == {"embed_metadata": True}
+    assert client.patch("/api/music/settings", json={}).json()["embed_metadata"] is True

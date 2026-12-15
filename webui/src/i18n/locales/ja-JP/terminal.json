@@ -1,0 +1,35 @@
+{
+  "page": {
+    "title": "実行ログ",
+    "description": "収集プロセスの標準出力がここにリアルタイムで表示されます。"
+  },
+  "header": {
+    "entries": "{{count}} 件",
+    "clear": "クリア",
+    "restore": "すべて復元",
+    "autoScroll": "自動スクロール",
+    "filter": "レベル"
+  },
+  "filter": {
+    "all": "すべて",
+    "info": "情報",
+    "success": "成功",
+    "warning": "警告",
+    "error": "エラー",
+    "debug": "デバッグ"
+  },
+  "empty": {
+    "title": "ログはありません",
+    "description": "収集タスクを開始すると、実行出力がここにリアルタイムで表示されます。",
+    "filtered": "このレベルのログはありません",
+    "clearFilter": "すべてのレベルを表示"
+  },
+  "status": {
+    "live": "ライブ",
+    "offline": "オフライン"
+  },
+  "clearedHint": "表示をクリアしました。過去のログはサーバー側に保持されています。",
+  "footer": {
+    "openFullPage": "ログページを開く"
+  }
+}

@@ -41,6 +41,8 @@ import {
 } from '@/components/ui/dialog'
 import { VideoStage } from '@/components/ui/video-stage'
 import { VideoProgressBar } from '@/components/ui/video-progress-bar'
+import { VideoToolbar } from '@/components/ui/video-toolbar'
+import { useVideoTools } from '@/hooks/useVideoTools'
 import { ArticleBody } from '@/components/library/ArticleBody'
 import { ImageViewer } from '@/components/library/ImageViewer'
 import { MediaOutputsAction } from '@/components/library/mediaOutputs/MediaOutputsAction'
@@ -2085,6 +2087,13 @@ function NoteDetailPanel({
   // 封面只用本机服务的；平台图床的远程封面多半取不到，只会黑屏
   const localCover = material.cover.startsWith('/api/') ? material.cover : undefined
 
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const tools = useVideoTools({
+    videoRef,
+    title: material.title,
+    resetKey: material.id,
+  })
+
   const handleFullscreen = () => {
     const player = document.querySelector<HTMLVideoElement>(
       `[data-social-video="${material.id}"]`,
@@ -2228,27 +2237,50 @@ function NoteDetailPanel({
                 )}
               </div>
             </div>
-            <video
-              data-social-video={material.id}
-              controls
-              playsInline
-              preload="auto"
-              poster={localCover}
-              src={videoSrc}
-              className="mt-2 max-h-[280px] w-full rounded-lg border border-line bg-black object-contain"
-              onDoubleClick={handleFullscreen}
-            >
-              {subtitles.tracks.map((track) => (
-                <track
-                  key={track.key}
-                  kind="subtitles"
-                  src={track.src}
-                  srcLang={track.lang}
-                  label={track.label}
-                  default={track.default}
+            <div className="relative mt-2">
+              <video
+                ref={videoRef}
+                data-social-video={material.id}
+                controls
+                controlsList="nofullscreen"
+                playsInline
+                preload="auto"
+                poster={localCover}
+                src={videoSrc}
+                className={
+                  'max-h-[280px] w-full rounded-lg border border-line bg-black object-contain ' +
+                  (tools.mirrored ? 'scale-x-[-1]' : '')
+                }
+                onDoubleClick={handleFullscreen}
+              >
+                {subtitles.tracks.map((track) => (
+                  <track
+                    key={track.key}
+                    kind="subtitles"
+                    src={track.src}
+                    srcLang={track.lang}
+                    label={track.label}
+                    default={track.default}
+                  />
+                ))}
+              </video>
+              <div className="absolute right-2.5 top-2.5 z-10">
+                <VideoToolbar
+                  mirrored={tools.mirrored}
+                  playbackRate={tools.playbackRate}
+                  isRecording={tools.isRecording}
+                  recordSeconds={tools.recordSeconds}
+                  pipActive={tools.pipActive}
+                  onScreenshot={tools.takeScreenshot}
+                  onToggleRecord={tools.toggleRecording}
+                  onCycleRate={tools.cycleRate}
+                  onToggleMirror={tools.toggleMirror}
+                  onTogglePip={() => void tools.togglePip()}
+                  onToggleFullscreen={handleFullscreen}
+                  allowRate
                 />
-              ))}
-            </video>
+              </div>
+            </div>
             <VideoProgressBar
               selector={`[data-social-video="${material.id}"]`}
               srcKey={material.id}

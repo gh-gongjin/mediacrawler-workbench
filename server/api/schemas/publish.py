@@ -248,6 +248,7 @@ class PublishTaskCreate(BaseModel):
     account_id: str = ""
     duration: float = 0.0
     options: dict = Field(default_factory=dict)
+    scheduled_at: str = ""
 
 
 class PublishTask(BaseModel):
@@ -272,6 +273,7 @@ class PublishTask(BaseModel):
     retry_count: int = 0
     created_at: str = ""
     finished_at: str = ""
+    scheduled_at: str = ""
 
 
 class PublishTaskCreateResponse(BaseModel):

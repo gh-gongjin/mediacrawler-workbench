@@ -2,25 +2,36 @@ export function formatNumber(value: number, locale = 'zh-CN'): string {
   return new Intl.NumberFormat(locale).format(value)
 }
 
-/** 卡片上的计数按平台习惯压短：中文 1.5万 / 1.2亿，英文 15.4K / 1.2M，韩文 1.5만 / 1.2억。 */
+/** 卡片上的计数按平台习惯压短：简中 1.5万 / 1.2亿，繁中 1.5萬 / 1.2億，日文 1.5万 / 1.2億，英文 15.4K / 1.2M，韩文 1.5만 / 1.2억。 */
 export function formatCompactNumber(value: number, locale = 'zh-CN'): string {
   if (!Number.isFinite(value) || Math.abs(value) < 10_000) return formatNumber(value, locale)
   const lang = locale.toLowerCase()
-  const units: Array<[number, string]> = lang.startsWith('zh')
+  const isTradZh = lang === 'zh-tw' || lang === 'zh-hk' || lang === 'zh-mo' || lang.includes('hant')
+  const units: Array<[number, string]> = isTradZh
     ? [
-        [100_000_000, '亿'],
-        [10_000, '万'],
+        [100_000_000, '億'],
+        [10_000, '萬'],
       ]
-    : lang.startsWith('ko')
+    : lang.startsWith('ja')
       ? [
-          [100_000_000, '억'],
-          [10_000, '만'],
+          [100_000_000, '億'],
+          [10_000, '万'],
         ]
-      : [
-          [1_000_000_000, 'B'],
-          [1_000_000, 'M'],
-          [1_000, 'K'],
-        ]
+      : lang.startsWith('zh')
+        ? [
+            [100_000_000, '亿'],
+            [10_000, '万'],
+          ]
+        : lang.startsWith('ko')
+          ? [
+              [100_000_000, '억'],
+              [10_000, '만'],
+            ]
+          : [
+              [1_000_000_000, 'B'],
+              [1_000_000, 'M'],
+              [1_000, 'K'],
+            ]
   const sign = value < 0 ? '-' : ''
   const abs = Math.abs(value)
   for (const [base, suffix] of units) {

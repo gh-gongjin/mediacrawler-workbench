@@ -30,6 +30,21 @@ export interface ImageMakerInpaintStatus {
   download: ImageMakerDownloadState
 }
 
+export type MattingModelId = 'birefnet' | 'ppmattingv2'
+
+export interface ImageMakerMattingModelStatus {
+  ready: boolean
+  loaded?: boolean
+  model: string
+  bytes: number
+  download: ImageMakerDownloadState
+}
+
+export interface ImageMakerMattingStatus extends ImageMakerInpaintStatus {
+  loaded?: boolean
+  models?: Record<string, ImageMakerMattingModelStatus>
+}
+
 export interface ImageMakerStatus {
   ready: boolean
   runtime: boolean
@@ -38,6 +53,7 @@ export interface ImageMakerStatus {
   downloaded_bytes: number
   download: ImageMakerDownloadState
   inpaint: ImageMakerInpaintStatus
+  matting?: ImageMakerMattingStatus
 }
 
 export interface ImageMakerLine {
@@ -51,7 +67,10 @@ export interface ImageMakerLine {
   color2?: string | null
   weight: number
   vertical: boolean
-  /** song / kai / xingkai / lishu / hei */
+  angle?: number
+  align?: 'left' | 'center' | 'right'
+  letter_spacing?: number
+  /** song / kai / xingkai / lishu / hei 或自定义 font... */
   font: string
   /** 金属字描边 */
   stroke: boolean
@@ -68,12 +87,22 @@ export interface ImageMakerItem {
   height: number
   prepared: boolean
   erased: boolean
+  matted?: boolean
+  matte_model?: MattingModelId
   lines: ImageMakerLine[]
   created_at: string
   updated_at: string
   image_stamp: string
+  matte_stamp?: string
+  matte_roi?: number[] | null
 }
 
 export interface ImageMakerItemsResponse {
   items: ImageMakerItem[]
+}
+
+export interface ImageMakerSaveOutputResponse {
+  job_id: string
+  filename: string
+  path: string
 }

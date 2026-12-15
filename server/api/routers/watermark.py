@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -24,6 +25,7 @@ from ..schemas.watermark import (
     WatermarkTask,
     WatermarkTasksResponse,
 )
+from ..services import image_inpaint
 from ..services.watermark import WatermarkError, watermark_manager
 
 router = APIRouter(prefix="/watermark", tags=["watermark"])
@@ -73,9 +75,22 @@ async def start_watermark(request: WatermarkStartRequest):
             request.source_ref,
             request.quality,
             request.region,
+            request.regions,
         )
     except WatermarkError as exc:
         raise _http_error(exc) from exc
+
+
+@router.get("/lama/status")
+async def get_lama_status():
+    """查询图片 AI 修复（LaMa）模型是否就绪及下载进度。"""
+    return await asyncio.to_thread(image_inpaint.status)
+
+
+@router.post("/lama/download")
+async def download_lama_model():
+    """按需下载 LaMa ONNX 模型到 MODELS_DIR。"""
+    return await asyncio.to_thread(image_inpaint.start_download)
 
 
 @router.get("/tasks", response_model=WatermarkTasksResponse)

@@ -1,0 +1,26 @@
+{
+ "name": "英文男声 · 科技",
+ "prompt_text": "Welcome to this quick walkthrough. Today we are exploring how modern voice synthesis streamlines your creative workflow.",
+ "duration": 7.52,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "男声",
+  "英文",
+  "解说"
+ ],
+ "default_speed": 1.0,
+ "default_instruct": "",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 7.52,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.5,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.136,
+  "snr_db": 44.3,
+  "issues": []
+ }
+}

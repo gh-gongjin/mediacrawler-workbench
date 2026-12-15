@@ -1,0 +1,191 @@
+{
+  "notification": {
+    "crawlStarted": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 収集を開始しました",
+      "body": "{{mode}} · {{targets}} 件の対象"
+    },
+    "crawlHumanVerify": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 人間認証が必要です",
+      "body": "ブラウザウィンドウを表示しました。ウィンドウ内でスライダーを操作して認証を完了すると、収集が自動的に再開されます"
+    },
+    "crawlFinished": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 収集完了",
+      "body": "コンテンツ {{contents}} · コメント {{comments}} · 所要時間 {{elapsed_text}}"
+    },
+    "crawlFailed": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 収集失敗",
+      "body": "{{reason_text}} · コンテンツ {{contents}} · コメント {{comments}}"
+    },
+    "crawlStopped": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 収集を停止しました",
+      "body": "保存済みコンテンツ {{contents}} · コメント {{comments}}"
+    },
+    "downloadCompleted": {
+      "title": "「{{platform}}」{{title}} · ダウンロード完了",
+      "body": "{{quality}} · {{size_text}}"
+    },
+    "downloadFailed": {
+      "title": "「{{platform}}」{{title}} · ダウンロード失敗",
+      "body": "{{title}}"
+    },
+    "downloadRejected": {
+      "title": "「{{platform}}」{{title}} · ダウンロードが拒否されました",
+      "body": "{{title}} · {{reason_text}}"
+    },
+    "videoBatchCompleted": {
+      "title": "「{{platform}}」{{title}} · ダウンロード完了",
+      "body": "成功 {{finished}} / {{total}} 本"
+    },
+    "videoBatchFailed": {
+      "title": "「{{platform}}」{{title}} · ダウンロード失敗",
+      "body": "成功 {{finished}} · 失敗 {{failed}} / {{total}} 本"
+    },
+    "watermarkCompleted": {
+      "title": "「{{platform}}」{{title}} · 透かし除去完了",
+      "body": "{{size_text}}"
+    },
+    "watermarkFailed": {
+      "title": "「{{platform}}」{{title}} · 透かし除去失敗",
+      "body": "{{title}}"
+    },
+    "audioExtractCompleted": {
+      "title": "「{{platform}}」{{title}} · 音声を抽出しました",
+      "body": "{{size_text}}"
+    },
+    "audioExtractFailed": {
+      "title": "「{{platform}}」{{title}} · 音声抽出失敗",
+      "body": "{{title}}"
+    },
+    "videoComposeCompleted": {
+      "title": "「{{platform}}」{{title}} · 動画生成完了",
+      "body": "{{clips}} クリップ · {{duration}} · {{size_text}}"
+    },
+    "videoComposeFailed": {
+      "title": "「{{platform}}」{{title}} · 動画生成失敗",
+      "body": "{{title}}"
+    },
+    "ttsCompleted": {
+      "title": "「{{platform}}」{{title}} · 音声合成完了",
+      "body": "{{duration}} 秒"
+    },
+    "subtitleCompleted": {
+      "title": "「{{platform}}」{{title}} · 英語字幕を生成しました",
+      "body": "再生時に自動で読み込まれます"
+    },
+    "subtitleFailed": {
+      "title": "「{{platform}}」{{title}} · 字幕生成失敗",
+      "body": "{{title}}"
+    },
+    "platformLoginExpired": {
+      "title": "「{{platform}}」ログインの有効期限が切れました",
+      "body": "会員限定コンテンツのダウンロードを続けるには再ログインしてください"
+    },
+    "trackingLoginPaused": {
+      "title": "「{{platform}}」更新追跡を一時停止しました",
+      "body": "ログインが切れたため、このプラットフォームの更新追跡を一時停止しています。再ログインすると自動再開します（他のプラットフォームには影響しません）"
+    },
+    "trackingRiskPaused": {
+      "title": "「{{platform}}」更新追跡を 6 時間一時停止しました",
+      "body": "プラットフォームの不正検知が連続して発生したため、{{time}} 後に自動再開します（他のプラットフォームには影響しません）"
+    },
+    "textExtractCompleted": {
+      "title": "「{{platform}}」{{title}} · テキストを抽出しました",
+      "body": "{{chars}} 文字"
+    },
+    "textExtractFailed": {
+      "title": "「{{platform}}」{{title}} · テキスト抽出失敗",
+      "body": "{{title}}"
+    },
+    "publishCompleted": {
+      "title": "「{{platform}}」投稿完了",
+      "body": "{{title}} · 公開範囲 {{visibility}}"
+    },
+    "publishFailed": {
+      "title": "「{{platform}}」投稿失敗",
+      "body": "{{title}} · {{reason}}"
+    }
+  },
+  "panel": {
+    "title": "通知",
+    "bell": "通知",
+    "unreadCount": "未読 {{count}} 件",
+    "markAllRead": "すべて既読にする",
+    "settings": "通知設定",
+    "retention": "直近 7 日間のみ保持 · 通知内容はこの端末にのみ保存されます",
+    "loadingMore": "過去の通知を読み込み中…"
+  },
+  "tabs": {
+    "all": "すべて",
+    "unread": "未読",
+    "error": "エラー"
+  },
+  "empty": {
+    "all": "通知はありません",
+    "unread": "未読の通知はありません",
+    "error": "エラー通知はありません",
+    "hint": "収集やダウンロードタスクの開始・終了時にここへ記録されます"
+  },
+  "settings": {
+    "title": "受信する通知",
+    "toast": "タスク完了時にトースト通知を表示",
+    "sound": "通知音",
+    "desktop": "デスクトップ通知",
+    "desktopHint": "デスクトップ版をインストールすると利用できます"
+  },
+  "categories": {
+    "crawl": "収集タスク",
+    "download": "ダウンロードタスク",
+    "account": "アカウントと利用枠",
+    "publish": "投稿タスク",
+    "system": "システム通知"
+  },
+  "actions": {
+    "viewTask": "タスクを見る",
+    "openFile": "ファイルを開く",
+    "retryDownload": "ダウンロードを再試行",
+    "viewQueue": "キューを見る",
+    "goLogin": "ログインへ"
+  },
+  "reason": {
+    "login_expired": "ログイン期限切れ",
+    "login_required": "ログインが必要です",
+    "risk_control": "プラットフォームの制限によりブロックされました",
+    "human_verification": "手動での認証が必要です",
+    "unavailable": "コンテンツを利用できません",
+    "blocked": "アクセスがブロックされました",
+    "no_results": "収集結果がありません",
+    "error": "実行エラー",
+    "queue_closed": "キューが停止しています",
+    "queue_full": "キューがいっぱいです",
+    "capacity_reduced": "キュー上限が引き下げられました",
+    "rejected": "キューによりタスクが拒否されました"
+  },
+  "mode": {
+    "search": "検索",
+    "detail": "詳細",
+    "creator": "クリエイター",
+    "feedCreator": "フィード"
+  },
+  "target": {
+    "crawlFallback": "収集タスク",
+    "downloadFallback": "ダウンロードタスク",
+    "more": " ほか {{count}} 件"
+  },
+  "duration": {
+    "minutes": "{{minutes}} 分 {{seconds}} 秒",
+    "seconds": "{{seconds}} 秒"
+  },
+  "time": {
+    "justNow": "たった今",
+    "minutesAgo": "{{count}} 分前",
+    "hoursAgo": "{{count}} 時間前",
+    "yesterday": "昨日 {{time}}"
+  },
+  "group": {
+    "today": "今日",
+    "yesterday": "昨日"
+  },
+  "toast": {
+    "close": "閉じる"
+  }
+}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, AudioLines, Loader2, Pause, Play, Sparkles } from 'lucide-react'
+import { AlertTriangle, AudioLines, Download, Loader2, Pause, Play, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import type { TtsVoice, TtsVoicePreview } from '@/types/tts'
 
 const TEXT_LIMIT = 100
+const INSTRUCT_PRESETS = ['自然口播', '开心兴奋', '温柔旁白', '低沉悬疑']
 
 interface VoicePreviewDialogProps {
   open: boolean
@@ -43,6 +44,8 @@ export function VoicePreviewDialog({
 }: VoicePreviewDialogProps) {
   const { t } = useTranslation('voices')
   const [text, setText] = useState('')
+  const [speed, setSpeed] = useState(1.0)
+  const [instruct, setInstruct] = useState('')
   const [result, setResult] = useState<TtsVoicePreview | null>(null)
   const [stamp, setStamp] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -58,6 +61,7 @@ export function VoicePreviewDialog({
     staleTime: 0,
   })
   const ready = Boolean(statusQuery.data?.runtime.ready && statusQuery.data?.models.ready)
+  const instructUnsupported = statusQuery.data?.instruct === false
 
   const needPrompt = !prompt.trim()
   const unsavedPrompt = !needPrompt && prompt.trim() !== savedPrompt.trim()
@@ -72,6 +76,8 @@ export function VoicePreviewDialog({
   useEffect(() => {
     if (!open) return
     setText(t('previewDefaultText'))
+    setSpeed(voice?.default_speed ?? 1.0)
+    setInstruct(voice?.default_instruct ?? '')
     setResult(null)
     setStamp(0)
     setError('')
@@ -85,7 +91,13 @@ export function VoicePreviewDialog({
   const previewMutation = useMutation({
     mutationFn: async () => {
       if (!voice) throw new Error(t('previewNeedPrompt'))
-      return (await ttsApi.previewVoice(voice.id, { text: text.trim() })).data
+      return (
+        await ttsApi.previewVoice(voice.id, {
+          text: text.trim(),
+          speed,
+          instruct: instruct.trim(),
+        })
+      ).data
     },
     onSuccess: (data) => {
       stopAudio()
@@ -201,6 +213,58 @@ export function VoicePreviewDialog({
             <span className="text-[11px] leading-5 text-ink-muted">{t('previewTextHint')}</span>
           </label>
 
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-app-surface-2 px-3 py-2.5">
+            <div className="flex items-center gap-3">
+              <span className="flex-none text-[11px] font-medium text-ink-secondary">语速</span>
+              <input
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.1}
+                value={speed}
+                onChange={(event) => setSpeed(Number(event.target.value))}
+                className="h-1 flex-1 accent-ink"
+              />
+              <span className="num w-10 text-right font-mono text-[11px] text-ink-muted">
+                {speed.toFixed(1)}×
+              </span>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-ink-secondary">语气指令（可选）</span>
+                <div className="flex flex-wrap gap-1">
+                  {INSTRUCT_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setInstruct((prev) => (prev === preset ? '' : preset))}
+                      className={cn(
+                        'rounded border px-1.5 py-[1px] text-[10px] transition-colors',
+                        instruct === preset
+                          ? 'border-ink bg-ink text-app-surface'
+                          : 'border-line bg-app-surface text-ink-muted hover:border-line-strong',
+                      )}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                value={instruct}
+                maxLength={200}
+                disabled={instructUnsupported}
+                placeholder={
+                  instructUnsupported
+                    ? '当前引擎版本不支持语气指令'
+                    : '例如：用温柔缓慢的语气读，或留空保持原音色'
+                }
+                onChange={(event) => setInstruct(event.target.value)}
+                className="h-7 w-full rounded border border-line bg-app-surface px-2 text-[11.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong disabled:opacity-50"
+              />
+            </div>
+          </div>
+
           {previewMutation.isPending && (
             <div className="rounded-lg border border-line bg-app-surface-2 px-3 py-2.5">
               <div className="flex items-center justify-between gap-2 text-[11px] text-ink-secondary">
@@ -244,6 +308,14 @@ export function VoicePreviewDialog({
                 <span className="num flex-none text-[10.5px] tabular-nums text-ink-muted">
                   {fmtTime(playhead * previewDuration)} / {fmtTime(previewDuration)}
                 </span>
+                <a
+                  href={ttsApi.previewAudioUrl(voice.id, stamp)}
+                  download={`${voice.name}-试听.wav`}
+                  title="下载试听音频"
+                  className="grid h-7 w-7 flex-none place-items-center rounded border border-line bg-app-surface text-ink-secondary hover:border-line-strong hover:text-ink"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </a>
               </div>
               <p className="mt-2 line-clamp-2 text-[11px] leading-5 text-ink-muted">{result.text}</p>
             </div>

@@ -15,12 +15,19 @@ from pydantic import BaseModel, Field
 VideoSitePlatformId = Literal[
     "qq", "youku", "iqiyi", "mgtv", "migu", "sohu", "bili", "hongguo"
 ]
+VideoSiteQualityId = Literal["best", "1080p", "720p", "480p"]
 
 
 class VideoSiteSearchRequest(BaseModel):
     platform: VideoSitePlatformId
     keyword: str = Field(min_length=1, max_length=100)
     page: int = Field(default=1, ge=1, le=20)
+
+
+class VideoSiteSearchAllRequest(BaseModel):
+    keyword: str = Field(min_length=1, max_length=100)
+    page: int = Field(default=1, ge=1, le=20)
+    platforms: Optional[List[VideoSitePlatformId]] = None
 
 
 class VideoSiteItem(BaseModel):
@@ -44,6 +51,21 @@ class VideoSiteSearchResponse(BaseModel):
     items: List[VideoSiteItem] = Field(default_factory=list)
     total: int = 0
     notice: str = ""
+
+
+class VideoSitePlatformSearchResult(BaseModel):
+    platform: str
+    platform_name: str
+    items: List[VideoSiteItem] = Field(default_factory=list)
+    total: int = 0
+    notice: str = ""
+    error: str = ""
+
+
+class VideoSiteSearchAllResponse(BaseModel):
+    keyword: str
+    page: int
+    results: List[VideoSitePlatformSearchResult] = Field(default_factory=list)
 
 
 class VideoSiteResolveLinkRequest(BaseModel):
@@ -87,12 +109,49 @@ class VideoSiteEpisodesResponse(BaseModel):
     episodes: List[VideoSiteEpisode] = Field(default_factory=list)
     total: int = 0
     notice: str = ""
+    downloaded_indexes: List[int] = Field(default_factory=list)
 
 
 class VideoSiteDownloadRequest(BaseModel):
     platform: VideoSitePlatformId
     item_id: str = Field(min_length=1, max_length=512)
     indexes: List[int] = Field(default_factory=list)
+    quality: VideoSiteQualityId = "720p"
+    concurrency: int = Field(default=1, ge=1, le=3)
+
+
+class VideoSiteWatchlistAddRequest(BaseModel):
+    platform: VideoSitePlatformId
+    item_id: str = Field(min_length=1, max_length=512)
+    title: str = Field(default="", max_length=200)
+    cover: str = Field(default="", max_length=1024)
+    quality: VideoSiteQualityId = "720p"
+    auto_download: bool = True
+
+
+class VideoSiteWatchlistItem(BaseModel):
+    id: str
+    platform: str
+    platform_name: str = ""
+    item_id: str
+    title: str
+    cover: str = ""
+    quality: VideoSiteQualityId = "720p"
+    auto_download: bool = True
+    last_episode_index: int = 0
+    last_episode_total: int = 0
+    updated_at: str = ""
+
+
+class VideoSiteWatchlistResponse(BaseModel):
+    items: List[VideoSiteWatchlistItem] = Field(default_factory=list)
+
+
+class VideoSiteWatchlistCheckResponse(BaseModel):
+    checked: int = 0
+    updated: int = 0
+    enqueued_tasks: List[str] = Field(default_factory=list)
+    items: List[VideoSiteWatchlistItem] = Field(default_factory=list)
 
 
 class VideoSiteDownloadItem(BaseModel):
@@ -133,6 +192,8 @@ class VideoSiteDownloadTask(BaseModel):
     # 任务开始到结束的秒数；运行中按当前时间算，尚未开始的为 0
     elapsed: int = 0
     notice: str = ""
+    quality: str = "720p"
+    concurrency: int = 1
 
 
 class VideoSiteDownloadTasksResponse(BaseModel):

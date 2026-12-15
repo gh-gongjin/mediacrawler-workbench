@@ -6,11 +6,20 @@ import {
   ChevronRight,
   ChevronUp,
   GripVertical,
+  ImagePlus,
   Loader2,
   Play,
+  RotateCw,
   Trash2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import type {
   ComposeClip,
   VideoComposeAudioMix,
@@ -48,6 +57,11 @@ interface ClipTimelineProps {
   onApplyPreset: (layout: VideoComposePresetLayout) => void
   onScreenLayoutChange: (firstUid: string, layout: VideoComposePresetLayout) => void
   onTrimChange: (uid: string, field: 'start' | 'end', value: string) => void
+  onClipAdjust: (
+    uid: string,
+    patch: { speed?: number; volume?: number; rotate?: 0 | 90 | 180 | 270; ken_burns?: boolean; duration?: number },
+  ) => void
+  onAddImageClip?: () => void
   onReset: (uid: string) => void
   onMove: (uid: string, delta: number) => void
   onRemove: (uid: string) => void
@@ -84,6 +98,8 @@ export function ClipTimeline({
   onApplyPreset,
   onScreenLayoutChange,
   onTrimChange,
+  onClipAdjust,
+  onAddImageClip,
   onReset,
   onMove,
   onRemove,
@@ -99,6 +115,14 @@ export function ClipTimeline({
   const [overUid, setOverUid] = useState('')
   const [overAfter, setOverAfter] = useState(false)
   const [activeGroup, setActiveGroup] = useState(0)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!task) return
+    setNowMs(Date.now())
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [task?.id])
 
   const groups = useMemo(() => screens.map((screen) => screen.items), [screens])
   const groupLayouts = useMemo(() => screens.map((screen) => screen.layout), [screens])
@@ -152,6 +176,17 @@ export function ClipTimeline({
           <span className="font-mono text-[11px] text-ink-muted">
             {t('clips.total', { time: formatDuration(total) })}
           </span>
+          {onAddImageClip && (
+            <button
+              type="button"
+              disabled={running}
+              onClick={onAddImageClip}
+              className="inline-flex items-center gap-1 rounded border border-line bg-app-surface-2 px-2 py-0.5 text-[11px] text-ink-secondary transition-colors hover:border-line-strong hover:text-ink disabled:opacity-40"
+            >
+              <ImagePlus className="h-3 w-3" />
+              {t('clips.addImage')}
+            </button>
+          )}
           <button
             type="button"
             disabled={clips.length === 0}
@@ -482,46 +517,154 @@ export function ClipTimeline({
                               </>
                             )}
                           </div>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-muted">
-                            <span className="text-ink-faint">{t('clips.trim')}</span>
-                            <label className="flex items-center gap-1">
-                              {t('clips.start')}
-                              <input
-                                value={draft.start}
-                                onChange={(event) =>
-                                  onTrimChange(clip.uid, 'start', event.target.value)
-                                }
-                                inputMode="numeric"
+                          {clip.item.kind === 'image' ? (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10.5px] text-ink-muted">
+                              <div className="flex items-center gap-1">
+                                <span className="text-ink-faint">{t('clips.imageDuration')}</span>
+                                <Select
+                                  value={String(Math.round(clip.end - clip.start))}
+                                  onValueChange={(v) =>
+                                    onClipAdjust(clip.uid, { duration: Number(v) })
+                                  }
+                                >
+                                  <SelectTrigger className="h-6 w-[62px] px-1.5 font-mono text-[10.5px]">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {[1, 2, 3, 4, 5, 8, 10, 15, 20].map((sec) => (
+                                      <SelectItem key={sec} value={String(sec)} className="font-mono text-[11px]">
+                                        {sec}s
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <label className="flex items-center gap-1">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(clip.ken_burns)}
+                                  onChange={(e) =>
+                                    onClipAdjust(clip.uid, { ken_burns: e.target.checked })
+                                  }
+                                  className="accent-info"
+                                />
+                                <span>{t('clips.kenBurns')}</span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextRotate = (((clip.rotate ?? 0) + 90) % 360) as 0 | 90 | 180 | 270
+                                  onClipAdjust(clip.uid, { rotate: nextRotate })
+                                }}
                                 className={cn(
-                                  'h-6 w-[56px] rounded border bg-app-surface-2 px-1.5 font-mono text-[10.5px] text-ink focus:outline-none focus:ring-1 focus:ring-ink/15',
-                                  valid ? 'border-line' : 'border-bad text-bad',
+                                  'inline-flex h-6 items-center gap-1 rounded border px-1.5 font-mono text-[10.5px] transition-colors',
+                                  (clip.rotate ?? 0) > 0
+                                    ? 'border-info/40 bg-info-soft text-info'
+                                    : 'border-line bg-app-surface-2 text-ink-muted hover:text-ink',
                                 )}
-                              />
-                            </label>
-                            <span>–</span>
-                            <label className="flex items-center gap-1">
-                              {t('clips.end')}
-                              <input
-                                value={draft.end}
-                                onChange={(event) => onTrimChange(clip.uid, 'end', event.target.value)}
-                                inputMode="numeric"
-                                className={cn(
-                                  'h-6 w-[56px] rounded border bg-app-surface-2 px-1.5 font-mono text-[10.5px] text-ink focus:outline-none focus:ring-1 focus:ring-ink/15',
-                                  valid ? 'border-line' : 'border-bad text-bad',
-                                )}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => onReset(clip.uid)}
-                              className="text-info hover:underline"
-                            >
-                              {t('clips.useFull')}
-                            </button>
-                            <span className="ml-auto font-mono text-ink-faint">
-                              {t('clips.used', { time: formatDuration(used) })}
-                            </span>
-                          </div>
+                              >
+                                <RotateCw className="h-3 w-3" />
+                                {clip.rotate ?? 0}°
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-muted">
+                                <span className="text-ink-faint">{t('clips.trim')}</span>
+                                <label className="flex items-center gap-1">
+                                  {t('clips.start')}
+                                  <input
+                                    value={draft.start}
+                                    onChange={(event) =>
+                                      onTrimChange(clip.uid, 'start', event.target.value)
+                                    }
+                                    inputMode="numeric"
+                                    className={cn(
+                                      'h-6 w-[56px] rounded border bg-app-surface-2 px-1.5 font-mono text-[10.5px] text-ink focus:outline-none focus:ring-1 focus:ring-ink/15',
+                                      valid ? 'border-line' : 'border-bad text-bad',
+                                    )}
+                                  />
+                                </label>
+                                <span>–</span>
+                                <label className="flex items-center gap-1">
+                                  {t('clips.end')}
+                                  <input
+                                    value={draft.end}
+                                    onChange={(event) => onTrimChange(clip.uid, 'end', event.target.value)}
+                                    inputMode="numeric"
+                                    className={cn(
+                                      'h-6 w-[56px] rounded border bg-app-surface-2 px-1.5 font-mono text-[10.5px] text-ink focus:outline-none focus:ring-1 focus:ring-ink/15',
+                                      valid ? 'border-line' : 'border-bad text-bad',
+                                    )}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => onReset(clip.uid)}
+                                  className="text-info hover:underline"
+                                >
+                                  {t('clips.useFull')}
+                                </button>
+                                <span className="ml-auto font-mono text-ink-faint">
+                                  {t('clips.used', { time: formatDuration(used) })}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10.5px] text-ink-muted">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-ink-faint">{t('clips.speed')}</span>
+                                  <Select
+                                    value={String(clip.speed ?? 1)}
+                                    onValueChange={(v) => onClipAdjust(clip.uid, { speed: Number(v) })}
+                                  >
+                                    <SelectTrigger className="h-6 w-[64px] px-1.5 font-mono text-[10.5px]">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => (
+                                        <SelectItem key={v} value={String(v)} className="font-mono text-[11px]">
+                                          {v}×
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <span className="text-ink-faint">{t('clips.volume')}</span>
+                                  <Select
+                                    value={String(clip.volume ?? 1)}
+                                    onValueChange={(v) => onClipAdjust(clip.uid, { volume: Number(v) })}
+                                  >
+                                    <SelectTrigger className="h-6 w-[68px] px-1.5 font-mono text-[10.5px]">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="0" className="text-[11px]">{t('clips.muted')}</SelectItem>
+                                      <SelectItem value="0.5" className="font-mono text-[11px]">50%</SelectItem>
+                                      <SelectItem value="1" className="font-mono text-[11px]">100%</SelectItem>
+                                      <SelectItem value="1.5" className="font-mono text-[11px]">150%</SelectItem>
+                                      <SelectItem value="2" className="font-mono text-[11px]">200%</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextRotate = (((clip.rotate ?? 0) + 90) % 360) as 0 | 90 | 180 | 270
+                                    onClipAdjust(clip.uid, { rotate: nextRotate })
+                                  }}
+                                  className={cn(
+                                    'inline-flex h-6 items-center gap-1 rounded border px-1.5 font-mono text-[10.5px] transition-colors',
+                                    (clip.rotate ?? 0) > 0
+                                      ? 'border-info/40 bg-info-soft text-info'
+                                      : 'border-line bg-app-surface-2 text-ink-muted hover:text-ink',
+                                  )}
+                                >
+                                  <RotateCw className="h-3 w-3" />
+                                  {clip.rotate ?? 0}°
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </div>
                         <div className="flex flex-none items-center gap-0.5">
                           <button
@@ -588,7 +731,28 @@ export function ClipTimeline({
             </button>
           </div>
           <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-ink-muted">
-            <span>{stageText}</span>
+            <span>
+              {stageText}
+              {(() => {
+                const createdMs = Date.parse(task.created_at || '')
+                if (!Number.isFinite(createdMs)) return null
+                const elapsed = Math.max(0, Math.floor((nowMs - createdMs) / 1000))
+                const eta =
+                  task.progress >= 3 && task.progress < 100
+                    ? Math.max(1, Math.round((elapsed * (100 - task.progress)) / task.progress))
+                    : null
+                return (
+                  <span className="ml-2 font-mono text-ink-faint">
+                    {eta !== null
+                      ? t('task.elapsedEta', {
+                          elapsed: formatDuration(elapsed),
+                          eta: formatDuration(eta),
+                        })
+                      : t('task.elapsed', { elapsed: formatDuration(elapsed) })}
+                  </span>
+                )
+              })()}
+            </span>
             <span className="font-mono">{t('task.progress', { progress: task.progress })}</span>
           </div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-app-surface-3">

@@ -74,6 +74,15 @@ const HANDOFF_PLATFORM: Record<string, string> = {
   shorts: 'youtube',
 }
 
+function toLocalDatetimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function defaultScheduleInput(): string {
+  return toLocalDatetimeInput(new Date(Date.now() + 60 * 60 * 1000))
+}
+
 function defaultDraft(work: PublishWork): PublishDraft {
   return {
     // 采集来的原始标题可能带一长串话题标签、超过平台上限；回填先截断，
@@ -315,8 +324,11 @@ export function PublishPage({ onGoSettings, onGoLibrary }: PublishPageProps) {
   const readyPlatforms = platforms.filter((platform) => platform.publish_ready)
   const implementedChannels = platformsQuery.data?.implemented_channels ?? 0
   const targets = readyPlatforms.filter((platform) => selectedPlatforms.includes(platform.code))
+  const scheduleValid =
+    !draft?.scheduleEnabled ||
+    (Boolean(draft.scheduledAt) && new Date(draft.scheduledAt || '').getTime() > Date.now() - 30_000)
   const canPublish =
-    targets.length > 0 && Boolean(current?.ready) && consent && !createTasks.isPending
+    targets.length > 0 && Boolean(current?.ready) && consent && scheduleValid && !createTasks.isPending
 
   const chosenChannel = (platform: PublishPlatform) => {
     const code =
@@ -595,6 +607,10 @@ export function PublishPage({ onGoSettings, onGoLibrary }: PublishPageProps) {
           transcode: draft.transcode,
           subtitle: draft.subtitle && current.has_subtitle && subtitleCapable,
         },
+        scheduled_at:
+          draft.scheduleEnabled && draft.scheduledAt
+            ? new Date(draft.scheduledAt).toISOString()
+            : undefined,
       })
       setConfirmOpen(false)
       toast.success(t('bar.submitted', { count: result.task_ids.length }), {
@@ -1390,19 +1406,44 @@ export function PublishPage({ onGoSettings, onGoLibrary }: PublishPageProps) {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-app-surface-2 px-3 py-2.5 opacity-55">
-                        <span className="min-w-0">
-                          <span className="block text-[12px] text-ink">{t('composer.schedule')}</span>
-                          <span className="mt-0.5 block text-[10.5px] leading-4 text-ink-faint">
-                            {t('composer.scheduleHint')}
+                      <div className="rounded-lg border border-line bg-app-surface-2 px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="min-w-0">
+                            <span className="block text-[12px] text-ink">{t('composer.schedule')}</span>
+                            <span className="mt-0.5 block text-[10.5px] leading-4 text-ink-faint">
+                              {draft.scheduleEnabled
+                                ? '到达设定时间后自动入队上传，排队期间可随时取消'
+                                : '开启后可指定未来的自动发布时间'}
+                            </span>
                           </span>
-                        </span>
-                        <Switch
-                          checked={false}
-                          disabled
-                          onCheckedChange={() => undefined}
-                          aria-label={t('composer.schedule')}
-                        />
+                          <Switch
+                            checked={Boolean(draft.scheduleEnabled)}
+                            onCheckedChange={(checked) =>
+                              patchDraft({
+                                scheduleEnabled: checked,
+                                scheduledAt: checked
+                                  ? draft.scheduledAt || defaultScheduleInput()
+                                  : draft.scheduledAt,
+                              })
+                            }
+                            aria-label={t('composer.schedule')}
+                          />
+                        </div>
+                        {draft.scheduleEnabled && (
+                          <div className="mt-2.5 flex items-center gap-2 border-t border-line/70 pt-2">
+                            <input
+                              type="datetime-local"
+                              value={draft.scheduledAt || ''}
+                              min={toLocalDatetimeInput(new Date())}
+                              onChange={(event) => patchDraft({ scheduledAt: event.target.value })}
+                              aria-label="定时发布时间"
+                              className="h-8 flex-1 rounded-md border border-line bg-app-surface px-2.5 text-[11.5px] text-ink outline-none focus:border-ink/40"
+                            />
+                            {!scheduleValid && (
+                              <span className="text-[10.5px] text-bad">请选择未来时间</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1530,6 +1571,11 @@ export function PublishPage({ onGoSettings, onGoLibrary }: PublishPageProps) {
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-ink-muted">
                       <span>{task.created_at}</span>
+                      {task.scheduled_at && (
+                        <span className="rounded bg-info-soft px-1.5 py-[1px] text-[10px] text-info">
+                          定时 {task.scheduled_at}
+                        </span>
+                      )}
                       {['queued', 'preparing', 'uploading', 'verifying'].includes(task.status) && (
                         <span>
                           {task.stage} · {task.progress}%
@@ -1734,6 +1780,14 @@ export function PublishPage({ onGoSettings, onGoLibrary }: PublishPageProps) {
                     .join(' · ') || t('confirm.noOptions')}
                 </span>
               </div>
+              {draft?.scheduleEnabled && draft.scheduledAt && (
+                <div className="flex justify-between gap-3">
+                  <span className="flex-none text-ink-muted">定时发布</span>
+                  <span className="text-right font-medium text-info">
+                    {draft.scheduledAt.replace('T', ' ')}
+                  </span>
+                </div>
+              )}
             </div>
             <p className="mt-3 rounded-lg border border-warn/25 bg-warn-soft px-2.5 py-2 text-[10.5px] leading-4 text-ink-secondary">
               {t('confirm.warn')}

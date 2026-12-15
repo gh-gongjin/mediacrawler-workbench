@@ -70,7 +70,11 @@ function formatSyncTime(value?: string): string {
   return date.toLocaleString()
 }
 
-export function KnowledgePage() {
+interface KnowledgePageProps {
+  onGoVoices?: () => void
+}
+
+export function KnowledgePage({ onGoVoices }: KnowledgePageProps = {}) {
   const { t } = useTranslation('knowledge')
   const { t: tc } = useTranslation()
 
@@ -717,7 +721,7 @@ export function KnowledgePage() {
 
       <AddCreatorDialog open={addOpen} onOpenChange={setAddOpen} platforms={platforms} />
 
-      <IdeaDialog payload={outline} onClose={() => setOutline(null)} />
+      <IdeaDialog payload={outline} onClose={() => setOutline(null)} onGoVoices={onGoVoices} />
 
       <Dialog open={Boolean(removeTarget)} onOpenChange={(open) => !open && setRemoveTarget(null)}>
         <DialogContent className="max-w-[420px] gap-3 p-5">

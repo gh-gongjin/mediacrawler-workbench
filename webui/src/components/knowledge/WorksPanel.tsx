@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query'
 import { Grid2X2, List, Loader2, Search } from 'lucide-react'
@@ -24,6 +24,40 @@ interface WorksPanelProps {
 
 function multipleText(vs: number): string {
   return `×${Number(vs.toFixed(1))}`
+}
+
+/** 作品缩略图：封面挂了就退回类型占位块，别把浏览器的碎图图标留在卡片上。
+ *
+ * 封面走的是本机 `/api/data/cover-cache/...`（服务端抓一次落盘），但历史数据里
+ * 还可能存着已经过期的平台签名地址——那种请求会 404，这里得接住。
+ */
+function WorkCover({
+  cover,
+  label,
+  className,
+}: {
+  cover: string
+  label: string
+  className?: string
+}) {
+  const [failed, setFailed] = useState(false)
+  if (!cover || failed) {
+    return (
+      <span className="flex h-full w-full items-center justify-center text-[10.5px] text-ink-faint">
+        {label}
+      </span>
+    )
+  }
+  return (
+    <img
+      src={cover}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className={className}
+      onError={() => setFailed(true)}
+    />
+  )
 }
 
 function kindText(kind: KBWork['kind'], t: (key: string) => string): string {
@@ -220,19 +254,11 @@ export function WorksPanel({
                   )}
                 >
                   <span className="relative block aspect-video bg-app-surface-3">
-                    {work.cover ? (
-                      <img
-                        src={work.cover}
-                        alt=""
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <span className="flex h-full items-center justify-center text-[10.5px] text-ink-faint">
-                        {kindText(work.kind, t)}
-                      </span>
-                    )}
+                    <WorkCover
+                      cover={work.cover}
+                      label={kindText(work.kind, t)}
+                      className="h-full w-full object-cover"
+                    />
                     {(work.vs ?? 0) >= 2 && (
                       <span className="absolute left-1 top-1 rounded bg-ink px-1 py-px text-[9.5px] font-semibold text-app-surface">
                         {multipleText(work.vs ?? 0)}
@@ -274,19 +300,11 @@ export function WorksPanel({
                     )}
                   />
                   <span className="relative block h-[46px] w-[80px] flex-shrink-0 overflow-hidden rounded bg-app-surface-3">
-                    {work.cover ? (
-                      <img
-                        src={work.cover}
-                        alt=""
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <span className="flex h-full items-center justify-center text-[9.5px] text-ink-faint">
-                        {kindText(work.kind, t)}
-                      </span>
-                    )}
+                    <WorkCover
+                      cover={work.cover}
+                      label={kindText(work.kind, t)}
+                      className="h-full w-full object-cover"
+                    />
                     {(work.vs ?? 0) >= 2 && (
                       <span className="absolute left-0.5 top-0.5 rounded bg-ink px-1 py-px text-[9px] font-semibold text-app-surface">
                         {multipleText(work.vs ?? 0)}

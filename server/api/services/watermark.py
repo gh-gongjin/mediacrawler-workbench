@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import functools
 import hashlib
@@ -34,7 +35,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlencode
 
 from media_downloader.ffmpeg import encoder_args, ffmpeg_path, ffprobe_path, video_encoder
@@ -50,7 +51,7 @@ from ..schemas.watermark import (
     WatermarkTask,
     WatermarkTasksResponse,
 )
-from . import notifications
+from . import image_inpaint, notifications
 from .link_download import LinkDownloadError, link_download_manager
 
 TASKS_PATH = RUNTIME_DIR / "watermark_tasks.json"
@@ -210,45 +211,129 @@ def _has_delogo_filter(executable: str) -> bool:
         return False
 
 
-def _write_removelogo_mask(region: WatermarkRegion, width: int, height: int, task_id: str) -> Path:
+def _region_pixels(region: WatermarkRegion, width: int, height: int) -> Tuple[int, int, int, int]:
+    """把 0~1 比例框换算为带 1px 邻域留白的像素框 (x, y, w, h)。"""
     x = max(1, min(int(round(region.x * width)), width - 3))
     y = max(1, min(int(round(region.y * height)), height - 3))
     w = max(2, int(round(region.w * width)))
     h = max(2, int(round(region.h * height)))
     w = min(w, width - x - 1)
     h = min(h, height - y - 1)
+    return x, y, w, h
+
+
+def _write_pgm_mask(buf: bytearray, width: int, height: int, task_id: str) -> Path:
     mask_path = Path(tempfile.gettempdir()) / f"mw_wm_mask_{task_id}.pgm"
-    buf = bytearray(width * height)
-    row_fill = b"\xff" * w
-    for row in range(y, y + h):
-        start = row * width + x
-        buf[start : start + w] = row_fill
     with open(mask_path, "wb") as handle:
         handle.write(f"P5\n{width} {height}\n255\n".encode("ascii"))
         handle.write(buf)
     return mask_path
 
 
+def _write_removelogo_mask(
+    regions: Sequence[WatermarkRegion], width: int, height: int, task_id: str
+) -> Path:
+    buf = bytearray(width * height)
+    for region in regions:
+        x, y, w, h = _region_pixels(region, width, height)
+        row_fill = b"\xff" * w
+        for row in range(y, y + h):
+            start = row * width + x
+            buf[start : start + w] = row_fill
+    return _write_pgm_mask(buf, width, height, task_id)
+
+
+def _extract_video_mask(
+    source_path: Path,
+    regions: Sequence[WatermarkRegion],
+    width: int,
+    height: int,
+    task_id: str,
+) -> Optional[Path]:
+    """从视频多帧时序中值里提取静态水印笔画掩码，只抹除水印像素、保住框内背景。"""
+    if not regions or not source_path.is_file():
+        return None
+    try:
+        import cv2
+        import numpy as np
+    except Exception:  # noqa: BLE001
+        return None
+
+    cap = cv2.VideoCapture(str(source_path))
+    if not cap.isOpened():
+        return None
+    try:
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total_frames < 6:
+            return None
+        sample_count = min(10, max(5, total_frames // 30))
+        indices = np.linspace(
+            max(0, int(total_frames * 0.05)),
+            max(1, int(total_frames * 0.95) - 1),
+            num=sample_count,
+            dtype=int,
+        )
+        frames: List[Any] = []
+        for idx in indices:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+            ok, frame = cap.read()
+            if ok and frame is not None and frame.shape[1] == width and frame.shape[0] == height:
+                frames.append(frame)
+        if len(frames) < 4:
+            return None
+
+        mask_full = np.zeros((height, width), dtype=np.uint8)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        refined_any = False
+        for region in regions:
+            x, y, w, h = _region_pixels(region, width, height)
+            crops = np.stack([f[y : y + h, x : x + w] for f in frames], axis=0)
+            # 时序中值把动态背景抹平，只留下固定位置的水印/台标
+            med = np.median(crops, axis=0).astype(np.uint8)
+            gray = cv2.cvtColor(med, cv2.COLOR_BGR2GRAY).astype(np.float32)
+            # 局部高通 + Sobel 梯度联合定位水印笔画
+            blur_bg = cv2.GaussianBlur(gray, (0, 0), 5.0)
+            highpass = np.abs(gray - blur_bg)
+            gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+            gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+            energy = np.maximum(highpass, np.hypot(gx, gy) * 0.5)
+            thresh = max(10.0, float(energy.mean() + 1.1 * energy.std()))
+            stroke = (energy >= thresh).astype(np.uint8) * 255
+            stroke = cv2.dilate(stroke, kernel, iterations=1)
+            fill_ratio = float(stroke.mean()) / 255.0
+            if 0.04 <= fill_ratio <= 0.85:
+                mask_full[y : y + h, x : x + w] = stroke
+                refined_any = True
+            else:
+                mask_full[y : y + h, x : x + w] = 255
+        if not refined_any:
+            return None
+        return _write_pgm_mask(bytearray(mask_full.tobytes()), width, height, task_id)
+    except Exception as exc:  # noqa: BLE001
+        utils.logger.debug(f"[Watermark] 精确掩码提取回退: {exc}")
+        return None
+    finally:
+        cap.release()
+
+
+def _removelogo_expr(mask_path: Path) -> str:
+    escaped = mask_path.as_posix().replace("\\", "/").replace(":", "\\:")
+    return f"removelogo=f='{escaped}'"
+
+
 def _delogo_filter(
-    region: WatermarkRegion,
+    regions: Sequence[WatermarkRegion],
     width: int,
     height: int,
     executable: str = "",
     task_id: str = "default",
 ) -> Tuple[str, Optional[Path]]:
-    # delogo 需要留出一圈邻居像素做插值，贴边时往里收
-    x = max(1, min(int(round(region.x * width)), width - 3))
-    y = max(1, min(int(round(region.y * height)), height - 3))
-    w = max(2, int(round(region.w * width)))
-    h = max(2, int(round(region.h * height)))
-    w = min(w, width - x - 1)
-    h = min(h, height - y - 1)
-    if not executable or _has_delogo_filter(executable):
+    if len(regions) == 1 and (not executable or _has_delogo_filter(executable)):
+        x, y, w, h = _region_pixels(regions[0], width, height)
         return f"delogo=x={x}:y={y}:w={w}:h={h}", None
-    # 内置 LGPL 版 ffmpeg 不含 GPL 的 delogo 滤镜，自动使用内置 removelogo + PGM 掩码做邻域插值
-    mask_path = _write_removelogo_mask(region, width, height, task_id)
-    escaped = mask_path.as_posix().replace("\\", "/").replace(":", "\\:")
-    return f"removelogo=f='{escaped}'", mask_path
+    # 多水印框或内置 LGPL 版 ffmpeg（不含 GPL delogo）时，统一用 removelogo + PGM 掩码做邻域插值
+    mask_path = _write_removelogo_mask(regions, width, height, task_id)
+    return _removelogo_expr(mask_path), mask_path
 
 
 def _frame_rate(value: str) -> float:
@@ -387,7 +472,18 @@ class WatermarkManager:
         with open(TASKS_PATH, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=1)
 
+    def _task_regions(self, task: Dict[str, Any]) -> List[WatermarkRegion]:
+        raw_list = task.get("regions")
+        if isinstance(raw_list, list) and raw_list:
+            return [WatermarkRegion(**item) for item in raw_list]
+        return [
+            WatermarkRegion(
+                **(task.get("region") or _ratio_box(_DEFAULT_BOX).model_dump())
+            )
+        ]
+
     def _public(self, task: Dict[str, Any]) -> WatermarkTask:
+        regions = self._task_regions(task)
         return WatermarkTask(
             id=task["id"],
             source_kind=task.get("source_kind") or "download",
@@ -396,7 +492,9 @@ class WatermarkManager:
             title=task.get("title") or "",
             filename=task.get("filename") or "",
             quality=task.get("quality") or "balanced",
-            region=WatermarkRegion(**(task.get("region") or _ratio_box(_DEFAULT_BOX).model_dump())),
+            region=regions[0],
+            regions=regions,
+            method=str(task.get("method") or ""),
             status=task.get("status") or "queued",
             progress=int(task.get("progress") or 0),
             eta_seconds=task.get("eta_seconds"),
@@ -633,6 +731,9 @@ class WatermarkManager:
                 for quality in ("fast", "balanced", "small")
             ]
         query = urlencode({"source_kind": source_kind, "source_ref": source_ref})
+        existing_regions = (
+            self._task_regions(existing) if existing else [region]
+        )
         return WatermarkInspectResponse(
             source_kind=source_kind,  # type: ignore[arg-type]
             source_ref=source_ref,
@@ -645,8 +746,12 @@ class WatermarkManager:
             fps=float(info.get("fps") or 0) if is_video else 0.0,
             size=size,
             preview_url=f"/api/watermark/preview?{query}",
-            region=WatermarkRegion(**((existing or {}).get("region") or region.model_dump())),
+            region=existing_regions[0],
+            regions=existing_regions,
             region_source="preset" if box else "default",
+            lama_ready=bool(
+                image_inpaint.runtime_ready() and image_inpaint.files_ready()
+            ),
             options=options,
             task=self._public(existing) if existing else None,
         )
@@ -688,6 +793,7 @@ class WatermarkManager:
         source_ref: str,
         quality: str,
         region: Optional[WatermarkRegion],
+        regions: Optional[Sequence[WatermarkRegion]] = None,
     ) -> WatermarkTask:
         media = self._media(source_kind, source_ref)
         is_video = media.media_kind == "video"
@@ -706,7 +812,10 @@ class WatermarkManager:
 
         info = self._probe(media.path)
         box = _preset_box(media.url)
-        chosen = region or _ratio_box(box or _DEFAULT_BOX)
+        chosen_list = list(regions or [])
+        if not chosen_list:
+            chosen_list = [region or _ratio_box(box or _DEFAULT_BOX)]
+        chosen = chosen_list[0]
         suffix = ".mp4" if is_video else media.path.suffix.lower()
         output = self._output_path(media, suffix)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -735,6 +844,8 @@ class WatermarkManager:
             "part_path": str(output.with_name(f"{output.stem}.part{output.suffix}")),
             "quality": quality,
             "region": chosen.model_dump(),
+            "regions": [item.model_dump() for item in chosen_list],
+            "method": "",
             "status": "queued",
             "progress": 0,
             "eta_seconds": eta,
@@ -791,10 +902,19 @@ class WatermarkManager:
         height = int(task.get("height") or 0)
         if width <= 4 or height <= 4:
             raise WatermarkError("读取不到媒体分辨率", status_code=500)
-        region = WatermarkRegion(**task["region"])
-        vf_expr, mask_path = _delogo_filter(
-            region, width, height, executable=ffmpeg, task_id=str(task.get("id") or "default")
-        )
+        regions = self._task_regions(task)
+        smart_mask_path = task.pop("_smart_mask_path", None)
+        if isinstance(smart_mask_path, Path):
+            vf_expr = _removelogo_expr(smart_mask_path)
+            mask_path: Optional[Path] = smart_mask_path
+        else:
+            vf_expr, mask_path = _delogo_filter(
+                regions,
+                width,
+                height,
+                executable=ffmpeg,
+                task_id=str(task.get("id") or "default"),
+            )
         if task.get("media_kind") == "image":
             return (
                 [
@@ -881,9 +1001,125 @@ class WatermarkManager:
                 self._procs.pop(task_id, None)
                 self._runners.pop(task_id, None)
 
+    def _inpaint_image_lama(self, task: Dict[str, Any]) -> None:
+        import cv2
+        import numpy as np
+
+        source = Path(str(task["source_path"]))
+        part = Path(str(task["part_path"]))
+        width = int(task.get("width") or 0)
+        height = int(task.get("height") or 0)
+        if width <= 4 or height <= 4:
+            raise WatermarkError("读取不到媒体分辨率", status_code=500)
+        regions = self._task_regions(task)
+        boxes = [
+            [
+                max(0.0, region.x * width),
+                max(0.0, region.y * height),
+                min(float(width), (region.x + region.w) * width),
+                min(float(height), (region.y + region.h) * height),
+            ]
+            for region in regions
+        ]
+        result = image_inpaint.inpaint(source.read_bytes(), boxes, pad=4)
+        encoded = str(result.get("image") or "")
+        _, _, b64 = encoded.partition(",")
+        if not b64:
+            raise WatermarkError("AI 去水印结果为空", status_code=500)
+        raw_png = base64.b64decode(b64)
+        suffix = part.suffix.lower()
+        if suffix == ".png":
+            part.write_bytes(raw_png)
+            return
+        arr = np.frombuffer(raw_png, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None:
+            raise WatermarkError("AI 去水印结果解码失败", status_code=500)
+        if suffix in (".jpg", ".jpeg"):
+            ok, out_buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        elif suffix == ".webp":
+            ok, out_buf = cv2.imencode(".webp", img, [cv2.IMWRITE_WEBP_QUALITY, 95])
+        else:
+            ok, out_buf = cv2.imencode(suffix or ".png", img)
+        if not ok:
+            raise WatermarkError("AI 去水印结果编码失败", status_code=500)
+        part.write_bytes(out_buf.tobytes())
+
+    def _finalize_output(self, task: Dict[str, Any], duration: float) -> None:
+        part = Path(str(task["part_path"]))
+        if not part.is_file() or part.stat().st_size <= 0:
+            raise WatermarkError("处理完成但没有生成文件", status_code=500)
+        info = self._probe(part)
+        if task.get("media_kind") == "image":
+            if int(info.get("width") or 0) <= 0 or int(info.get("height") or 0) <= 0:
+                raise WatermarkError("成品图片校验失败", status_code=500)
+        else:
+            if float(info.get("duration") or 0) <= 0:
+                raise WatermarkError("成品文件校验失败", status_code=500)
+            if duration > 1 and float(info["duration"]) < duration * 0.95:
+                raise WatermarkError("成品时长比原片短，已放弃", status_code=500)
+
+        target = Path(str(task["output_path"]))
+        with contextlib.suppress(OSError):
+            if target.exists():
+                target.unlink()
+        part.replace(target)
+        task["progress"] = 100
+        task["status"] = "completed"
+        task["eta_seconds"] = 0
+        task["output_size"] = target.stat().st_size
+        task["finished_at"] = _now()
+        self._persist()
+        self._register_output(task, target)
+        notifications.emit(
+            type="watermark.completed",
+            category="download",
+            level="good",
+            title_key="notification.watermarkCompleted.title",
+            title_params={
+                "title": str(task.get("title") or ""),
+                "platform": "local",
+            },
+            body_key="notification.watermarkCompleted.body",
+            body_params={
+                "title": str(task.get("title") or ""),
+                "size": int(task.get("output_size") or 0),
+            },
+            dedupe_key=f"watermark:{task.get('id')}:completed",
+            action={"kind": "watermark_task", "ref": str(task.get("id") or "")},
+            origin="manual",
+            toast=True,
+        )
+
     async def _encode(self, task: Dict[str, Any]) -> None:
-        cmd, mask_path = self._command(task)
         duration = float(task.get("duration") or 0)
+        if (
+            task.get("media_kind") == "image"
+            and image_inpaint.runtime_ready()
+            and image_inpaint.files_ready()
+        ):
+            await asyncio.to_thread(self._inpaint_image_lama, task)
+            task["method"] = "lama"
+            self._finalize_output(task, duration)
+            return
+
+        smart_mask: Optional[Path] = None
+        if task.get("media_kind") == "video":
+            smart_mask = await asyncio.to_thread(
+                _extract_video_mask,
+                Path(str(task["source_path"])),
+                self._task_regions(task),
+                int(task.get("width") or 0),
+                int(task.get("height") or 0),
+                str(task.get("id") or "default"),
+            )
+            task["method"] = "smart_mask" if smart_mask is not None else "delogo"
+            if smart_mask is not None:
+                task["_smart_mask_path"] = smart_mask
+        else:
+            task["method"] = "delogo"
+
+        cmd, mask_path = self._command(task)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -953,50 +1189,7 @@ class WatermarkManager:
             err_msg = specific[0] if specific else (lines[-1] if lines else "处理失败")
             raise WatermarkError(err_msg, status_code=500)
 
-        part = Path(str(task["part_path"]))
-        if not part.is_file() or part.stat().st_size <= 0:
-            raise WatermarkError("处理完成但没有生成文件", status_code=500)
-        info = self._probe(part)
-        if task.get("media_kind") == "image":
-            if int(info.get("width") or 0) <= 0 or int(info.get("height") or 0) <= 0:
-                raise WatermarkError("成品图片校验失败", status_code=500)
-        else:
-            if float(info.get("duration") or 0) <= 0:
-                raise WatermarkError("成品文件校验失败", status_code=500)
-            if duration > 1 and float(info["duration"]) < duration * 0.95:
-                raise WatermarkError("成品时长比原片短，已放弃", status_code=500)
-
-        target = Path(str(task["output_path"]))
-        with contextlib.suppress(OSError):
-            if target.exists():
-                target.unlink()
-        part.replace(target)
-        task["progress"] = 100
-        task["status"] = "completed"
-        task["eta_seconds"] = 0
-        task["output_size"] = target.stat().st_size
-        task["finished_at"] = _now()
-        self._persist()
-        self._register_output(task, target)
-        notifications.emit(
-            type="watermark.completed",
-            category="download",
-            level="good",
-            title_key="notification.watermarkCompleted.title",
-            title_params={
-                "title": str(task.get("title") or ""),
-                "platform": "local",
-            },
-            body_key="notification.watermarkCompleted.body",
-            body_params={
-                "title": str(task.get("title") or ""),
-                "size": int(task.get("output_size") or 0),
-            },
-            dedupe_key=f"watermark:{task.get('id')}:completed",
-            action={"kind": "watermark_task", "ref": str(task.get("id") or "")},
-            origin="manual",
-            toast=True,
-        )
+        self._finalize_output(task, duration)
 
     def _register_output(self, task: Dict[str, Any], output: Path) -> None:
         """成品落进下载库：用户在「下载队列」里直接播放、打开文件夹、继续加工。"""

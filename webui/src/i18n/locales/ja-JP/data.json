@@ -1,0 +1,164 @@
+{
+  "page": {
+    "title": "収集データ",
+    "description": "収集バッチごとに収集済みの投稿を確認でき、コメントもあわせて表示されます。元ファイルはプレビューおよびダウンロードが可能です。"
+  },
+  "runs": {
+    "title": "収集バッチ",
+    "all": "すべてのバッチ",
+    "count": "全 {{value}} バッチ",
+    "untitled": "キーワード未記録",
+    "legacy": "日付別",
+    "notesCount": "投稿 {{value}} 件",
+    "commentsCount": "コメント {{value}} 件",
+    "filesHint": "元ファイルは日付別に保存されるため、複数のバッチが含まれる場合があります。"
+  },
+  "summary": {
+    "notes": "投稿",
+    "comments": "コメント",
+    "files": "データファイル",
+    "latest": "最終更新",
+    "never": "データなし"
+  },
+  "tab": {
+    "notes": "投稿",
+    "files": "ファイル"
+  },
+  "filter": {
+    "allPlatforms": "すべてのプラットフォーム",
+    "searchNotes": "タイトル、作成者、キーワード、または ID で検索",
+    "sort": "並び替え",
+    "sortTime": "新着順",
+    "sortLikes": "いいね数順",
+    "clear": "絞り込みを解除"
+  },
+  "table": {
+    "note": "投稿",
+    "author": "作成者",
+    "likes": "いいね",
+    "comments": "コメント",
+    "collected": "保存",
+    "shares": "シェア",
+    "keyword": "キーワード",
+    "time": "日時",
+    "platform": "プラットフォーム",
+    "actions": "操作",
+    "view": "詳細",
+    "open": "元ページを開く",
+    "file": "ファイル",
+    "format": "形式",
+    "records": "件数",
+    "size": "サイズ",
+    "modified": "更新日時",
+    "delete": "削除"
+  },
+  "favorite": {
+    "add": "お気に入りに追加",
+    "remove": "お気に入りから削除",
+    "added": "お気に入りに追加しました。お気に入りページの「コンテンツ」で確認できます",
+    "removed": "お気に入りから削除しました",
+    "failed": "お気に入りの操作に失敗しました。しばらくしてからやり直してください"
+  },
+  "pagination": {
+    "total": "全 {{count}} 件",
+    "page": "{{page}} / {{pages}} ページ",
+    "prev": "前へ",
+    "next": "次へ"
+  },
+  "empty": {
+    "title": "収集データがありません",
+    "description": "収集を開始すると、投稿とコメントが自動的にここに整理されます。",
+    "go": "収集へ進む",
+    "filtered": "一致するレコードがありません",
+    "filteredHint": "別のキーワードを試すか、絞り込みを解除してください。",
+    "kind": {
+      "notes": "投稿データがありません",
+      "files": "データファイルがありません"
+    },
+    "kindHint": {
+      "notes": "現在の範囲ではまだ投稿が収集されていません。",
+      "files": "収集が完了すると、ここにデータファイルが生成されます。"
+    }
+  },
+  "loading": "読み込み中…",
+  "error": {
+    "title": "データの読み込みに失敗しました",
+    "retry": "再試行"
+  },
+  "detail": {
+    "noteTitle": "投稿の詳細",
+    "content": "本文",
+    "tags": "タグ",
+    "metrics": "エンゲージメント",
+    "media": "メディア",
+    "video": "動画",
+    "videoDownload": "動画をダウンロード",
+    "comments": "コメント",
+    "commentsCaptured": "{{count}} 件収集済み",
+    "commentsError": "コメントの読み込みに失敗しました",
+    "commentsEmpty": "この投稿のコメントは収集されていません",
+    "commentsEmptyHint": "収集時に「コメントを取得」を有効にするか、投稿あたりのコメント上限を増やしてください。",
+    "source": "ソースファイル",
+    "original": "元リンクを開く",
+    "raw": "全フィールド",
+    "noContent": "（本文なし）",
+    "subCount": "返信",
+    "copyId": "ID をコピー",
+    "id": "ID",
+    "showCreatorPosts": "クリエイターの作品を見る",
+    "followCreator": "クリエイターをフォロー",
+    "followed": "フォロー済み",
+    "resolvingCreator": "作成者を読み込み中…",
+    "watermark": "透かしを追加",
+    "refreshCover": "カバーを再取得",
+    "refreshingCover": "カバーを再取得中…",
+    "refreshCoverHint": "動画全体を再ダウンロードせず、この動画のカバーのみを再取得します",
+    "publish": "公開",
+    "dragWindow": "ウィンドウを移動",
+    "expand": "全文を表示",
+    "collapse": "折りたたむ",
+    "openFolder": "フォルダを開く"
+  },
+  "delete": {
+    "title": "投稿を削除",
+    "description": "ローカルデータファイルから「{{title}}」を削除します。この操作は元に戻せません。",
+    "noTitle": "（無題）",
+    "loading": "削除範囲を集計中…",
+    "notes": "投稿",
+    "noteCount": "{{value}} 件",
+    "copies": "履歴コピー {{value}} 件も含めて削除されます",
+    "comments": "コメント",
+    "commentCount": "{{value}} 件",
+    "commentCopies": "過去の重複レコード {{value}} 件を含む",
+    "media": "メディアファイル",
+    "noMedia": "なし",
+    "files": "対象データファイル",
+    "fileCount": "{{value}} 件",
+    "afterward": "削除後、概要・バッチ・ファイル一覧が同期更新されます。",
+    "cancel": "キャンセル",
+    "confirm": "削除",
+    "deleting": "削除中…",
+    "error": "削除に失敗しました。しばらくしてからやり直してください。",
+    "previewError": "削除範囲を取得できませんでした。",
+    "retry": "再試行"
+  },
+  "batchDelete": {
+    "action": "バッチを削除",
+    "title": "バッチを削除",
+    "description": "「{{label}}」内のすべての投稿と、それに関連するコメントおよびメディアファイルを削除します。この操作は元に戻せません。",
+    "otherBatchComments": "他のバッチで収集されたコメント {{value}} 件を含む",
+    "confirm": "バッチを削除",
+    "error": "バッチの削除に失敗しました。しばらくしてからやり直してください。"
+  },
+  "file": {
+    "preview": "プレビュー",
+    "download": "ダウンロード",
+    "previewTitle": "ファイルプレビュー",
+    "previewHint": "先頭 {{shown}} 件（全 {{total}} 件）",
+    "searchPlaceholder": "ファイル内を検索…",
+    "empty": "プレビューできる内容がありません",
+    "unsupported": "この形式はプレビューに対応していません。ダウンロードしてご確認ください。",
+    "error": "プレビューに失敗しました。ファイルをダウンロードしてご確認ください。",
+    "records": "{{count}} 件"
+  }
+}

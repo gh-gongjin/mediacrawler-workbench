@@ -19,6 +19,55 @@ export interface PanFileNode {
   token: string
   updated_at: number
   children: PanFileNode[]
+  children_loaded?: boolean
+}
+
+export interface PanHistoryEntry {
+  id: string
+  provider: string
+  provider_name: string
+  url: string
+  code: string
+  title: string
+  file_count: number
+  total_size: number
+  parsed_at: number
+}
+
+export interface PanHistoryResponse {
+  items: PanHistoryEntry[]
+}
+
+export interface PanChildrenResponse {
+  parse_id: string
+  fid: string
+  children: PanFileNode[]
+}
+
+export interface PanSettings {
+  include_date_dir: boolean
+  custom_dir: string
+  auto_extract_archive: boolean
+  auto_clean_archive: boolean
+}
+
+export interface PanSubscriptionEntry {
+  id: string
+  provider: string
+  provider_name: string
+  url: string
+  code: string
+  title: string
+  known_count: number
+  last_synced_at: number
+  last_added: number
+  created_at: number
+}
+
+export interface PanDriveFilesResponse {
+  provider: string
+  pdir_fid: string
+  files: PanFileNode[]
 }
 
 export interface PanShareResult {

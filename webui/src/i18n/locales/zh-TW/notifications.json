@@ -1,0 +1,191 @@
+{
+  "notification": {
+    "crawlStarted": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 採集已開始",
+      "body": "{{mode}} · {{targets}} 個目標"
+    },
+    "crawlHumanVerify": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 需要你完成人機驗證",
+      "body": "已顯示瀏覽器視窗：請在視窗中拖曳滑塊完成驗證，完成後將自動繼續採集"
+    },
+    "crawlFinished": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 採集完成",
+      "body": "內容 {{contents}} · 留言 {{comments}} · 耗時 {{elapsed_text}}"
+    },
+    "crawlFailed": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 採集失敗",
+      "body": "{{reason_text}} · 內容 {{contents}} · 留言 {{comments}}"
+    },
+    "crawlStopped": {
+      "title": "「{{platform}}」{{target}}{{target_more_text}} · 採集已停止",
+      "body": "已儲存內容 {{contents}} · 留言 {{comments}}"
+    },
+    "downloadCompleted": {
+      "title": "「{{platform}}」{{title}} · 下載完成",
+      "body": "{{quality}} · {{size_text}}"
+    },
+    "downloadFailed": {
+      "title": "「{{platform}}」{{title}} · 下載失敗",
+      "body": "{{title}}"
+    },
+    "downloadRejected": {
+      "title": "「{{platform}}」{{title}} · 下載遭拒絕",
+      "body": "{{title}} · {{reason_text}}"
+    },
+    "videoBatchCompleted": {
+      "title": "「{{platform}}」{{title}} · 下載完成",
+      "body": "成功 {{finished}} / {{total}} 集"
+    },
+    "videoBatchFailed": {
+      "title": "「{{platform}}」{{title}} · 下載失敗",
+      "body": "成功 {{finished}} · 失敗 {{failed}} / {{total}} 集"
+    },
+    "watermarkCompleted": {
+      "title": "「{{platform}}」{{title}} · 去浮水印完成",
+      "body": "{{size_text}}"
+    },
+    "watermarkFailed": {
+      "title": "「{{platform}}」{{title}} · 去浮水印失敗",
+      "body": "{{title}}"
+    },
+    "audioExtractCompleted": {
+      "title": "「{{platform}}」{{title}} · 音訊已擷取",
+      "body": "{{size_text}}"
+    },
+    "audioExtractFailed": {
+      "title": "「{{platform}}」{{title}} · 音訊擷取失敗",
+      "body": "{{title}}"
+    },
+    "videoComposeCompleted": {
+      "title": "「{{platform}}」{{title}} · 影片產生完成",
+      "body": "{{clips}} 段 · {{duration}} · {{size_text}}"
+    },
+    "videoComposeFailed": {
+      "title": "「{{platform}}」{{title}} · 影片產生失敗",
+      "body": "{{title}}"
+    },
+    "ttsCompleted": {
+      "title": "「{{platform}}」{{title}} · 語音合成完成",
+      "body": "{{duration}} 秒"
+    },
+    "subtitleCompleted": {
+      "title": "「{{platform}}」{{title}} · 英文字幕已產生",
+      "body": "播放時自動載入"
+    },
+    "subtitleFailed": {
+      "title": "「{{platform}}」{{title}} · 字幕產生失敗",
+      "body": "{{title}}"
+    },
+    "platformLoginExpired": {
+      "title": "「{{platform}}」登入已失效",
+      "body": "重新登入後才能繼續下載會員內容"
+    },
+    "trackingLoginPaused": {
+      "title": "「{{platform}}」追蹤更新已暫停",
+      "body": "登入已失效，該平台已暫停追蹤更新；重新登入後自動恢復，其他平台不受影響"
+    },
+    "trackingRiskPaused": {
+      "title": "「{{platform}}」追蹤更新已暫停 6 小時",
+      "body": "連續觸發平台風控，將在 {{time}} 後自動恢復，其他平台不受影響"
+    },
+    "textExtractCompleted": {
+      "title": "「{{platform}}」{{title}} · 文字已擷取",
+      "body": "{{chars}} 字"
+    },
+    "textExtractFailed": {
+      "title": "「{{platform}}」{{title}} · 文字擷取失敗",
+      "body": "{{title}}"
+    },
+    "publishCompleted": {
+      "title": "「{{platform}}」發布完成",
+      "body": "{{title}} · 可見度 {{visibility}}"
+    },
+    "publishFailed": {
+      "title": "「{{platform}}」發布失敗",
+      "body": "{{title}} · {{reason}}"
+    }
+  },
+  "panel": {
+    "title": "通知",
+    "bell": "通知",
+    "unreadCount": "{{count}} 則未讀",
+    "markAllRead": "全部已讀",
+    "settings": "通知設定",
+    "retention": "僅保留最近 7 天 · 通知內容僅儲存在本機",
+    "loadingMore": "正在載入較早的通知…"
+  },
+  "tabs": {
+    "all": "全部",
+    "unread": "未讀",
+    "error": "異常"
+  },
+  "empty": {
+    "all": "暫無通知",
+    "unread": "沒有未讀通知",
+    "error": "沒有異常通知",
+    "hint": "採集與下載任務開始、結束時會記錄在這裡"
+  },
+  "settings": {
+    "title": "接收哪些通知",
+    "toast": "任務完成時彈出提示",
+    "sound": "提示音",
+    "desktop": "桌面系統通知",
+    "desktopHint": "安裝桌面版後可用"
+  },
+  "categories": {
+    "crawl": "採集任務",
+    "download": "下載任務",
+    "account": "帳戶與額度",
+    "publish": "發布任務",
+    "system": "系統訊息"
+  },
+  "actions": {
+    "viewTask": "查看任務",
+    "openFile": "開啟檔案",
+    "retryDownload": "重試下載",
+    "viewQueue": "查看佇列",
+    "goLogin": "前往登入"
+  },
+  "reason": {
+    "login_expired": "登入已失效",
+    "login_required": "需要登入",
+    "risk_control": "平台風控攔截",
+    "human_verification": "需要人工完成驗證",
+    "unavailable": "內容無法使用",
+    "blocked": "存取遭攔截",
+    "no_results": "未採集到結果",
+    "error": "執行發生錯誤",
+    "queue_closed": "排隊已關閉",
+    "queue_full": "佇列已滿",
+    "capacity_reduced": "排隊上限已調降",
+    "rejected": "佇列拒絕了任務"
+  },
+  "mode": {
+    "search": "搜尋",
+    "detail": "詳情",
+    "creator": "創作者",
+    "feedCreator": "訂閱來源"
+  },
+  "target": {
+    "crawlFallback": "採集任務",
+    "downloadFallback": "下載任務",
+    "more": " 等 {{count}} 個"
+  },
+  "duration": {
+    "minutes": "{{minutes}} 分 {{seconds}} 秒",
+    "seconds": "{{seconds}} 秒"
+  },
+  "time": {
+    "justNow": "剛剛",
+    "minutesAgo": "{{count}} 分鐘前",
+    "hoursAgo": "{{count}} 小時前",
+    "yesterday": "昨天 {{time}}"
+  },
+  "group": {
+    "today": "今天",
+    "yesterday": "昨天"
+  },
+  "toast": {
+    "close": "關閉"
+  }
+}

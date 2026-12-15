@@ -1,22 +1,31 @@
 import type { ImageMakerLine } from '@/types/imageMaker'
+import { loadCustomWatermarkFont } from '@/components/compose/WatermarkStamp'
 
 /**
- * 可选的字体栈：海报类图片以宋/楷/行楷/隶书为主，黑体用于现代排版。
- * 只挑各系统自带的字体，不随包分发字体文件，缺字时由后面的栈顶替。
+ * 复用随包内置 WOFF2 字体（Watermark Noto Serif / LXGW WenKai / Noto Sans SC）
+ * 作为优先字体栈，避免跨系统缺少字体时回退走样；也支持已上传的自定义字体 ID。
  */
 export const FONT_STACKS = {
-  song: '"Noto Serif SC","Source Han Serif SC","Songti SC","STZhongsong","SimSun",serif',
-  kai: '"Kaiti SC","STKaiti","KaiTi","楷体",serif',
-  xingkai: '"Xingkai SC","STXingkai","华文行楷","Kaiti SC",serif',
-  lishu: '"Libian SC","STLiti","LiSu","隶书",serif',
-  hei: '"PingFang SC","Microsoft YaHei","Noto Sans SC","Source Han Sans SC",sans-serif',
+  song: '"Watermark Noto Serif SC","Noto Serif SC","Source Han Serif SC","Songti SC","STZhongsong","SimSun",serif',
+  kai: '"Watermark LXGW WenKai","Kaiti SC","STKaiti","KaiTi","楷体",serif',
+  xingkai: '"Xingkai SC","STXingkai","华文行楷","Watermark LXGW WenKai","Kaiti SC",serif',
+  lishu: '"Libian SC","STLiti","LiSu","隶书","Watermark Noto Serif SC",serif',
+  hei: '"Watermark Noto Sans SC","PingFang SC","Microsoft YaHei","Noto Sans SC","Source Han Sans SC",sans-serif',
 } as const
 
 export type FontKey = keyof typeof FONT_STACKS
 
 export const FONT_KEYS = Object.keys(FONT_STACKS) as FontKey[]
 
+export function isCustomFontKey(key?: string | null): boolean {
+  return Boolean(key && /^font[0-9a-f]{12,24}$/.test(key))
+}
+
 export function fontStack(key?: string | null): string {
+  if (key && isCustomFontKey(key)) {
+    loadCustomWatermarkFont(key)
+    return `'WatermarkCustom-${key}', ${FONT_STACKS.hei}`
+  }
   return FONT_STACKS[(key ?? 'song') as FontKey] ?? FONT_STACKS.song
 }
 
@@ -68,6 +77,9 @@ export function createLine(width: number, height: number, text = ''): ImageMaker
     color2: null,
     weight: 600,
     vertical: false,
+    angle: 0,
+    align: 'center',
+    letter_spacing: 0,
     font: 'song',
     stroke: false,
     box: [],
@@ -75,7 +87,37 @@ export function createLine(width: number, height: number, text = ''): ImageMaker
   }
 }
 
+export function createEraseBoxLine(box: number[][]): ImageMakerLine {
+  const xs = box.map((p) => p[0])
+  const ys = box.map((p) => p[1])
+  const x0 = Math.min(...xs)
+  const x1 = Math.max(...xs)
+  const y0 = Math.min(...ys)
+  const y1 = Math.max(...ys)
+  return {
+    id: lineId(),
+    text: '',
+    cx: Math.round((x0 + x1) / 2),
+    cy: Math.round((y0 + y1) / 2),
+    size: Math.max(18, Math.round((y1 - y0) * 0.72)),
+    color: DEFAULT_COLOR,
+    color2: null,
+    weight: 600,
+    vertical: false,
+    angle: 0,
+    align: 'center',
+    letter_spacing: 0,
+    font: 'song',
+    stroke: false,
+    box,
+    erase: true,
+  }
+}
+
 export function normalizeLine(line: ImageMakerLine): ImageMakerLine {
+  const align = line.align === 'left' || line.align === 'right' ? line.align : 'center'
+  const angle = Math.round(clamp(Number(line.angle ?? 0), -180, 180) * 10) / 10
+  const letterSpacing = Math.round(clamp(Number(line.letter_spacing ?? 0), -5, 40) * 10) / 10
   return {
     ...line,
     text: line.text.slice(0, MAX_TEXT),
@@ -83,7 +125,13 @@ export function normalizeLine(line: ImageMakerLine): ImageMakerLine {
     cy: Math.round(line.cy),
     size: Math.round(clamp(line.size, 6, 600)),
     weight: line.weight === 700 ? 700 : 600,
-    font: FONT_KEYS.includes(line.font as FontKey) ? line.font : 'song',
+    angle,
+    align,
+    letter_spacing: letterSpacing,
+    font:
+      FONT_KEYS.includes(line.font as FontKey) || isCustomFontKey(line.font)
+        ? line.font
+        : 'song',
     box: Array.isArray(line.box) ? line.box : [],
     erase: line.erase !== false,
   }
@@ -92,4 +140,9 @@ export function normalizeLine(line: ImageMakerLine): ImageMakerLine {
 /** 这一行是否会覆盖到画布上：替换行或手动新增行 */
 export function rendersLine(line: ImageMakerLine): boolean {
   return line.erase || line.box.length === 0
+}
+
+/** 仅擦除区域（框选擦除且尚未填入新文字） */
+export function isEraseOnlyLine(line: ImageMakerLine): boolean {
+  return line.box.length > 0 && line.erase && line.text.trim() === ''
 }

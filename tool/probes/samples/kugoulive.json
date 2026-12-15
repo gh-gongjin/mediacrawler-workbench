@@ -1,0 +1,24 @@
+{
+  "platform": "kugoulive",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.liveplay.live.kugou.com（tx 系多线路，httpsFlv 每条都带 txSecret/txTime 签名）",
+  "resolution": {
+    "entry": "index/list 推荐列表 → getEnterRoomInfo 判状态 → mutiline/streamaddr 取多线路",
+    "fields": ["data.list[].roomId", "data.liveType", "data.liveSessionId", "data.status", "data.lines[].streamProfiles[].httpsFlv", "data.lines[].streamProfiles[].httpsHls"],
+    "join_rule": "liveType=-1 明确关播；有 liveSessionId 明确在播；两者都没有就 unknown（房间不存在也走这条）。streamaddr 的 status!=1 表示此刻无流，返回空线路由上层抛 StreamUnavailable",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 51,
+    "play_lines": 8,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

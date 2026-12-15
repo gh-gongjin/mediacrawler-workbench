@@ -103,5 +103,6 @@ export function resolveClipRange(clip: ComposeClip, draft?: TrimDraft) {
       ? duration
       : endRaw
   const valid = start !== null && end !== null && end > start && (duration <= 0 || end <= duration + 0.05)
-  return { draft: current, valid, start, end, used: valid ? end - start : 0 }
+  const speed = Math.max(0.5, Math.min(2, clip.speed ?? 1))
+  return { draft: current, valid, start, end, used: valid ? (end - start) / speed : 0 }
 }

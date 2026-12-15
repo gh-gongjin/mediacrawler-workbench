@@ -12,14 +12,24 @@ import re
 from typing import Dict, List, Tuple
 
 from .base import PanError, PanLink, PanShare
+from .providers.alipan import AlipanProvider
+from .providers.baidu import BaiduPanProvider
 from .providers.clouddrive import CloudDriveProvider, throttled_sign
+from .providers.pan123 import Pan123Provider
 from .providers.quark import QuarkProvider
 from .providers.uc import UcProvider
 
-PROVIDERS: Dict[str, CloudDriveProvider] = {
-    item.key: item for item in (QuarkProvider(), UcProvider())
+PROVIDERS: Dict[str, object] = {
+    item.key: item
+    for item in (
+        QuarkProvider(),
+        UcProvider(),
+        Pan123Provider(),
+        AlipanProvider(),
+        BaiduPanProvider(),
+    )
 }
-PROVIDER_LIST: List[CloudDriveProvider] = list(PROVIDERS.values())
+PROVIDER_LIST: List[object] = list(PROVIDERS.values())
 
 _CODE_PATTERNS = (
     re.compile(r"提\s*取\s*码\s*[:：]?\s*([0-9A-Za-z]{4,8})"),
@@ -60,14 +70,19 @@ def detect(text: str, passcode: str = "") -> PanLink:
             page_url=provider.page_url(pwd_id),
         )
     raise PanError(
-        "未识别为受支持的网盘分享链接（目前支持夸克网盘、UC 网盘）", "unsupported"
+        "未识别为受支持的网盘分享链接（支持夸克、UC、123、阿里云盘、百度网盘）", "unsupported"
     )
 
 
-async def parse_share(text: str, passcode: str, cookies: str) -> PanShare:
+async def parse_share(
+    text: str, passcode: str, cookies: str, *, lazy: bool = False
+) -> PanShare:
     link = detect(text, passcode)
     provider = get_provider(link.provider)
-    share = await provider.resolve(link.pwd_id, link.passcode, cookies)
+    try:
+        share = await provider.resolve(link.pwd_id, link.passcode, cookies, lazy=lazy)
+    except TypeError:
+        share = await provider.resolve(link.pwd_id, link.passcode, cookies)
     return share
 
 

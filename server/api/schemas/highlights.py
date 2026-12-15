@@ -177,7 +177,9 @@ class HighlightAnalyzedResponse(BaseModel):
 class HighlightPick(BaseModel):
     material_id: str
     i: int
-    # 编辑后的裁切时长；0/缺省表示整段。出片只从段首裁，不挪起点。
+    # 起点相对段首的后移秒数；0 表示从原段首开始
+    start_offset: float = 0
+    # 编辑后的裁切时长；0/缺省表示从起点到段尾
     dur: float = 0
 
 
@@ -188,6 +190,7 @@ class HighlightRenderRequest(BaseModel):
     resolution: str = ""
     mix: str = ""
     subs: bool = True
+    sub_style: str = "classic"
     hook_first: bool = False
     budget: int = 0
     title: str = ""
@@ -212,6 +215,7 @@ class HighlightRenderTask(BaseModel):
     resolution: str = ""
     mix: str = ""
     subs: bool = True
+    sub_style: str = "classic"
     hook_first: bool = False
     budget: int = 0
     status: str = "queued"
@@ -290,6 +294,11 @@ class HighlightAutoPreviewRequest(BaseModel):
     per: int = Field(3, ge=1, le=12)
     # 0 = 不限时长
     limit: int = Field(60, ge=0, le=1800)
+    # clips=单段独立切片 / comp=多段串联合集
+    kind: str = "clips"
+    hook_first: bool = False
+    # general=通用 / talk=口播干货 / drama=短剧剧情 / action=动作燃剪
+    preset: str = "general"
 
 
 class HighlightAutoPick(BaseModel):
@@ -298,6 +307,7 @@ class HighlightAutoPick(BaseModel):
     start: float = 0
     end: float = 0
     dur: float = 0
+    start_offset: float = 0
     kind: str = ""
     score: float = 0
     first: str = ""
@@ -311,6 +321,9 @@ class HighlightAutoPreview(BaseModel):
     analyzed: bool = False
     duration: float = 0
     title: str = ""
+    kind: str = "clips"
+    hook_first: bool = False
+    preset: str = "general"
     picks: List[HighlightAutoPick] = Field(default_factory=list)
     platform_picks: Dict[str, List[int]] = Field(default_factory=dict)
     files: int = 0
@@ -324,8 +337,23 @@ class HighlightAutoPreview(BaseModel):
 
 class HighlightAutoRequest(HighlightAutoPreviewRequest):
     subs: bool = True
+    sub_style: str = "classic"
     bundle: bool = True
     # 画幅填充：skip=单画面裁切铺满 / blur=模糊铺底 / black=黑边
+    mix: str = "skip"
+
+
+class HighlightAutoBatchRequest(BaseModel):
+    material_ids: List[str] = Field(default_factory=list)
+    platforms: List[str] = Field(default_factory=list)
+    per: int = Field(3, ge=1, le=12)
+    limit: int = Field(60, ge=0, le=1800)
+    kind: str = "clips"
+    hook_first: bool = False
+    preset: str = "general"
+    subs: bool = True
+    sub_style: str = "classic"
+    bundle: bool = True
     mix: str = "skip"
 
 
@@ -370,7 +398,11 @@ class HighlightAutoJob(BaseModel):
     platforms: List[str] = Field(default_factory=list)
     per: int = 3
     limit: int = 60
+    kind: str = "clips"
+    hook_first: bool = False
+    preset: str = "general"
     subs: bool = True
+    sub_style: str = "classic"
     bundle: bool = True
     mix: str = "skip"
     picks: List[HighlightAutoPick] = Field(default_factory=list)
@@ -396,12 +428,20 @@ class HighlightAutoJobsResponse(BaseModel):
 class HighlightAutoApplyPick(BaseModel):
     material_id: str
     i: int
+    start_offset: float = 0
     dur: float = 0
 
 
 class HighlightAutoApplyRequest(BaseModel):
     picks: List[HighlightAutoApplyPick]
     platforms: List[str] = Field(default_factory=list)
+
+
+class HighlightAutoBundleUpdateRequest(BaseModel):
+    titles: List[str] = Field(default_factory=list)
+    desc: str = ""
+    tags: List[str] = Field(default_factory=list)
+    items: List[HighlightAutoClipMeta] = Field(default_factory=list)
 
 
 class HighlightAutoBundleResponse(BaseModel):

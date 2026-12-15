@@ -1,0 +1,26 @@
+{
+ "name": "东北方言 · 趣聊",
+ "prompt_text": "哎呀妈呀，这事儿整得也太实在了，咱老铁们平时剪片子配音，用这个可真是省了不少劲儿！",
+ "duration": 8.98,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "女声",
+  "方言",
+  "剧情"
+ ],
+ "default_speed": 1.0,
+ "default_instruct": "",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 8.98,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.4,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.217,
+  "snr_db": 39.4,
+  "issues": []
+ }
+}

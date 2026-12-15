@@ -153,3 +153,78 @@ def test_submit_dedupes_same_media_url(client, manager):
     assert len(jobs) == 2
     assert jobs[0]["id"] == jobs[1]["id"]
     assert len(manager._jobs) == 1
+
+
+def test_parse_rejects_web_page_origin(client):
+    response = client.post(
+        "/api/extension/parse",
+        json={"page_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert response.status_code == 403
+
+
+def test_parse_and_start_selected_quality(client, manager, monkeypatch):
+    from api.schemas.link_download import LinkOption, LinkParseResponse
+
+    async def fake_parse(raw_url: str, **kwargs):
+        return manager._store_parse(
+            url=raw_url,
+            source="ytdlp",
+            entry={
+                "id": "yt1",
+                "title": "Demo Video",
+                "extractor_key": "Youtube",
+                "formats": [
+                    {
+                        "format_id": "137",
+                        "ext": "mp4",
+                        "height": 1080,
+                        "url": "https://cdn.example.com/1080.mp4",
+                        "vcodec": "avc1",
+                        "acodec": "mp4a",
+                    }
+                ],
+            },
+            options=[
+                LinkOption(
+                    id="137",
+                    label="1080p",
+                    format="mp4",
+                    codec="avc1",
+                    size=2048000,
+                    height=1080,
+                    source="ytdlp",
+                )
+            ],
+            sniffed=[],
+            elapsed=0.2,
+            cookies=[],
+            user_agent="Mozilla/5.0",
+            http_headers=kwargs.get("http_headers"),
+        )
+
+    monkeypatch.setattr(manager, "parse", fake_parse)
+
+    parse_resp = client.post(
+        "/api/extension/parse",
+        json={"page_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+        headers={"Origin": EXT_ORIGIN, "Accept-Language": "zh-CN"},
+    )
+    assert parse_resp.status_code == 200, parse_resp.text
+    parsed = LinkParseResponse.model_validate(parse_resp.json())
+    assert parsed.title == "Demo Video"
+    assert len(parsed.options) == 1
+    assert parsed.options[0].id == "137"
+
+    start_resp = client.post(
+        "/api/extension/start",
+        json={"parse_id": parsed.parse_id, "option_id": "137"},
+        headers={"Origin": EXT_ORIGIN},
+    )
+    assert start_resp.status_code == 200, start_resp.text
+    jobs = start_resp.json()["jobs"]
+    assert len(jobs) == 1
+    assert jobs[0]["entry"] == "web"
+    assert jobs[0]["catalog"] == "social"
+    assert jobs[0]["quality"] == "1080p"

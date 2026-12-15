@@ -197,6 +197,7 @@ export interface PublishTask {
   retry_count: number
   created_at: string
   finished_at: string
+  scheduled_at?: string
 }
 
 export interface PublishTaskListResponse {
@@ -216,6 +217,7 @@ export interface PublishTaskCreate {
   tags: string[]
   duration: number
   options: Record<string, boolean>
+  scheduled_at?: string
 }
 
 export interface PublishTaskCreateResponse {

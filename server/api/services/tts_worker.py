@@ -57,6 +57,24 @@ def _emit(payload: Dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
+def _ensure_optional_stubs() -> None:
+    """精简运行时不含训练期才用的 pyarrow/pyworld，但 cosyvoice3.yaml 导入 processor.py 会触发顶层 import。"""
+    import importlib
+    import types
+
+    for mod_name in ("pyarrow", "pyarrow.parquet", "pyworld"):
+        try:
+            importlib.import_module(mod_name)
+        except ImportError:
+            stub = types.ModuleType(mod_name)
+            sys.modules.setdefault(mod_name, stub)
+            if "." in mod_name:
+                parent_name, child_name = mod_name.rsplit(".", 1)
+                parent = sys.modules.get(parent_name)
+                if parent is not None:
+                    setattr(parent, child_name, stub)
+
+
 class Worker:
     def __init__(self) -> None:
         self.model = None
@@ -64,6 +82,7 @@ class Worker:
         self.device = "cpu"
         self.model_dir = ""
         self.canceled: set[str] = set()
+        self._spk_cache: Dict[tuple[str, float, str], str] = {}
 
     # ------------------------------------------------------------------ 命令
 
@@ -89,12 +108,22 @@ class Worker:
         try:
             import torch
 
+            _ensure_optional_stubs()
             from cosyvoice.cli.cosyvoice import CosyVoice3
 
             if self.device == "cuda" and not torch.cuda.is_available():
                 _emit({"type": "warning", "message": "CUDA 不可用，回退 CPU"})
                 self.device = "cpu"
-            self.model = CosyVoice3(self.model_dir, fp16=False)
+            # CosyVoice3 在部分显卡（如 Turing/GTX 16 系）上 fp16 易溢出为 NaN 导致全静音；默认使用 fp32
+            use_fp16 = self.device == "cuda" and os.environ.get("MW_TTS_FP16") == "1"
+            try:
+                self.model = CosyVoice3(self.model_dir, fp16=use_fp16)
+            except Exception as fp16_exc:  # noqa: BLE001
+                if not use_fp16:
+                    raise
+                _emit({"type": "warning", "message": f"FP16 加载失败，回退 FP32: {fp16_exc}"})
+                self.model = CosyVoice3(self.model_dir, fp16=False)
+            self._spk_cache.clear()
             self.sample_rate = int(getattr(self.model, "sample_rate", 24000) or 24000)
             _emit(
                 {
@@ -155,20 +184,21 @@ class Worker:
                                 "message": "当前引擎不支持语气指令，已按零样本克隆合成",
                             }
                         )
-                    chunks = list(
-                        self.model.inference_zero_shot(
-                            text,
-                            prompt_text,
-                            prompt_wav,
-                            stream=False,
-                            speed=speed,
-                        )
-                    )
+                    chunks = self._infer_zero_shot(text, prompt_text, prompt_wav, speed)
             if task_id in self.canceled or not chunks:
                 self.canceled.discard(task_id)
                 _emit({"type": "canceled", "id": task_id})
                 return
             audio = torch.cat([chunk["tts_speech"] for chunk in chunks], dim=1)
+            if not torch.isfinite(audio).all() or float(audio.abs().max().item()) < 1e-5:
+                _emit(
+                    {
+                        "type": "error",
+                        "id": task_id,
+                        "message": "合成输出异常（数值溢出或纯静音），请重试",
+                    }
+                )
+                return
             os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
             # 默认会存成 float32 WAV（format=3），主进程用标准 wave 模块拼接时
             # 只会按 PCM 整数写头，接出来就是噪声，必须显式存 16 位整数
@@ -192,6 +222,47 @@ class Worker:
                     "traceback": traceback.format_exc()[-4000:],
                 }
             )
+
+    def _infer_zero_shot(
+        self, text: str, prompt_text: str, prompt_wav: str, speed: float
+    ) -> list[Any]:
+        if hasattr(self.model, "add_zero_shot_spk") and prompt_wav:
+            try:
+                mtime = os.path.getmtime(prompt_wav)
+            except OSError:
+                mtime = 0.0
+            key = (prompt_wav, mtime, prompt_text)
+            spk_id = self._spk_cache.get(key)
+            if spk_id is None:
+                spk_id = f"spk_{abs(hash(key)) & 0xFFFFFFFF:08x}"
+                try:
+                    self.model.add_zero_shot_spk(prompt_text, prompt_wav, spk_id)
+                    self._spk_cache[key] = spk_id
+                except Exception:  # noqa: BLE001
+                    spk_id = None
+            if spk_id is not None:
+                try:
+                    return list(
+                        self.model.inference_zero_shot(
+                            text,
+                            prompt_text,
+                            prompt_wav,
+                            zero_shot_spk_id=spk_id,
+                            stream=False,
+                            speed=speed,
+                        )
+                    )
+                except TypeError:
+                    pass
+        return list(
+            self.model.inference_zero_shot(
+                text,
+                prompt_text,
+                prompt_wav,
+                stream=False,
+                speed=speed,
+            )
+        )
 
     # ------------------------------------------------------------------ 主循环
 

@@ -278,6 +278,7 @@ export interface CreatorFavorite {
   avatar: string
   source: string
   creator_hash: string
+  tags?: string[]
   created_at: string
   updated_at: string
   position: number
@@ -296,6 +297,57 @@ export interface CreatorPost {
   shares: number
   published_at: number
   url: string
+}
+
+export interface AccountHealthItem {
+  platform: string
+  account_id: string
+  status: 'healthy' | 'cooldown' | 'verify_required' | 'expired'
+  risk_count: number
+  cooldown_remaining: number
+  last_detail: string
+  updated_at: string
+}
+
+export interface RadarRule {
+  id: string
+  keyword: string
+  platforms: string[]
+  interval_hours: number
+  max_notes: number
+  min_likes: number
+  enable_media: boolean
+  enable_comments: boolean
+  enabled: boolean
+  last_run_at: number
+  last_run_text: string
+  created_at: string
+}
+
+export interface AggregateSearchCandidate {
+  platform: string
+  run_id: string
+  aweme_id: string
+  title: string
+  cover: string
+  author: string
+  liked_count: number
+  duration_ms: number
+  kind: 'video' | 'gallery'
+  url: string
+  collected: boolean
+}
+
+export interface AggregateSearchPreviewResult {
+  platforms: Array<{
+    platform: string
+    run_id: string
+    running: boolean
+    fetched: number
+    fetched_at: string | null
+  }>
+  running_platforms: string[]
+  candidates: AggregateSearchCandidate[]
 }
 
 export interface CreatorPostsResult {

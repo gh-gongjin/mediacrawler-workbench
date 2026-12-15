@@ -14,10 +14,15 @@ import {
   Music2,
   Pause,
   Play,
+  Repeat,
+  Repeat1,
   RotateCcw,
   RotateCw,
+  Shuffle,
   SkipBack,
   SkipForward,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react'
 import { musicApi } from '@/lib/api'
@@ -206,6 +211,9 @@ export function MusicPlayerHost() {
   const queue = useMusicPlayerStore((state) => state.queue)
   const index = useMusicPlayerStore((state) => state.index)
   const playing = useMusicPlayerStore((state) => state.playing)
+  const playMode = useMusicPlayerStore((state) => state.playMode)
+  const volume = useMusicPlayerStore((state) => state.volume)
+  const muted = useMusicPlayerStore((state) => state.muted)
   const lyricsOpen = useMusicPlayerStore((state) => state.lyricsOpen)
   const collapsed = useMusicPlayerStore((state) => state.collapsed)
   const currentTime = useMusicPlayerStore((state) => state.currentTime)
@@ -216,10 +224,41 @@ export function MusicPlayerHost() {
   const next = useMusicPlayerStore((state) => state.next)
   const prev = useMusicPlayerStore((state) => state.prev)
   const seek = useMusicPlayerStore((state) => state.seek)
+  const cyclePlayMode = useMusicPlayerStore((state) => state.cyclePlayMode)
+  const setVolume = useMusicPlayerStore((state) => state.setVolume)
+  const toggleMute = useMusicPlayerStore((state) => state.toggleMute)
   const close = useMusicPlayerStore((state) => state.close)
   const setLyricsOpen = useMusicPlayerStore((state) => state.setLyricsOpen)
   const setCollapsed = useMusicPlayerStore((state) => state.setCollapsed)
   const current = queue[index]
+
+  useEffect(() => {
+    if (!current) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (event.code === 'Space') {
+        event.preventDefault()
+        toggle()
+      } else if (event.key === 'ArrowLeft' && event.altKey) {
+        event.preventDefault()
+        prev()
+      } else if (event.key === 'ArrowRight' && event.altKey) {
+        event.preventDefault()
+        next()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [current, next, prev, toggle])
   const activeLineRef = useRef<HTMLButtonElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const bubbleRef = useRef<HTMLButtonElement | null>(null)
@@ -757,8 +796,26 @@ export function MusicPlayerHost() {
         <span className="num w-9 shrink-0 text-[10px] text-ink-faint">{clock(total)}</span>
       </div>
 
-      <div className="mt-1 flex items-center justify-between">
+      <div className="mt-1 flex items-center justify-between gap-1">
         <div className="flex items-center gap-0.5">
+          <IconButton
+            label={
+              playMode === 'single'
+                ? '单曲循环'
+                : playMode === 'shuffle'
+                  ? '随机播放'
+                  : '列表循环'
+            }
+            onClick={cyclePlayMode}
+          >
+            {playMode === 'single' ? (
+              <Repeat1 className="h-3.5 w-3.5 text-ink" />
+            ) : playMode === 'shuffle' ? (
+              <Shuffle className="h-3.5 w-3.5 text-ink" />
+            ) : (
+              <Repeat className="h-3.5 w-3.5" />
+            )}
+          </IconButton>
           <IconButton label={t('player.prev')} onClick={prev}>
             <SkipBack className="h-3.5 w-3.5" />
           </IconButton>
@@ -773,23 +830,44 @@ export function MusicPlayerHost() {
             <SkipForward className="h-3.5 w-3.5" />
           </IconButton>
         </div>
-        <button
-          type="button"
-          onClick={toggleLyrics}
-          aria-label={t('player.lyrics')}
-          aria-pressed={lyricsOpen}
-          title={current.hasLyrics ? t('player.lyrics') : t('player.noLyrics')}
-          disabled={!current.hasLyrics}
-          className={cn(
-            'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-            lyricsOpen
-              ? 'bg-app-surface-3 text-ink'
-              : 'text-ink-muted hover:bg-app-surface-3 hover:text-ink',
-          )}
-        >
-          <FileText className="h-3.5 w-3.5" />
-          {t('player.lyrics')}
-        </button>
+        <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 pr-0.5">
+            <IconButton label={muted ? '取消静音' : '静音'} onClick={toggleMute}>
+              {muted || volume === 0 ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </IconButton>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              aria-label="音量"
+              onChange={(e) => setVolume(Number(e.target.value))}
+              className="h-1 w-12 cursor-pointer accent-ink"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={toggleLyrics}
+            aria-label={t('player.lyrics')}
+            aria-pressed={lyricsOpen}
+            title={current.hasLyrics ? t('player.lyrics') : t('player.noLyrics')}
+            disabled={!current.hasLyrics}
+            className={cn(
+              'flex items-center gap-1 rounded-full px-2 py-1 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+              lyricsOpen
+                ? 'bg-app-surface-3 text-ink'
+                : 'text-ink-muted hover:bg-app-surface-3 hover:text-ink',
+            )}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            {t('player.lyrics')}
+          </button>
+        </div>
       </div>
     </div>
   )

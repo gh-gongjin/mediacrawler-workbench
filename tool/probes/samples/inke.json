@@ -1,0 +1,24 @@
+{
+  "platform": "inke",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "live-pull-zego.ikstatic.cn（原画）/ live-pull-ws.ikstatic.cn（H.264 转码），URL 带 wsABStime 十六进制过期",
+  "resolution": {
+    "entry": "web/Live_top_pc 找在播主播 → api/live/now_publish?id=<uid> 拿本场直播的两条线路",
+    "fields": ["data.list[].uid", "live.creator", "live.status", "live.id", "live.stream_addr", "live.stream_multi_addr"],
+    "join_rule": "live_share_pc 的 error_code 1099999920 才是关播，其余非 0 判 unknown；线路地址必须严格等于 /live/<liveid>_t.flv（网宿）或 /inkemain/<liveid>_0_en.flv（即构），liveid 与本场不一致就丢",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 8,
+    "play_lines": 2,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

@@ -4,7 +4,9 @@ import path from 'path'
 
 const localeChunks: Record<string, string> = {
   'locale-zh': '/src/i18n/locales/zh-CN/',
+  'locale-zh-tw': '/src/i18n/locales/zh-TW/',
   'locale-en': '/src/i18n/locales/en-US/',
+  'locale-ja': '/src/i18n/locales/ja-JP/',
   'locale-ko': '/src/i18n/locales/ko-KR/',
 }
 

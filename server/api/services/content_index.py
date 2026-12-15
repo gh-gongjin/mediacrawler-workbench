@@ -58,6 +58,13 @@ CREATE INDEX IF NOT EXISTS ix_notes_sort
     ON notes(platform, sort_ts DESC);
 CREATE INDEX IF NOT EXISTS ix_note_keys_value
     ON note_keys(platform, key_value);
+CREATE INDEX IF NOT EXISTS ix_notes_source_file
+    ON notes(source_file);
+CREATE TABLE IF NOT EXISTS indexed_files (
+    source_file TEXT PRIMARY KEY,
+    mtime_ns INTEGER NOT NULL,
+    size INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -95,47 +102,55 @@ def _creator_keys(raw: dict, author_lc: str) -> list[str]:
     return list(dict.fromkeys(values))
 
 
+def _item_to_row_and_keys(item: dict) -> tuple[tuple, list[tuple]] | None:
+    raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+    platform = str(item.get("platform") or "").strip().lower()
+    note_id = str(item.get("id") or "").strip()
+    if not platform or not note_id:
+        return None
+    creator_hash = str(raw.get("creator_hash") or "").strip().lower()
+    author_lc = (
+        str(item.get("author") or raw.get("nickname") or "").strip().lstrip("@").lower()
+    )
+    published = _seconds(item.get("published_at"))
+    # 与原接口一致：没有发布时间的整理记录排在最后，不拿入库时间顶替
+    sort_ts = published
+    title = str(item.get("title") or "")
+    url = str(item.get("url") or "").strip()
+    if not url and platform == "dy":
+        url = f"https://www.douyin.com/video/{note_id}"
+    media = item.get("media") or []
+    remote_media = str(media[0] or "") if isinstance(media, list) and media else ""
+    row = (
+        platform,
+        note_id,
+        creator_hash,
+        author_lc,
+        title,
+        url,
+        int(item.get("likes") or 0),
+        int(item.get("comments") or 0),
+        published,
+        sort_ts,
+        str(item.get("source_file") or ""),
+        remote_media,
+    )
+    keys = [(platform, note_id, key_value) for key_value in _creator_keys(raw, author_lc)]
+    return row, keys
+
+
 def _build_rows(records: dict) -> tuple[list[tuple], list[tuple], str]:
     notes = records.get("note") or {}
     rows: list[tuple] = []
     keys: list[tuple] = []
     fingerprint = hashlib.blake2b(digest_size=16)
     for item in notes.values():
-        raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
-        platform = str(item.get("platform") or "").strip().lower()
-        note_id = str(item.get("id") or "").strip()
-        if not platform or not note_id:
+        built = _item_to_row_and_keys(item)
+        if built is None:
             continue
-        creator_hash = str(raw.get("creator_hash") or "").strip().lower()
-        author_lc = (
-            str(item.get("author") or raw.get("nickname") or "").strip().lstrip("@").lower()
-        )
-        published = _seconds(item.get("published_at"))
-        # 与原接口一致：没有发布时间的整理记录排在最后，不拿入库时间顶替
-        sort_ts = published
-        title = str(item.get("title") or "")
-        url = str(item.get("url") or "").strip()
-        if not url and platform == "dy":
-            url = f"https://www.douyin.com/video/{note_id}"
-        media = item.get("media") or []
-        remote_media = str(media[0] or "") if isinstance(media, list) and media else ""
-        row = (
-            platform,
-            note_id,
-            creator_hash,
-            author_lc,
-            title,
-            url,
-            int(item.get("likes") or 0),
-            int(item.get("comments") or 0),
-            published,
-            sort_ts,
-            str(item.get("source_file") or ""),
-            remote_media,
-        )
+        row, item_keys = built
         rows.append(row)
-        for key_value in _creator_keys(raw, author_lc):
-            keys.append((platform, note_id, key_value))
+        keys.extend(item_keys)
         # 指纹覆盖所有会进入索引的字段，避免「内容改了但索引没变」
         fingerprint.update(repr(row).encode("utf-8", "ignore"))
         fingerprint.update(b"\x1f")
@@ -191,8 +206,145 @@ def _rebuild(path: Path, rows: list[tuple], keys: list[tuple], fingerprint: str)
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('rows', ?)",
                 (str(len(rows)),),
             )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('mode', 'records')"
+            )
+            conn.execute("DELETE FROM indexed_files")
     finally:
         conn.close()
+
+
+def _sync_from_disk_once(path: Path) -> None:
+    from ..routers import data as data_router
+
+    disk_files: dict[str, tuple[Path, int, int]] = {}
+    if data_router.DATA_DIR.exists():
+        for root, filenames in data_router._walk_data():
+            for filename in filenames:
+                file_path = Path(root) / filename
+                if not data_router._is_record_file(file_path):
+                    continue
+                try:
+                    stat = file_path.stat()
+                    rel_path = str(file_path.relative_to(data_router.DATA_DIR))
+                except OSError:
+                    continue
+                disk_files[rel_path] = (file_path, stat.st_mtime_ns, stat.st_size)
+
+    conn = _connect(path)
+    try:
+        conn.executescript(_SCHEMA)
+        mode_row = conn.execute(
+            "SELECT value FROM meta WHERE key='mode'"
+        ).fetchone()
+        mode = str(mode_row[0]) if mode_row else ""
+        reset_tables = mode != "disk"
+        if reset_tables:
+            stored_files: dict[str, tuple[int, int]] = {}
+        else:
+            stored_files = {
+                str(row[0]): (int(row[1]), int(row[2]))
+                for row in conn.execute(
+                    "SELECT source_file, mtime_ns, size FROM indexed_files"
+                ).fetchall()
+            }
+
+        deleted = [sf for sf in stored_files if sf not in disk_files]
+        changed = [
+            (sf, fp, mtime, size)
+            for sf, (fp, mtime, size) in disk_files.items()
+            if stored_files.get(sf) != (mtime, size)
+        ]
+        if not reset_tables and not deleted and not changed:
+            return
+
+        rows_to_insert: list[tuple] = []
+        keys_to_insert: list[tuple] = []
+        files_to_upsert: list[tuple[str, int, int]] = []
+        for sf, fp, mtime, size in changed:
+            try:
+                kind, items = data_router._cached_items(fp)
+            except (OSError, ValueError):
+                continue
+            files_to_upsert.append((sf, mtime, size))
+            if kind != "note":
+                continue
+            for item in items:
+                built = _item_to_row_and_keys(item)
+                if built is None:
+                    continue
+                row, item_keys = built
+                rows_to_insert.append(row)
+                keys_to_insert.extend(item_keys)
+
+        with conn:
+            if reset_tables:
+                conn.execute("DELETE FROM notes")
+                conn.execute("DELETE FROM note_keys")
+                conn.execute("DELETE FROM indexed_files")
+            else:
+                stale = [(sf,) for sf in deleted] + [(sf,) for sf, *_ in changed]
+                if stale:
+                    conn.executemany(
+                        "DELETE FROM note_keys WHERE (platform, note_id) IN ("
+                        "SELECT platform, note_id FROM notes WHERE source_file = ?)",
+                        stale,
+                    )
+                    conn.executemany(
+                        "DELETE FROM notes WHERE source_file = ?", stale
+                    )
+                    conn.executemany(
+                        "DELETE FROM indexed_files WHERE source_file = ?", stale
+                    )
+            if rows_to_insert:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO notes "
+                    "(platform, note_id, creator_hash, author_lc, title, url, likes, "
+                    "comments, published_at, sort_ts, source_file, remote_media) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    rows_to_insert,
+                )
+            if keys_to_insert:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO note_keys (platform, note_id, key_value) "
+                    "VALUES (?, ?, ?)",
+                    keys_to_insert,
+                )
+            if files_to_upsert:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO indexed_files (source_file, mtime_ns, size) "
+                    "VALUES (?, ?, ?)",
+                    files_to_upsert,
+                )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('mode', 'disk')"
+            )
+            conn.execute("DELETE FROM meta WHERE key='fingerprint'")
+    finally:
+        conn.close()
+
+
+def sync_from_disk() -> Path:
+    """增量同步磁盘记录文件到 SQLite 索引（未变动文件零解析）。"""
+    from ..routers import data as data_router
+
+    if getattr(data_router, "_collect_records", None) is not getattr(
+        data_router, "_ORIGINAL_COLLECT_RECORDS", None
+    ):
+        return ensure_index(data_router._collect_records())
+
+    path = _db_path()
+    with _LOCK:
+        try:
+            _sync_from_disk_once(path)
+        except sqlite3.DatabaseError:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            _sync_from_disk_once(path)
+        _LAST.update(path=str(path), fingerprint="", rows=0, records_id=0)
+        return path
 
 
 def ensure_index(records: dict) -> Path:
@@ -316,6 +468,46 @@ def query(
         }
         for row in rows
     ]
+
+
+def get_collected_note_ids(platform: str, creator_hashes: set[str]) -> set[str]:
+    """直接从 SQLite 索引查询指定创作者已采集的作品 ID，免去全盘扫描。"""
+    hashes = sorted({h.strip().lower() for h in creator_hashes if str(h).strip()})
+    if not hashes:
+        return set()
+    path = sync_from_disk()
+    placeholders = ",".join("?" for _ in hashes)
+    sql = (
+        "SELECT note_id FROM notes WHERE platform = ? "
+        f"AND creator_hash IN ({placeholders})"
+    )
+    conn = sqlite3.connect(path, timeout=10)
+    try:
+        rows = conn.execute(sql, [platform.strip().lower(), *hashes]).fetchall()
+    finally:
+        conn.close()
+    return {str(row[0]) for row in rows if row and row[0]}
+
+
+def get_latest_creator_boundary(platform: str, creator_hash: str) -> dict | None:
+    """直接从 SQLite 索引查询创作者最新一条作品的发布时间边界。"""
+    hash_value = str(creator_hash or "").strip().lower()
+    if not hash_value:
+        return None
+    path = sync_from_disk()
+    sql = (
+        "SELECT note_id, published_at FROM notes "
+        "WHERE platform = ? AND creator_hash = ? AND published_at > 0 "
+        "ORDER BY sort_ts DESC, note_id DESC LIMIT 1"
+    )
+    conn = sqlite3.connect(path, timeout=10)
+    try:
+        row = conn.execute(sql, [platform.strip().lower(), hash_value]).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return {"creator_boundary": int(row[1]), "creator_boundary_id": str(row[0] or "")}
 
 
 def reset_cache() -> None:

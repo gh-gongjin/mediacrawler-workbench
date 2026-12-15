@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import string
@@ -22,6 +23,9 @@ from fastapi.responses import FileResponse, Response
 import paths
 
 from ..schemas.video_compose import (
+    VideoComposeBgmFromPathRequest,
+    VideoComposeBgmUpload,
+    VideoComposeClipItem,
     VideoComposeClipListResponse,
     VideoComposeImportRequest,
     VideoComposeImportResponse,
@@ -285,6 +289,68 @@ async def watermark_font_file(font_id: str):
     )
 
 
+@router.post("/bgm-audio", response_model=VideoComposeBgmUpload)
+async def upload_bgm_audio(
+    request: Request,
+    name: str = Query(default="bgm", max_length=120),
+):
+    """上传全局背景音乐音频，返回可供合成计划引用的 audio_id。"""
+    data = await request.body()
+    try:
+        return video_compose_manager.save_bgm_audio(data, name)
+    except VideoComposeError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/bgm-from-path", response_model=VideoComposeBgmUpload)
+async def bgm_from_path(payload: VideoComposeBgmFromPathRequest):
+    """直接从本机数据目录（如音乐库）导入音频作为背景音乐。"""
+    raw = str(payload.path or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail={"message": "音频路径为空", "detail": ""})
+    roots = [Path(paths.DATA_HOME).resolve(), Path(paths.DATA_DIR).resolve()]
+    candidate = Path(raw)
+    target = (candidate if candidate.is_absolute() else roots[0] / candidate).resolve()
+    if not any(root in target.parents or target == root for root in roots):
+        raise HTTPException(status_code=400, detail={"message": "音频路径越界", "detail": raw})
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail={"message": "音频文件不存在", "detail": raw})
+    size = target.stat().st_size
+    if size <= 0 or size > 64 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail={"message": "音频文件大小超出限制（上限 64MB）", "detail": raw})
+    data = await asyncio.to_thread(target.read_bytes)
+    try:
+        return video_compose_manager.save_bgm_audio(data, payload.name or target.name)
+    except VideoComposeError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/clip-images", response_model=VideoComposeClipItem)
+async def upload_clip_image(
+    request: Request,
+    name: str = Query(default="image", max_length=120),
+):
+    """上传静态图片作为视频片段（片头/片尾/插图），返回 ClipItem。"""
+    data = await request.body()
+    try:
+        return video_compose_manager.save_clip_image(data, name)
+    except VideoComposeError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/clip-images/{image_id}")
+async def get_clip_image(image_id: str):
+    try:
+        path = video_compose_manager.clip_image_file(image_id)
+    except VideoComposeError as exc:
+        raise _http_error(exc) from exc
+    return FileResponse(
+        str(path),
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
 @router.get("/clip-file")
 async def clip_file(
     request: Request,
@@ -444,6 +510,10 @@ async def start_task(payload: VideoComposeStartRequest):
             output_dir=payload.output_dir,
             groups=[group.model_dump() for group in payload.groups] if payload.groups else None,
             watermark=payload.watermark.model_dump() if payload.watermark else None,
+            bgm=payload.bgm.model_dump() if payload.bgm else None,
+            transition=payload.transition,
+            transition_duration=payload.transition_duration,
+            quality=payload.quality,
         )
     except VideoComposeError as exc:
         raise _http_error(exc) from exc

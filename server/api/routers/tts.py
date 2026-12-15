@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 import paths
 
 from ..schemas.tts import (
+    TtsDialogueRequest,
     TtsGenerateRequest,
     TtsOutputsResponse,
     TtsPronunciation,
@@ -37,11 +38,15 @@ from ..schemas.tts import (
     TtsTask,
     TtsTasksResponse,
     TtsVoice,
+    TtsVoiceClipSuggestion,
     TtsVoiceCreate,
+    TtsVoiceOptimizeRequest,
     TtsVoicePreview,
     TtsVoicePreviewProgress,
     TtsVoicePreviewRequest,
     TtsVoiceQuality,
+    TtsVoiceSuggestClipsRequest,
+    TtsVoiceSuggestClipsResponse,
     TtsVoiceTranscribe,
     TtsVoiceUpdate,
     TtsVoiceWaveform,
@@ -194,7 +199,13 @@ async def create_voice(request: TtsVoiceCreate):
     try:
         media = await asyncio.to_thread(_resolve_transfer_path, request.path)
         return await asyncio.to_thread(
-            tts_manager.create_voice, request.name, media, "material", request.prompt_text
+            tts_manager.create_voice,
+            request.name,
+            media,
+            "material",
+            request.prompt_text,
+            request.start,
+            request.duration,
         )
     except TtsError as exc:
         raise _http_error(exc) from exc
@@ -208,6 +219,8 @@ async def upload_voice(
     name: str = Query(..., min_length=1, max_length=40),
     filename: str = Query("reference.wav", max_length=200),
     prompt_text: str = Query("", max_length=2000),
+    start: float = Query(0.0, ge=0.0),
+    duration: float = Query(10.0, ge=3.0, le=15.0),
 ):
     """浏览器里选一个本地音频文件（3–10 秒），原始字节直接 POST 上来。"""
     body = await request.body()
@@ -225,7 +238,7 @@ async def upload_voice(
     temp.write_bytes(body)
     try:
         return await asyncio.to_thread(
-            tts_manager.create_voice, name, temp, "upload", prompt_text
+            tts_manager.create_voice, name, temp, "upload", prompt_text, start, duration
         )
     except TtsError as exc:
         raise _http_error(exc) from exc
@@ -238,7 +251,13 @@ async def upload_voice(
 async def update_voice(voice_id: str, request: TtsVoiceUpdate):
     try:
         return await asyncio.to_thread(
-            tts_manager.update_voice, voice_id, request.name, request.prompt_text
+            tts_manager.update_voice,
+            voice_id,
+            request.name,
+            request.prompt_text,
+            request.tags,
+            request.default_speed,
+            request.default_instruct,
         )
     except TtsError as exc:
         raise _http_error(exc) from exc
@@ -282,6 +301,103 @@ async def transcribe_voice(voice_id: str):
         raise _http_error(exc) from exc
 
 
+@router.post("/voices/{voice_id}/optimize", response_model=TtsVoice)
+async def optimize_voice(voice_id: str, request: TtsVoiceOptimizeRequest):
+    """一键去首尾静音、降噪、响度归一化或按区间裁剪参考音频。"""
+    try:
+        return await asyncio.to_thread(
+            tts_manager.optimize_voice,
+            voice_id,
+            request.start,
+            request.end,
+            request.trim_silence,
+            request.normalize,
+            request.denoise,
+        )
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/voices/{voice_id}/restore", response_model=TtsVoice)
+async def restore_voice(voice_id: str):
+    """还原优化前的原始参考音频。"""
+    try:
+        return await asyncio.to_thread(tts_manager.restore_voice, voice_id)
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/voices/suggest-clips", response_model=TtsVoiceSuggestClipsResponse)
+async def suggest_voice_clips(request: TtsVoiceSuggestClipsRequest):
+    """扫描素材音视频，推荐最干净的参考音频区间。"""
+    try:
+        media = await asyncio.to_thread(_resolve_transfer_path, request.path)
+        clips = await asyncio.to_thread(tts_manager.suggest_clips, media, request.duration)
+        return TtsVoiceSuggestClipsResponse(
+            clips=[TtsVoiceClipSuggestion(**item) for item in clips]
+        )
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/voices/material-waveform", response_model=TtsVoiceWaveform)
+async def material_waveform(path: str = Query(..., min_length=1, max_length=1024)):
+    """获取素材前 180 秒的波形峰值柱，供新建音色可视化选段。"""
+    try:
+        media = await asyncio.to_thread(_resolve_transfer_path, path)
+        result = await asyncio.to_thread(tts_manager.material_waveform, media)
+        return TtsVoiceWaveform(**result)
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/voices/{voice_id}/export")
+async def export_voice(voice_id: str):
+    """导出音色包（参考音频 + 元数据 + 专属发音词典）。"""
+    try:
+        bundle = await asyncio.to_thread(tts_manager.export_voice, voice_id)
+        try:
+            payload = bundle.read_bytes()
+        finally:
+            with contextlib.suppress(OSError):
+                bundle.unlink()
+        return Response(
+            content=payload,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{voice_id}.zip"'},
+        )
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/voices/import", response_model=TtsVoice)
+async def import_voice(request: Request):
+    """导入音色包（.zip）。"""
+    body = await request.body()
+    if not body:
+        raise HTTPException(status_code=400, detail={"message": "音色包为空", "detail": ""})
+    if len(body) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail={"message": "音色包过大", "detail": ""})
+    temp_dir = Path(paths.RUNTIME_DIR) / "tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    temp = temp_dir / f"tts-import-{uuid.uuid4().hex[:8]}.zip"
+    temp.write_bytes(body)
+    try:
+        return await asyncio.to_thread(tts_manager.import_voice, temp)
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+    finally:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+
+
+@router.post("/voices/restore-builtins", response_model=TtsVoicesResponse)
+async def restore_builtin_voices():
+    """恢复所有缺失的内置风格音色。"""
+    voices = await asyncio.to_thread(tts_manager.restore_builtin_voices)
+    return TtsVoicesResponse(voices=voices)
+
+
 @router.post("/voices/{voice_id}/preview", response_model=TtsVoicePreview)
 async def preview_voice(voice_id: str, request: TtsVoicePreviewRequest):
     """合成一小段试听；只落临时目录，不产生任务。"""
@@ -321,6 +437,19 @@ async def generate(request: TtsGenerateRequest):
             request.source_ref,
             request.title,
             request.instruct,
+        )
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/generate-dialogue", response_model=TtsTask)
+async def generate_dialogue(request: TtsDialogueRequest):
+    """多音色对话编排合成。"""
+    try:
+        return await tts_manager.generate_dialogue(
+            [line.model_dump() for line in request.lines],
+            request.format,
+            request.title,
         )
     except TtsError as exc:
         raise _http_error(exc) from exc
@@ -395,6 +524,20 @@ async def regenerate_segment(task_id: str, index: int, request: TtsSegmentRegene
     """重读一句：只重合成这一句，再重新拼接整条成品。"""
     try:
         return await tts_manager.regenerate_segment(task_id, index, request.text)
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/tasks/{task_id}/srt")
+async def task_srt(task_id: str):
+    """导出与配音严格对齐的 SRT 字幕文件。"""
+    try:
+        content = await asyncio.to_thread(tts_manager.task_srt, task_id)
+        return Response(
+            content=content,
+            media_type="application/x-subrip; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{task_id}.srt"'},
+        )
     except TtsError as exc:
         raise _http_error(exc) from exc
 

@@ -12,14 +12,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
+import io
 import ipaddress
 import json
 import re
+import shutil
 import socket
+import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -34,6 +40,7 @@ from scrapling.fetchers import Fetcher
 from paths import DATA_DIR
 
 FETCH_TIMEOUT = 30
+BROWSER_FETCH_TIMEOUT = 30
 IMAGE_TIMEOUT = 60
 VIDEO_TIMEOUT = 600
 MAX_IMAGE_BYTES = 30 * 1024 * 1024
@@ -41,6 +48,12 @@ MAX_VIDEO_BYTES = 800 * 1024 * 1024
 MAX_IMAGES = 30
 MAX_VIDEOS = 10
 EXTRACT_CACHE_TTL = 600  # 预览后保存复用同一次抓取，过期重新抓
+
+_STATIC_ASSET_EXT = {
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".svg", ".ico",
+    ".css", ".js", ".mjs", ".woff", ".woff2", ".ttf", ".eot",
+    ".pdf", ".zip", ".rar", ".7z", ".mp3", ".mp4", ".webm", ".mov",
+}
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".svg"}
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".mkv"}
@@ -153,6 +166,7 @@ class ExtractResult:
     images_saved: int = 0
     videos_saved: int = 0
     media_failed: int = 0
+    rendered_by: str = "static"
 
 
 def assert_public_url(url: str) -> str:
@@ -176,9 +190,7 @@ def assert_public_url(url: str) -> str:
     return url
 
 
-def extract_page(url: str) -> ExtractResult:
-    """抓页面并抽正文。失败抛 ContentExtractError，错误文案可直接给用户看。"""
-    started = time.monotonic()
+def _fetch_html_static(url: str) -> str:
     try:
         resp = Fetcher.get(url, timeout=FETCH_TIMEOUT)
     except Exception as exc:  # curl_cffi 网络层异常种类多，统一翻成中文
@@ -188,6 +200,69 @@ def extract_page(url: str) -> ExtractResult:
     html = _decode_html(resp)
     if not html.strip():
         raise ContentExtractError("页面内容为空")
+    return html
+
+
+def _fetch_html_browser(url: str) -> str:
+    """用有头离屏浏览器渲染动态网页（遵守 AGENTS.md 第 4 条：禁止 headless=True）。"""
+    from playwright.async_api import async_playwright
+    from media_platform.douyin.human_verify import HEADFUL_OFFSCREEN_ARGS
+
+    async def _run() -> str:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=False,
+                args=list(HEADFUL_OFFSCREEN_ARGS),
+            )
+            try:
+                context = await browser.new_context(no_viewport=True)
+                page = await context.new_page()
+                await page.goto(
+                    url,
+                    wait_until="domcontentloaded",
+                    timeout=BROWSER_FETCH_TIMEOUT * 1000,
+                )
+                with contextlib.suppress(Exception):
+                    await page.wait_for_load_state("networkidle", timeout=5000)
+                return await page.content()
+            finally:
+                await browser.close()
+
+    try:
+        asyncio.get_running_loop()
+        in_loop = True
+    except RuntimeError:
+        in_loop = False
+
+    try:
+        if not in_loop:
+            html = asyncio.run(_run())
+        else:
+            box: dict[str, object] = {}
+
+            def _worker() -> None:
+                try:
+                    box["html"] = asyncio.run(_run())
+                except Exception as exc:  # noqa: BLE001
+                    box["exc"] = exc
+
+            t = threading.Thread(target=_worker, daemon=True)
+            t.start()
+            t.join(timeout=BROWSER_FETCH_TIMEOUT + 15)
+            if "exc" in box:
+                raise box["exc"]  # type: ignore[misc]
+            html = str(box.get("html") or "")
+    except ContentExtractError:
+        raise
+    except Exception as exc:
+        raise ContentExtractError(f"浏览器渲染失败：{_short_error(exc)}") from exc
+
+    if not html or not html.strip():
+        raise ContentExtractError("浏览器渲染后页面内容为空")
+    return html
+
+
+def _extract_from_html(url: str, html: str, *, rendered_by: str = "static") -> ExtractResult:
     article_html = _strip_page_noise(html)
     article_html = _open_extensionless_images(article_html, url)
     article_html, video_slots = _mark_video_slots(article_html, url)
@@ -243,7 +318,7 @@ def extract_page(url: str) -> ExtractResult:
     if len(videos) >= MAX_VIDEOS:
         notice = (notice + "；" if notice else "") + f"视频较多，仅保留前 {MAX_VIDEOS} 个"
 
-    result = ExtractResult(
+    return ExtractResult(
         url=url,
         title=title[:200],
         author=author[:100],
@@ -255,21 +330,61 @@ def extract_page(url: str) -> ExtractResult:
         embeds=embeds,
         word_count=len(re.sub(r"\s", "", visible_markdown)),
         notice=notice,
+        rendered_by=rendered_by,
     )
-    # 预览要能看到图/视频，所以提取阶段就本地化，保存时直接复用这批文件
-    _localize_media(result)
+
+
+def extract_page(url: str, *, render_js: str = "auto", force: bool = False) -> ExtractResult:
+    """抓页面并抽正文（预览阶段不提前下载媒体，点保存时再本地化）。"""
+    if render_js not in ("auto", "always", "never"):
+        render_js = "auto"
+
+    cache_key = uri_cache_key(url)
+    if not force:
+        cached = _EXTRACT_CACHE.get(cache_key)
+        if cached and time.monotonic() - cached[0] <= EXTRACT_CACHE_TTL:
+            if render_js != "always" or cached[1].rendered_by == "browser":
+                return cached[1]
+
+    started = time.monotonic()
+    if render_js == "always":
+        html = _fetch_html_browser(url)
+        result = _extract_from_html(url, html, rendered_by="browser")
+    else:
+        try:
+            html = _fetch_html_static(url)
+            result = _extract_from_html(url, html, rendered_by="static")
+        except ContentExtractError:
+            if render_js != "auto":
+                raise
+            html = _fetch_html_browser(url)
+            result = _extract_from_html(url, html, rendered_by="browser")
+            result.notice = (
+                (result.notice + "；" if result.notice else "") + "已自动使用浏览器渲染"
+            )
+
     result.elapsed = round(time.monotonic() - started, 2)
-    _EXTRACT_CACHE[uri_cache_key(url)] = (time.monotonic(), result)
+    _EXTRACT_CACHE[cache_key] = (time.monotonic(), result)
     return result
 
 
-def save_article(url: str) -> dict:
-    """预览结果落地：媒体在提取阶段已下载到本地，这里只把记录写进 data/web。"""
-    cached = _EXTRACT_CACHE.get(uri_cache_key(url))
-    if cached and time.monotonic() - cached[0] <= EXTRACT_CACHE_TTL:
-        result = cached[1]
+def save_article(url: str, *, render_js: str = "auto", force: bool = False) -> dict:
+    """保存进 data/web：此时才把正文图片/视频下载到本地并改写链接。"""
+    cached = None if force else _EXTRACT_CACHE.get(uri_cache_key(url))
+    if cached and time.monotonic() - cached[0] <= EXTRACT_CACHE_TTL and (
+        render_js != "always" or cached[1].rendered_by == "browser"
+    ):
+        base_result = cached[1]
     else:
-        result = extract_page(url)
+        base_result = extract_page(url, render_js=render_js, force=force)
+
+    result = replace(
+        base_result,
+        images=list(base_result.images),
+        videos=list(base_result.videos),
+        embeds=list(base_result.embeds),
+    )
+    _localize_media(result)
 
     article_id = _article_id(url)
     record = {
@@ -393,6 +508,214 @@ def get_saved(article_id: str) -> Optional[dict]:
         )
         return summary
     return None
+
+
+def delete_saved(article_id: str) -> bool:
+    """从 web_content.jsonl 删除指定文章记录，并清理对应本地媒体目录。"""
+    path = _record_path()
+    if not path.exists():
+        return False
+    kept: list[str] = []
+    removed = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            item = json.loads(stripped)
+        except json.JSONDecodeError:
+            kept.append(stripped)
+            continue
+        if str(item.get("article_id") or "") == article_id:
+            removed = True
+            continue
+        kept.append(stripped)
+    if not removed:
+        return False
+    path.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
+
+    if re.fullmatch(r"web-[0-9a-zA-Z_-]+", article_id):
+        media_dir = DATA_DIR / "web" / "media" / article_id
+        if media_dir.exists() and media_dir.is_dir():
+            shutil.rmtree(media_dir, ignore_errors=True)
+    return True
+
+
+def _safe_filename(name: str, fallback: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", (name or "").strip()).strip(". ")
+    return (cleaned[:80] if cleaned else fallback) or fallback
+
+
+def export_saved_markdown(article_id: str) -> Optional[tuple[str, bytes]]:
+    detail = get_saved(article_id)
+    if detail is None:
+        return None
+    title = detail["title"]
+    url = detail["url"]
+    body = f"# {title}\n\n> 原文：{url}\n\n{detail['markdown']}\n"
+    filename = f"{_safe_filename(title, article_id)}.md"
+    return filename, body.encode("utf-8")
+
+
+def export_saved_zip(article_id: str) -> Optional[tuple[str, bytes]]:
+    detail = get_saved(article_id)
+    if detail is None:
+        return None
+    title = detail["title"]
+    url = detail["url"]
+    markdown = detail["markdown"]
+    media_dir = DATA_DIR / "web" / "media" / article_id
+    prefix = f"/api/data/media/web/media/{article_id}/"
+
+    used_files: set[str] = set()
+    if prefix in markdown:
+        rewritten = markdown
+        for fname in re.findall(rf"{re.escape(prefix)}([^\s)\"']+)", markdown):
+            used_files.add(fname)
+            rewritten = rewritten.replace(f"{prefix}{fname}", f"assets/{fname}")
+    else:
+        rewritten = markdown
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        md_name = f"{_safe_filename(title, article_id)}.md"
+        zf.writestr(md_name, f"# {title}\n\n> 原文：{url}\n\n{rewritten}\n".encode("utf-8"))
+        if media_dir.exists() and media_dir.is_dir():
+            for child in media_dir.iterdir():
+                if not child.is_file() or child.name == "media_map.json":
+                    continue
+                if not used_files or child.name in used_files:
+                    zf.write(child, arcname=f"assets/{child.name}")
+    zip_name = f"{_safe_filename(title, article_id)}.zip"
+    return zip_name, buf.getvalue()
+
+
+def _parse_links_from_html(base_url: str, html: str, limit: int = 120) -> tuple[str, list[dict]]:
+    base_parts = urlsplit(base_url)
+    base_host = base_parts.netloc.lower()
+    base_prefix = base_parts.path.rstrip("/")
+    doc = lxml.html.fromstring(html)
+    title_nodes = doc.xpath("//title/text()")
+    page_title = (title_nodes[0].strip() if title_nodes else "") or base_host
+
+    seen: set[str] = set()
+    items: list[dict] = []
+    for a in doc.xpath("//a[@href]"):
+        raw_href = (a.get("href") or "").strip()
+        if not raw_href or raw_href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            continue
+        abs_url = urljoin(base_url, raw_href).split("#", 1)[0].strip()
+        parts = urlsplit(abs_url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            continue
+        if abs_url == base_url.split("#", 1)[0]:
+            continue
+        ext = Path(parts.path.lower()).suffix
+        if ext in _STATIC_ASSET_EXT:
+            continue
+        if abs_url in seen:
+            continue
+        text = re.sub(r"\s+", " ", a.text_content() or "").strip()
+        if len(text) < 2:
+            continue
+        seen.add(abs_url)
+        same_host = parts.netloc.lower() == base_host
+        path_match = bool(same_host and base_prefix and parts.path.startswith(base_prefix))
+        items.append(
+            {
+                "url": abs_url,
+                "title": text[:160],
+                "same_host": same_host,
+                "path_match": path_match,
+            }
+        )
+
+    items.sort(
+        key=lambda item: (
+            not item["path_match"],
+            not item["same_host"],
+            -min(len(item["title"]), 40),
+        )
+    )
+    return page_title[:200], items[:limit]
+
+
+def discover_links(url: str, *, render_js: str = "auto", limit: int = 120) -> dict:
+    """从列表页/目录页嗅探可提取的文章链接。"""
+    if render_js not in ("auto", "always", "never"):
+        render_js = "auto"
+
+    if render_js == "always":
+        html = _fetch_html_browser(url)
+        title, items = _parse_links_from_html(url, html, limit=limit)
+    else:
+        html = ""
+        items = []
+        title = ""
+        try:
+            html = _fetch_html_static(url)
+            title, items = _parse_links_from_html(url, html, limit=limit)
+        except ContentExtractError:
+            if render_js != "auto":
+                raise
+        if render_js == "auto" and len(items) < 3:
+            try:
+                b_html = _fetch_html_browser(url)
+                b_title, b_items = _parse_links_from_html(url, b_html, limit=limit)
+                if len(b_items) > len(items):
+                    title, items = b_title, b_items
+            except ContentExtractError:
+                if not html:
+                    raise
+
+    return {"url": url, "title": title, "total": len(items), "items": items}
+
+
+def batch_save(urls: list[str], *, render_js: str = "auto") -> dict:
+    """批量提取并保存多个公网 URL（单条失败不中断整批）。"""
+    unique_urls: list[str] = []
+    seen: set[str] = set()
+    for raw in urls:
+        u = (raw or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        unique_urls.append(u)
+        if len(unique_urls) >= 30:
+            break
+
+    results: list[dict] = []
+    succeeded = 0
+    failed = 0
+    for raw_url in unique_urls:
+        try:
+            pub_url = assert_public_url(raw_url)
+            summary = save_article(pub_url, render_js=render_js)
+            succeeded += 1
+            results.append(
+                {
+                    "url": pub_url,
+                    "ok": True,
+                    "article_id": summary["article_id"],
+                    "title": summary["title"],
+                    "images_saved": summary["images_saved"],
+                    "videos_saved": summary["videos_saved"],
+                    "error": "",
+                }
+            )
+        except ContentExtractError as exc:
+            failed += 1
+            results.append({"url": raw_url, "ok": False, "error": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            results.append({"url": raw_url, "ok": False, "error": _short_error(exc)})
+
+    return {
+        "total": len(unique_urls),
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
+    }
 
 
 def _article_id(url: str) -> str:

@@ -25,6 +25,13 @@ describe('formatCompactNumber', () => {
     expect(formatCompactNumber(15_425, 'ko-KR')).toBe('1.5만')
     expect(formatCompactNumber(120_000_000, 'ko-KR')).toBe('1.2억')
   })
+
+  it('uses 萬/億 in Traditional Chinese and 万/億 in Japanese', () => {
+    expect(formatCompactNumber(15_425, 'zh-TW')).toBe('1.5萬')
+    expect(formatCompactNumber(120_000_000, 'zh-TW')).toBe('1.2億')
+    expect(formatCompactNumber(15_425, 'ja-JP')).toBe('1.5万')
+    expect(formatCompactNumber(120_000_000, 'ja-JP')).toBe('1.2億')
+  })
 })
 
 describe('formatDuration', () => {

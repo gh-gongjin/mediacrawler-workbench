@@ -21,6 +21,8 @@ export interface PublishDraft {
   topics: string
   transcode: boolean
   subtitle: boolean
+  scheduleEnabled?: boolean
+  scheduledAt?: string
 }
 
 /**

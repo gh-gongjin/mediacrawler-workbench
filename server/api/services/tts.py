@@ -17,11 +17,13 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import threading
 import uuid
 import wave
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -78,6 +80,10 @@ def _now() -> str:
 
 def _voices_root() -> Path:
     return Path(paths.DATA_DIR) / "voices"
+
+
+def _builtin_voices_root() -> Path:
+    return Path(__file__).resolve().parent.parent / "assets" / "builtin_voices"
 
 
 def _tts_output_root() -> Path:
@@ -212,7 +218,11 @@ class TtsManager:
         self._download_threads: Dict[str, threading.Thread] = {}
         self._preview_progress: Dict[str, Dict[str, Any]] = {}
         self._quality_cache: Dict[str, Tuple[float, TtsVoiceQuality]] = {}
+        self._voices_cache: Dict[str, Tuple[Tuple[float, float, bool], TtsVoice]] = {}
+        self._voices_cache_root: str = ""
         self._load()
+        if "PYTEST_CURRENT_TEST" not in os.environ:
+            self.seed_builtin_voices()
 
     # ------------------------------------------------------------------ 存储
 
@@ -454,36 +464,117 @@ class TtsManager:
 
     # ------------------------------------------------------------------ 音色
 
+    def seed_builtin_voices(self, force: bool = False) -> int:
+        """首次启动幂等同步内置音色到数据目录；force=True 时恢复被用户删除的内置音色。"""
+        src_root = _builtin_voices_root()
+        if not src_root.is_dir():
+            return 0
+        dst_root = _voices_root()
+        dst_root.mkdir(parents=True, exist_ok=True)
+        marker_path = dst_root / ".builtin_seeded.json"
+        seeded: set[str] = set()
+        if marker_path.is_file():
+            with contextlib.suppress(OSError, json.JSONDecodeError):
+                raw = json.loads(marker_path.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    seeded = {str(item) for item in raw}
+
+        added = 0
+        for folder in sorted(src_root.iterdir()):
+            if not folder.is_dir():
+                continue
+            ref = folder / "ref.wav"
+            meta = folder / "meta.json"
+            if not ref.is_file() or not meta.is_file():
+                continue
+            vid = folder.name
+            if not force and vid in seeded:
+                continue
+            target = dst_root / vid
+            if not (target / "ref.wav").is_file() or not (target / "meta.json").is_file():
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ref, target / "ref.wav")
+                shutil.copy2(meta, target / "meta.json")
+                self._voices_cache.pop(vid, None)
+                added += 1
+            seeded.add(vid)
+
+        with contextlib.suppress(OSError):
+            marker_path.write_text(
+                json.dumps(sorted(seeded), ensure_ascii=False, indent=1),
+                encoding="utf-8",
+            )
+        return added
+
+    def restore_builtin_voices(self) -> List[TtsVoice]:
+        """一键恢复所有缺失的内置音色，并返回最新音色列表。"""
+        self.seed_builtin_voices(force=True)
+        return self.voices()
+
+    def _build_voice(self, folder: Path, meta: Optional[Dict[str, Any]] = None) -> TtsVoice:
+        if meta is None:
+            meta = self._voice_meta(folder)
+        ref = folder / "ref.wav"
+        return TtsVoice(
+            id=folder.name,
+            name=str(meta.get("name") or folder.name),
+            duration=float(meta.get("duration") or 0),
+            prompt_text=str(meta.get("prompt_text") or ""),
+            ref_path=tts_common.display_path(ref),
+            source=str(meta.get("source") or "upload"),
+            created_at=str(meta.get("created_at") or ""),
+            tags=[
+                str(tag).strip()
+                for tag in (meta.get("tags") or [])
+                if str(tag).strip()
+            ][:8],
+            default_speed=max(0.5, min(2.0, float(meta.get("default_speed") or 1.0))),
+            default_instruct=str(meta.get("default_instruct") or "").strip()[:200],
+            has_original=(folder / "ref.orig.wav").is_file(),
+            quality=self._quality_of(folder.name, folder, meta),
+        )
+
     def voices(self) -> List[TtsVoice]:
         root = _voices_root()
+        root_key = str(root)
+        if self._voices_cache_root != root_key:
+            self._voices_cache.clear()
+            self._voices_cache_root = root_key
         result: List[TtsVoice] = []
         if not root.is_dir():
+            self._voices_cache.clear()
             return result
+        seen_ids: set[str] = set()
         for folder in sorted(root.iterdir()):
             if not folder.is_dir():
                 continue
             meta_path = folder / "meta.json"
-            if not meta_path.is_file():
+            ref = folder / "ref.wav"
+            if not meta_path.is_file() or not ref.is_file():
+                continue
+            seen_ids.add(folder.name)
+            try:
+                stamp = (
+                    meta_path.stat().st_mtime,
+                    ref.stat().st_mtime,
+                    (folder / "ref.orig.wav").is_file(),
+                )
+            except OSError:
+                continue
+            cached = self._voices_cache.get(folder.name)
+            if cached is not None and cached[0] == stamp:
+                result.append(cached[1])
                 continue
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            ref = folder / "ref.wav"
-            if not ref.is_file():
-                continue
-            result.append(
-                TtsVoice(
-                    id=folder.name,
-                    name=str(meta.get("name") or folder.name),
-                    duration=float(meta.get("duration") or 0),
-                    prompt_text=str(meta.get("prompt_text") or ""),
-                    ref_path=tts_common.display_path(ref),
-                    source=str(meta.get("source") or "upload"),
-                    created_at=str(meta.get("created_at") or ""),
-                    quality=self._quality_of(folder.name, folder, meta),
-                )
-            )
+            voice = self._build_voice(folder, meta)
+            self._voices_cache[folder.name] = (stamp, voice)
+            result.append(voice)
+        for stale_id in list(self._voices_cache):
+            if stale_id not in seen_ids:
+                self._voices_cache.pop(stale_id, None)
         result.sort(key=lambda voice: voice.created_at)
         return result
 
@@ -540,7 +631,13 @@ class TtsManager:
             return {}
 
     def create_voice(
-        self, name: str, source_audio: Path, source: str = "upload", prompt_text: str = ""
+        self,
+        name: str,
+        source_audio: Path,
+        source: str = "upload",
+        prompt_text: str = "",
+        start: float = 0.0,
+        duration: float = 10.0,
     ) -> TtsVoice:
         clean = (name or "").strip()
         if not clean:
@@ -550,26 +647,31 @@ class TtsManager:
                 raise TtsError("已有同名音色", "换个名字或先删除旧的", status_code=409)
         if not source_audio.is_file():
             raise TtsError("参考音频不存在", str(source_audio), status_code=404)
+        start_sec = max(0.0, float(start or 0.0))
+        dur_sec = max(3.0, min(15.0, float(duration or 10.0)))
         voice_id = f"vc_{uuid.uuid4().hex[:10]}"
         folder = _voices_root() / voice_id
         folder.mkdir(parents=True, exist_ok=True)
         ref = folder / "ref.wav"
-        command = [
-            _ffmpeg(),
-            "-y",
-            "-i",
-            str(source_audio),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            "-t",
-            "10",
-            str(ref),
-        ]
+        command = [_ffmpeg(), "-y"]
+        if start_sec > 0:
+            command.extend(["-ss", f"{start_sec:.2f}"])
+        command.extend(
+            [
+                "-i",
+                str(source_audio),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                "-t",
+                f"{dur_sec:.2f}",
+                str(ref),
+            ]
+        )
         proc = subprocess.run(command, capture_output=True, text=True, check=False)
         if proc.returncode != 0 or not ref.is_file():
             raise TtsError(
@@ -631,7 +733,15 @@ class TtsManager:
             )
         return text
 
-    def update_voice(self, voice_id: str, name: Optional[str], prompt_text: Optional[str]) -> TtsVoice:
+    def update_voice(
+        self,
+        voice_id: str,
+        name: Optional[str],
+        prompt_text: Optional[str],
+        tags: Optional[List[str]] = None,
+        default_speed: Optional[float] = None,
+        default_instruct: Optional[str] = None,
+    ) -> TtsVoice:
         folder = self._voice_folder(voice_id)
         meta = self._voice_meta(folder)
         if name is not None:
@@ -644,10 +754,312 @@ class TtsManager:
             meta["name"] = clean
         if prompt_text is not None:
             meta["prompt_text"] = prompt_text.strip()
+        if tags is not None:
+            seen: set[str] = set()
+            clean_tags: List[str] = []
+            for raw in tags:
+                tag = str(raw or "").strip()[:16]
+                if tag and tag not in seen:
+                    seen.add(tag)
+                    clean_tags.append(tag)
+                if len(clean_tags) >= 8:
+                    break
+            meta["tags"] = clean_tags
+        if default_speed is not None:
+            meta["default_speed"] = round(max(0.5, min(2.0, float(default_speed))), 2)
+        if default_instruct is not None:
+            meta["default_instruct"] = default_instruct.strip()[:200]
         (folder / "meta.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
         )
-        return next(voice for voice in self.voices() if voice.id == voice_id)
+        self._voices_cache.pop(voice_id, None)
+        return self._build_voice(folder, meta)
+
+    def optimize_voice(
+        self,
+        voice_id: str,
+        start: Optional[float] = None,
+        end: Optional[float] = None,
+        trim_silence: bool = True,
+        normalize: bool = True,
+        denoise: bool = False,
+    ) -> TtsVoice:
+        folder = self._voice_folder(voice_id)
+        ref = folder / "ref.wav"
+        orig = folder / "ref.orig.wav"
+        if not orig.is_file():
+            shutil.copy2(ref, orig)
+        tmp = folder / "ref.opt.wav"
+        command = [_ffmpeg(), "-y"]
+        if start is not None and float(start) > 0:
+            command.extend(["-ss", f"{float(start):.2f}"])
+        if end is not None and float(end) > float(start or 0.0):
+            command.extend(["-to", f"{float(end):.2f}"])
+        command.extend(["-i", str(ref)])
+        filters: List[str] = []
+        if denoise:
+            filters.append("highpass=f=80,afftdn=nf=-25")
+        if trim_silence:
+            filters.append(
+                "silenceremove=start_periods=1:start_silence=0.15:start_threshold=-40dB,"
+                "areverse,"
+                "silenceremove=start_periods=1:start_silence=0.15:start_threshold=-40dB,"
+                "areverse"
+            )
+        if normalize:
+            filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+        if filters:
+            command.extend(["-af", ",".join(filters)])
+        command.extend(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)])
+        proc = subprocess.run(command, capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or not tmp.is_file():
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise TtsError(
+                "音频优化失败", (proc.stderr or proc.stdout or "")[-1500:], status_code=400
+            )
+        _channels, _width, _rate, duration = _wav_info(tmp)
+        if duration < 3.0:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise TtsError(
+                "处理后音频不足 3 秒",
+                f"当前 {duration:.1f} 秒，请保留更多有效语音",
+                status_code=400,
+            )
+        tmp.replace(ref)
+        self._quality_cache.pop(voice_id, None)
+        self._voices_cache.pop(voice_id, None)
+        meta = self._voice_meta(folder)
+        meta["duration"] = round(duration, 2)
+        meta.pop("quality", None)
+        quality = self._quality_of(voice_id, folder, meta)
+        if quality is not None:
+            meta["quality"] = quality.model_dump()
+        (folder / "meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        return self._build_voice(folder, meta)
+
+    def restore_voice(self, voice_id: str) -> TtsVoice:
+        """恢复优化前的原始参考音频。"""
+        folder = self._voice_folder(voice_id)
+        ref = folder / "ref.wav"
+        orig = folder / "ref.orig.wav"
+        if not orig.is_file():
+            raise TtsError("没有可还原的原始备份", voice_id, status_code=404)
+        orig.replace(ref)
+        _channels, _width, _rate, duration = _wav_info(ref)
+        self._quality_cache.pop(voice_id, None)
+        self._voices_cache.pop(voice_id, None)
+        meta = self._voice_meta(folder)
+        meta["duration"] = round(duration, 2)
+        meta.pop("quality", None)
+        quality = self._quality_of(voice_id, folder, meta)
+        if quality is not None:
+            meta["quality"] = quality.model_dump()
+        (folder / "meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        return self._build_voice(folder, meta)
+
+    def suggest_clips(
+        self, source_audio: Path, clip_duration: float = 8.0, max_clips: int = 3
+    ) -> List[Dict[str, Any]]:
+        """扫描音视频前 180 秒，推荐最干净、无静音且信噪比高的参考片段区间。"""
+        if not source_audio.is_file():
+            raise TtsError("素材文件不存在", str(source_audio), status_code=404)
+        dur = max(3.0, min(15.0, float(clip_duration or 8.0)))
+        temp_dir = Path(paths.RUNTIME_DIR) / "tmp"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_wav = temp_dir / f"suggest-{uuid.uuid4().hex[:8]}.wav"
+        try:
+            proc = subprocess.run(
+                [
+                    _ffmpeg(),
+                    "-y",
+                    "-i",
+                    str(source_audio),
+                    "-t",
+                    "180",
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(temp_wav),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0 or not temp_wav.is_file():
+                raise TtsError("无法解析音频轨道", (proc.stderr or "")[-800:], status_code=400)
+            samples, rate, channels, scale = tts_audio._read_samples(temp_wav)
+        finally:
+            with contextlib.suppress(OSError):
+                temp_wav.unlink()
+
+        win_samples = int(dur * rate)
+        if len(samples) < int(3.0 * rate):
+            raise TtsError("音频不足 3 秒", status_code=400)
+        if len(samples) <= win_samples:
+            info = tts_audio.analyze_samples(samples, rate, channels, scale)
+            return [
+                {
+                    "start": 0.0,
+                    "duration": round(len(samples) / rate, 1),
+                    "score": info["score"],
+                    "level": info["level"],
+                    "silence_ratio": info["silence_ratio"],
+                    "snr_db": info["snr_db"],
+                }
+            ]
+
+        step_samples = max(1, int(2.0 * rate))
+        candidates: List[Dict[str, Any]] = []
+        for offset in range(0, len(samples) - win_samples + 1, step_samples):
+            chunk = samples[offset : offset + win_samples]
+            info = tts_audio.analyze_samples(chunk, rate, channels, scale)
+            # 偏好低静音、高得分、有语音内容的片段
+            rank_score = info["score"] - info["silence_ratio"] * 25.0
+            candidates.append(
+                {
+                    "start": round(offset / rate, 1),
+                    "duration": round(dur, 1),
+                    "score": info["score"],
+                    "level": info["level"],
+                    "silence_ratio": info["silence_ratio"],
+                    "snr_db": info["snr_db"],
+                    "_rank": rank_score,
+                }
+            )
+        candidates.sort(key=lambda item: (item["_rank"], item["score"]), reverse=True)
+        picked: List[Dict[str, Any]] = []
+        for item in candidates:
+            if any(abs(item["start"] - prev["start"]) < dur * 0.75 for prev in picked):
+                continue
+            item.pop("_rank", None)
+            picked.append(item)
+            if len(picked) >= max_clips:
+                break
+        return picked
+
+    def export_voice(self, voice_id: str) -> Path:
+        """将音色（参考音频 + 元数据 + 专属发音词典）打包导出为 zip。"""
+        folder = self._voice_folder(voice_id)
+        meta = self._voice_meta(folder)
+        temp_dir = Path(paths.RUNTIME_DIR) / "tmp"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        bundle = temp_dir / f"voice-{voice_id}.zip"
+        voice_rules = [
+            item
+            for item in tts_pronunciation.entries(voice_id)
+            if item.get("voice_id") == voice_id
+        ]
+        with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(folder / "ref.wav", arcname="ref.wav")
+            zf.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+            if voice_rules:
+                zf.writestr(
+                    "pronunciations.json",
+                    json.dumps(voice_rules, ensure_ascii=False, indent=2),
+                )
+        return bundle
+
+    def import_voice(self, zip_path: Path) -> TtsVoice:
+        """从导出的 zip 音色包恢复音色及专属发音词典。"""
+        if not zip_path.is_file():
+            raise TtsError("音色包不存在", status_code=404)
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = set(zf.namelist())
+                if "ref.wav" not in names or "meta.json" not in names:
+                    raise TtsError("无效的音色包", "缺少 ref.wav 或 meta.json", status_code=400)
+                raw_meta = json.loads(zf.read("meta.json").decode("utf-8"))
+                ref_bytes = zf.read("ref.wav")
+                rules_raw = (
+                    json.loads(zf.read("pronunciations.json").decode("utf-8"))
+                    if "pronunciations.json" in names
+                    else []
+                )
+        except TtsError:
+            raise
+        except (OSError, zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise TtsError("音色包解析失败", str(exc), status_code=400) from exc
+
+        base_name = str(raw_meta.get("name") or "导入音色").strip()[:34] or "导入音色"
+        existing_names = {v.name for v in self.voices()}
+        final_name = base_name
+        suffix = 1
+        while final_name in existing_names:
+            final_name = f"{base_name[:32]}_{suffix}"
+            suffix += 1
+
+        voice_id = f"vc_{uuid.uuid4().hex[:10]}"
+        folder = _voices_root() / voice_id
+        folder.mkdir(parents=True, exist_ok=True)
+        raw_ref = folder / "ref.raw.wav"
+        ref = folder / "ref.wav"
+        raw_ref.write_bytes(ref_bytes)
+        proc = subprocess.run(
+            [
+                _ffmpeg(),
+                "-y",
+                "-i",
+                str(raw_ref),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(ref),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        with contextlib.suppress(OSError):
+            raw_ref.unlink()
+        if proc.returncode != 0 or not ref.is_file():
+            shutil.rmtree(folder, ignore_errors=True)
+            raise TtsError("音色包音频格式无效", (proc.stderr or "")[-600:], status_code=400)
+        _ch, _w, _r, duration = _wav_info(ref)
+        if duration < 3.0:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise TtsError("参考音频不足 3 秒", status_code=400)
+
+        quality = self._quality_of(voice_id, folder, {})
+        meta: Dict[str, Any] = {
+            "name": final_name,
+            "prompt_text": str(raw_meta.get("prompt_text") or "").strip()[:2000],
+            "duration": round(duration, 2),
+            "created_at": _now(),
+            "source": "import",
+            "tags": [str(t).strip()[:16] for t in (raw_meta.get("tags") or []) if str(t).strip()][:8],
+            "default_speed": max(0.5, min(2.0, float(raw_meta.get("default_speed") or 1.0))),
+            "default_instruct": str(raw_meta.get("default_instruct") or "").strip()[:200],
+        }
+        if quality is not None:
+            meta["quality"] = quality.model_dump()
+        (folder / "meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        for rule in rules_raw if isinstance(rules_raw, list) else []:
+            if isinstance(rule, dict) and rule.get("from") and rule.get("to"):
+                with contextlib.suppress(tts_pronunciation.PronunciationError):
+                    tts_pronunciation.add(
+                        str(rule["from"]),
+                        str(rule["to"]),
+                        voice_id,
+                        bool(rule.get("enabled", True)),
+                    )
+        self._voices_cache.pop(voice_id, None)
+        return self._build_voice(folder, meta)
 
     def delete_voice(self, voice_id: str) -> None:
         folder = self._voice_folder(voice_id)
@@ -662,6 +1074,7 @@ class TtsManager:
         with contextlib.suppress(OSError):
             _preview_path(voice_id).unlink()
         self._quality_cache.pop(voice_id, None)
+        self._voices_cache.pop(voice_id, None)
         _remove_children(_preview_root() / f"{voice_id}.chunks")
 
     def _report_preview(
@@ -795,6 +1208,43 @@ class TtsManager:
         folder = self._voice_folder(voice_id)
         peaks, duration = _waveform_peaks(folder / "ref.wav")
         return {"voice_id": voice_id, "duration": round(duration, 2), "peaks": peaks}
+
+    def material_waveform(self, source_audio: Path) -> Dict[str, Any]:
+        """提取素材前 180 秒音频峰值柱，供新建音色弹窗可视化选段。"""
+        if not source_audio.is_file():
+            raise TtsError("素材文件不存在", str(source_audio), status_code=404)
+        temp_dir = Path(paths.RUNTIME_DIR) / "tmp"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_wav = temp_dir / f"mat-wf-{uuid.uuid4().hex[:8]}.wav"
+        try:
+            proc = subprocess.run(
+                [
+                    _ffmpeg(),
+                    "-y",
+                    "-i",
+                    str(source_audio),
+                    "-t",
+                    "180",
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(temp_wav),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0 or not temp_wav.is_file():
+                raise TtsError("无法解析音频轨道", (proc.stderr or "")[-800:], status_code=400)
+            peaks, duration = _waveform_peaks(temp_wav, bins=320)
+            return {"voice_id": "material", "duration": round(duration, 2), "peaks": peaks}
+        finally:
+            with contextlib.suppress(OSError):
+                temp_wav.unlink()
 
     # ------------------------------------------------------------------ 任务
 
@@ -935,6 +1385,23 @@ class TtsManager:
             raise TtsError("这段还没合成好", f"第 {index + 1} 段", status_code=404)
         return chunk
 
+    def task_srt(self, task_id: str) -> str:
+        """按分句时长与句间停顿导出与配音严格对齐的 SRT 字幕。"""
+        segments = self.task_segments(task_id)
+        if not segments:
+            raise TtsError("没有可导出的字幕片段", task_id, status_code=404)
+        lines: List[str] = []
+        cursor = 0.0
+        gap = SENTENCE_GAP_MS / 1000.0
+        for idx, seg in enumerate(segments, start=1):
+            dur = max(0.05, float(seg.get("seconds") or 0.0))
+            start_s = _fmt_srt_time(cursor)
+            end_s = _fmt_srt_time(cursor + dur)
+            text = str(seg.get("text") or "").strip()
+            lines.append(f"{idx}\n{start_s} --> {end_s}\n{text}\n")
+            cursor += dur + gap
+        return "\n".join(lines)
+
     async def regenerate_segment(self, task_id: str, index: int, text: str = "") -> TtsTask:
         """重读一句：只重合成这一句，再把全部分片重新拼成成品。"""
         task = self._tasks.get(task_id)
@@ -952,11 +1419,15 @@ class TtsManager:
         chunk = chunks_dir / f"{index:04d}.wav"
         if not chunk.is_file():
             raise TtsError("这一句的分片不在了", "重新合成整段后再试", status_code=409)
-        voice_id = str(task.get("voice_id") or "")
+        specs = task.get("segment_specs")
+        spec = specs[index] if isinstance(specs, list) and index < len(specs) else None
+        voice_id = str((spec or {}).get("voice_id") or task.get("voice_id") or "")
         voice_folder = self._voice_folder(voice_id)
         reference_text = str(self._voice_meta(voice_folder).get("prompt_text") or "").strip()
         if not reference_text:
             raise TtsError("音色缺少参考文本", "先补上参考文本再重读", status_code=409)
+        seg_speed = float((spec or {}).get("speed") or task.get("speed") or 1.0)
+        seg_instruct = str((spec or {}).get("instruct") if spec is not None else (task.get("instruct") or ""))
         new_text = (text or "").strip() or sentences[index]
         new_text = tts_pronunciation.apply(new_text, voice_id)[0]
         if not new_text.strip():
@@ -978,8 +1449,8 @@ class TtsManager:
                     reference_text,
                     voice_folder / "ref.wav",
                     staged,
-                    float(task.get("speed") or 1.0),
-                    str(task.get("instruct") or ""),
+                    seg_speed,
+                    seg_instruct,
                 )
                 if result.get("type") == "canceled":
                     raise TtsError("重读被取消", "重新点一次重读", status_code=409)
@@ -1123,6 +1594,111 @@ class TtsManager:
         self._runners[task_id] = asyncio.create_task(self._run(task_id, sentences))
         return self._public(task)
 
+    async def generate_dialogue(
+        self,
+        lines: List[Dict[str, Any]],
+        fmt: str = "wav",
+        title: str = "",
+    ) -> TtsTask:
+        """多音色对话编排：每行可指定不同音色、语速与语气指令，分句合成后无缝拼接。"""
+        if fmt not in ("wav", "mp3"):
+            raise TtsError("只支持 wav 或 mp3", fmt, status_code=400)
+        if not lines:
+            raise TtsError("请至少添加一行对话内容", status_code=400)
+        if not tts_runtime.is_ready():
+            raise TtsError(
+                "语音引擎未安装", "首次使用需要安装运行时（约 1GB）并下载权重（约 5.1GB）", status_code=409
+            )
+        if not tts_models.is_ready():
+            raise TtsError("缺语音模型（约 5.1GB）", "请先在语音合成窗口下载模型", status_code=409)
+
+        segment_specs: List[Dict[str, Any]] = []
+        sentences: List[str] = []
+        first_voice_id = ""
+        first_voice_name = ""
+        for entry in lines:
+            vid = str(entry.get("voice_id") or "").strip()
+            folder = self._voice_folder(vid)
+            meta = self._voice_meta(folder)
+            ref_text = str(meta.get("prompt_text") or "").strip()
+            if not ref_text:
+                raise TtsError(
+                    f"音色「{meta.get('name') or vid}」缺少参考文本",
+                    "请先补全参考文本后再用于对话合成",
+                    status_code=409,
+                )
+            if not first_voice_id:
+                first_voice_id = vid
+                first_voice_name = str(meta.get("name") or vid)
+            raw_text = str(entry.get("text") or "").strip()
+            if not raw_text:
+                continue
+            applied = tts_pronunciation.apply(raw_text, vid)[0]
+            parts = tts_common.split_sentences(applied)
+            line_speed = float(
+                entry.get("speed")
+                if entry.get("speed") is not None
+                else (meta.get("default_speed") or 1.0)
+            )
+            line_speed = max(0.5, min(2.0, line_speed))
+            line_instruct = str(
+                entry.get("instruct")
+                if entry.get("instruct") is not None
+                else (meta.get("default_instruct") or "")
+            ).strip()
+            for part in parts:
+                sentences.append(part)
+                segment_specs.append(
+                    {
+                        "text": part,
+                        "voice_id": vid,
+                        "voice_name": str(meta.get("name") or vid),
+                        "speed": line_speed,
+                        "instruct": line_instruct,
+                    }
+                )
+        if not sentences:
+            raise TtsError("没有可合成的对话文字", status_code=400)
+        if len(sentences) > MAX_SENTENCES:
+            raise TtsError(
+                "对话过长", f"一次最多 {MAX_SENTENCES} 句，当前 {len(sentences)} 句", status_code=400
+            )
+        body = " ".join(sentences)
+        output = self._output_path(None, None, None, fmt)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        task_id = f"tt_{uuid.uuid4().hex[:10]}"
+        task: Dict[str, Any] = {
+            "id": task_id,
+            "status": "queued",
+            "stage": "",
+            "progress": 0,
+            "text_preview": body[:TASK_TEXT_LIMIT],
+            "voice_id": first_voice_id,
+            "voice_name": first_voice_name if len({s["voice_id"] for s in segment_specs}) == 1 else "多角色对话",
+            "format": fmt,
+            "speed": 1.0,
+            "instruct": "",
+            "sentences": sentences,
+            "segment_specs": segment_specs,
+            "sentence_total": len(sentences),
+            "sentence_done": 0,
+            "current_sentence": "",
+            "output_path": str(output),
+            "output_size": None,
+            "duration": 0.0,
+            "source_kind": None,
+            "source_ref": None,
+            "title": (title or "").strip() or "多角色对话配音",
+            "error": None,
+            "created_at": _now(),
+            "finished_at": None,
+        }
+        self._tasks[task_id] = task
+        self._texts[task_id] = body
+        self._persist()
+        self._runners[task_id] = asyncio.create_task(self._run(task_id, sentences))
+        return self._public(task)
+
     async def cancel(self, task_id: str) -> TtsTask:
         task = self._tasks.get(task_id)
         if task is None:
@@ -1245,12 +1821,30 @@ class TtsManager:
         if task.get("_cancel"):
             raise TtsCanceled()
 
+        specs = task.get("segment_specs")
         writer = _LiveWav(live)
         total = len(sentences)
         try:
             for index, sentence in enumerate(sentences):
                 if task.get("_cancel"):
                     raise TtsCanceled()
+                spec = specs[index] if isinstance(specs, list) and index < len(specs) else None
+                seg_voice_folder = (
+                    self._voice_folder(str(spec["voice_id"]))
+                    if spec and spec.get("voice_id")
+                    else voice_folder
+                )
+                seg_ref_text = (
+                    str(self._voice_meta(seg_voice_folder).get("prompt_text") or "")
+                    if spec and spec.get("voice_id")
+                    else reference_text
+                )
+                seg_speed = float((spec or {}).get("speed") or task.get("speed") or 1.0)
+                seg_instruct = str(
+                    (spec or {}).get("instruct")
+                    if spec is not None
+                    else (task.get("instruct") or "")
+                )
                 task["stage"] = "synthesizing"
                 task["current_sentence"] = sentence
                 task["progress"] = int(index / total * 92)
@@ -1262,11 +1856,11 @@ class TtsManager:
                         tts_engine.synthesize,
                         ident,
                         sentence,
-                        reference_text,
-                        voice_folder / "ref.wav",
+                        seg_ref_text,
+                        seg_voice_folder / "ref.wav",
                         chunk,
-                        float(task.get("speed") or 1.0),
-                        str(task.get("instruct") or ""),
+                        seg_speed,
+                        seg_instruct,
                     )
                 except TtsEngineError:
                     if task.get("_cancel"):
@@ -1284,11 +1878,11 @@ class TtsManager:
                         tts_engine.synthesize,
                         ident,
                         sentence,
-                        reference_text,
-                        voice_folder / "ref.wav",
+                        seg_ref_text,
+                        seg_voice_folder / "ref.wav",
                         chunk,
-                        float(task.get("speed") or 1.0),
-                        str(task.get("instruct") or ""),
+                        seg_speed,
+                        seg_instruct,
                     )
                 if result.get("type") == "canceled":
                     raise TtsCanceled()
@@ -1358,6 +1952,14 @@ class TtsManager:
             if runner is not None and not runner.done():
                 runner.cancel()
         await asyncio.to_thread(tts_engine.shutdown)
+
+
+def _fmt_srt_time(seconds: float) -> str:
+    ms = max(0, int(round(seconds * 1000)))
+    hrs, rem = divmod(ms, 3_600_000)
+    mins, rem = divmod(rem, 60_000)
+    secs, millis = divmod(rem, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{millis:03d}"
 
 
 def _live_path(output: Path) -> Path:

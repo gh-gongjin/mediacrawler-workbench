@@ -1,0 +1,26 @@
+{
+ "name": "专业男声 · 新闻",
+ "prompt_text": "据最新行业报告显示，今年人工智能在内容创作与音频处理领域的落地速度持续加快，效率显著提升。",
+ "duration": 8.24,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "男声",
+  "新闻",
+  "播报"
+ ],
+ "default_speed": 1.0,
+ "default_instruct": "",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 8.24,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.4,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.115,
+  "snr_db": 34.5,
+  "issues": []
+ }
+}

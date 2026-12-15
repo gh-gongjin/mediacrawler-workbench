@@ -52,7 +52,12 @@ from ..schemas.video_site import (
     VideoSiteEpisode,
     VideoSiteEpisodesResponse,
     VideoSiteItem,
+    VideoSitePlatformSearchResult,
+    VideoSiteSearchAllResponse,
     VideoSiteSearchResponse,
+    VideoSiteWatchlistCheckResponse,
+    VideoSiteWatchlistItem,
+    VideoSiteWatchlistResponse,
 )
 from . import iqiyi_stream, notifications
 from .hongguo_client import HongguoError, _normalize_title, hongguo_client
@@ -61,6 +66,7 @@ from paths import RUNTIME_DIR
 
 # 下载任务记录落盘：链接下载页的记录重启后还在，视频站的任务面板也得一样
 VIDEO_TASKS_PATH = RUNTIME_DIR / "video_site_tasks.json"
+VIDEO_WATCHLIST_PATH = RUNTIME_DIR / "video_site_watchlist.json"
 MAX_TASKS = 50
 
 _UA = (
@@ -285,11 +291,8 @@ def _album_has_episodes(album: Dict[str, Any]) -> bool:
     return False
 
 
-def _pick_option(parsed: Any) -> Tuple[str, str]:
-    """挑下载画质，返回 (选项 id, 画质文案)。
-
-    默认取 720p 那一档：一口气下几十集时，最高画质能把磁盘塞满。
-    """
+def _pick_option(parsed: Any, preferred_quality: str = "720p") -> Tuple[str, str]:
+    """按用户清晰度偏好挑下载画质，返回 (选项 id, 画质文案)。"""
     videos = [opt for opt in (parsed.options or []) if getattr(opt, "height", None)]
     if not videos:
         if parsed.options:
@@ -299,12 +302,29 @@ def _pick_option(parsed: Any) -> Tuple[str, str]:
             item = parsed.sniffed[0]
             return item.id, str(item.label or "")
         return "", ""
-    pool = [opt for opt in videos if opt.height <= 1080]
-    if not pool:
-        chosen = min(videos, key=lambda opt: opt.height)
+    if preferred_quality == "best":
+        chosen = max(videos, key=lambda opt: opt.height)
+    elif preferred_quality == "480p":
+        pool = [opt for opt in videos if opt.height <= 480]
+        if not pool:
+            chosen = min(videos, key=lambda opt: opt.height)
+        else:
+            exact = [opt for opt in pool if opt.height == 480]
+            chosen = exact[0] if exact else max(pool, key=lambda opt: opt.height)
+    elif preferred_quality == "1080p":
+        pool = [opt for opt in videos if opt.height <= 1080]
+        if not pool:
+            chosen = min(videos, key=lambda opt: opt.height)
+        else:
+            exact = [opt for opt in pool if opt.height == 1080]
+            chosen = exact[0] if exact else max(pool, key=lambda opt: opt.height)
     else:
-        exact = [opt for opt in pool if opt.height == 720]
-        chosen = exact[0] if exact else max(pool, key=lambda opt: opt.height)
+        pool = [opt for opt in videos if opt.height <= 1080]
+        if not pool:
+            chosen = min(videos, key=lambda opt: opt.height)
+        else:
+            exact = [opt for opt in pool if opt.height == 720]
+            chosen = exact[0] if exact else max(pool, key=lambda opt: opt.height)
     return chosen.id, str(chosen.label or "")
 
 
@@ -3217,7 +3237,11 @@ class VideoSiteManager:
     对账：底下的成品已收编就算完成，否则标成中断。
     """
 
-    def __init__(self, storage: Optional[Path] = VIDEO_TASKS_PATH) -> None:
+    def __init__(
+        self,
+        storage: Optional[Path] = VIDEO_TASKS_PATH,
+        watchlist_storage: Optional[Path] = None,
+    ) -> None:
         self._items: Dict[str, VideoSiteItem] = {}
         self._episodes: Dict[str, List[VideoSiteEpisode]] = {}
         # 作品 id → 作品名：任务标题与成品文件名都要用它
@@ -3225,8 +3249,18 @@ class VideoSiteManager:
         self._tasks: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._workers: Dict[str, asyncio.Task] = {}
         self._storage = storage
+        if watchlist_storage is not None:
+            self._watchlist_storage: Optional[Path] = watchlist_storage
+        elif storage is None:
+            self._watchlist_storage = None
+        elif storage == VIDEO_TASKS_PATH:
+            self._watchlist_storage = VIDEO_WATCHLIST_PATH
+        else:
+            self._watchlist_storage = storage.with_name("video_site_watchlist.json")
+        self._watchlist: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._last_persist = 0.0
         self._restore_tasks()
+        self._restore_watchlist()
 
     # ------------------------------------------------------------------ 记录落盘
 
@@ -3248,6 +3282,12 @@ class VideoSiteManager:
                 "started_at": record.get("started_at", ""),
                 "finished_at": record.get("finished_at", ""),
                 "notice": record.get("notice", ""),
+                "quality": record.get("quality", "720p"),
+                "concurrency": int(record.get("concurrency") or 1),
+                "episodes_snapshot": [
+                    ep.model_dump()
+                    for ep in (record.get("episodes_snapshot") or {}).values()
+                ],
             }
             for record in self._tasks.values()
         ]
@@ -3303,6 +3343,13 @@ class VideoSiteManager:
                     "started_at": str(data.get("started_at") or ""),
                     "finished_at": str(data.get("finished_at") or ""),
                     "notice": str(data.get("notice") or ""),
+                    "quality": str(data.get("quality") or "720p"),
+                    "concurrency": max(1, min(3, int(data.get("concurrency") or 1))),
+                    "episodes_snapshot": {
+                        int(ep_data["index"]): VideoSiteEpisode(**ep_data)
+                        for ep_data in (data.get("episodes_snapshot") or [])
+                        if isinstance(ep_data, dict) and "index" in ep_data
+                    },
                     "cancel_requested": False,
                     "pause_requested": False,
                 }
@@ -3391,6 +3438,59 @@ class VideoSiteManager:
             notice=notice,
         )
 
+    def downloaded_indexes_for(self, platform: str, item_id: str) -> List[int]:
+        """返回该作品已成功落盘的集号列表，供前端「跳过已下」使用。"""
+        done: set[int] = set()
+        for record in self._tasks.values():
+            if record.get("platform") != platform or record.get("item_id") != item_id:
+                continue
+            for entry in record.get("items") or []:
+                if entry.status != "completed":
+                    continue
+                if entry.path and not Path(entry.path).exists():
+                    continue
+                done.add(int(entry.index))
+        return sorted(done)
+
+    async def search_all(
+        self,
+        keyword: str,
+        page: int = 1,
+        platforms: Optional[List[str]] = None,
+    ) -> VideoSiteSearchAllResponse:
+        targets = [p for p in (platforms or list(PLATFORM_NAMES.keys())) if p in ADAPTERS]
+
+        async def _search_one(plat: str) -> VideoSitePlatformSearchResult:
+            name = PLATFORM_NAMES.get(plat, plat)
+            try:
+                res = await self.search(plat, keyword, page)
+                return VideoSitePlatformSearchResult(
+                    platform=plat,
+                    platform_name=name,
+                    items=res.items,
+                    total=res.total,
+                    notice=res.notice,
+                )
+            except VideoSiteError as exc:
+                return VideoSitePlatformSearchResult(
+                    platform=plat,
+                    platform_name=name,
+                    error=exc.message,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return VideoSitePlatformSearchResult(
+                    platform=plat,
+                    platform_name=name,
+                    error=str(exc)[:120],
+                )
+
+        results = await asyncio.gather(*(_search_one(p) for p in targets))
+        return VideoSiteSearchAllResponse(
+            keyword=keyword,
+            page=page,
+            results=list(results),
+        )
+
     async def episodes(self, platform: str, item_id: str) -> VideoSiteEpisodesResponse:
         adapter = self._adapter(platform)
         episodes, title, notice = await adapter.episodes(item_id)
@@ -3407,6 +3507,7 @@ class VideoSiteManager:
             episodes=episodes,
             total=len(episodes),
             notice=notice,
+            downloaded_indexes=self.downloaded_indexes_for(platform, item_id),
         )
 
     async def resolve_link(
@@ -3421,7 +3522,12 @@ class VideoSiteManager:
     # ------------------------------------------------------------------ 下载
 
     async def download(
-        self, platform: str, item_id: str, indexes: List[int]
+        self,
+        platform: str,
+        item_id: str,
+        indexes: List[int],
+        quality: str = "720p",
+        concurrency: int = 1,
     ) -> VideoSiteDownloadTask:
         adapter = self._adapter(platform)
         # 作品名是任务标题和成品文件名的开头，不能拿集标题顶替
@@ -3441,6 +3547,7 @@ class VideoSiteManager:
         # 作品名实在拿不到时才退到集标题，任务标题不能空着
         title = work or picked[0].title
         task_id = f"vs_{int(time.time() * 1000)}_{abs(hash(item_id)) % 9973}"
+        conc = max(1, min(3, int(concurrency or 1)))
         record: Dict[str, Any] = {
             "id": task_id,
             "platform": platform,
@@ -3456,6 +3563,9 @@ class VideoSiteManager:
                 )
                 for ep in picked
             ],
+            "episodes_snapshot": {ep.index: ep for ep in picked},
+            "quality": quality or "720p",
+            "concurrency": conc,
             "created_at": _now_text(),
             "started_at": "",
             "finished_at": "",
@@ -3468,6 +3578,34 @@ class VideoSiteManager:
             if oldest == task_id or self._tasks[oldest]["status"] == "running":
                 break
             self._tasks.pop(oldest, None)
+        self._persist()
+        worker = asyncio.create_task(self._run_download(record))
+        self._workers[task_id] = worker
+        return self._public_task(record)
+
+    async def retry_failed(self, task_id: str) -> VideoSiteDownloadTask:
+        """仅重试任务中失败或被取消的剧集，已完成剧集保持不动。"""
+        record = self._tasks.get(task_id)
+        if record is None:
+            raise VideoSiteError("下载任务不存在", status_code=404)
+        if record["status"] == "running":
+            return self._public_task(record)
+        retried = 0
+        for entry in record["items"]:
+            if entry.status in ("failed", "canceled"):
+                entry.status = "pending"
+                entry.error = ""
+                entry.progress = None
+                entry.speed = 0
+                entry.finished_at = ""
+                retried += 1
+        if retried == 0:
+            raise VideoSiteError("没有需要重试的失败剧集", status_code=400)
+        record["failed"] = 0
+        record["status"] = "running"
+        record["cancel_requested"] = False
+        record["pause_requested"] = False
+        record["finished_at"] = ""
         self._persist()
         worker = asyncio.create_task(self._run_download(record))
         self._workers[task_id] = worker
@@ -3548,19 +3686,28 @@ class VideoSiteManager:
     async def _run_download(self, record: Dict[str, Any]) -> None:
         episodes = self._episodes.get(record["item_id"]) or []
         by_index = {ep.index: ep for ep in episodes}
-        record["started_at"] = _now_text()
+        snapshot = record.get("episodes_snapshot") or {}
+        record["started_at"] = record.get("started_at") or _now_text()
         record["finished_at"] = ""
-        try:
-            for entry in record["items"]:
+        concurrency = max(1, min(3, int(record.get("concurrency") or 1)))
+        sem = asyncio.Semaphore(concurrency)
+
+        async def _process_entry(entry: VideoSiteDownloadItem) -> None:
+            if entry.status in ("completed", "canceled"):
+                return
+            async with sem:
                 if record.get("cancel_requested") or entry.status == "canceled":
                     entry.status = "canceled"
-                    continue
-                episode = by_index.get(entry.index)
+                    return
+                if record.get("pause_requested") and entry.status == "pending":
+                    entry.status = "paused"
+                    return
+                episode = by_index.get(entry.index) or snapshot.get(entry.index)
                 if episode is None:
                     entry.status = "failed"
                     entry.error = "选集已失效，请重新点开选集"
                     record["failed"] += 1
-                    continue
+                    return
                 reuse = ""
                 if entry.status == "paused":
                     # 暂停中的那一集：底层下载记录还在就接着下，没了就重新排队
@@ -3604,6 +3751,13 @@ class VideoSiteManager:
                         )
                     entry.finished_at = _now_text()
                     self._persist()
+
+        try:
+            if concurrency == 1:
+                for entry in record["items"]:
+                    await _process_entry(entry)
+            else:
+                await asyncio.gather(*(_process_entry(e) for e in record["items"]))
         finally:
             end_time = _now_text()
             if record.get("cancel_requested"):
@@ -3711,7 +3865,9 @@ class VideoSiteManager:
             )
         else:
             parsed = await self._parse_cancellable(record, episode, stem)
-            option_id, quality = _pick_option(parsed)
+            option_id, quality = _pick_option(
+                parsed, str(record.get("quality") or "720p")
+            )
             if not option_id:
                 raise VideoSiteError("没有解析到可下载的清晰度")
             job = await link_download_manager.start(
@@ -3889,6 +4045,138 @@ class VideoSiteManager:
             finished_at=finished_at,
             elapsed=_elapsed_seconds(started_at, finished_at, live),
             notice=record.get("notice", ""),
+            quality=str(record.get("quality") or "720p"),
+            concurrency=int(record.get("concurrency") or 1),
+        )
+
+    # ------------------------------------------------------------------ 追更订阅
+
+    def _restore_watchlist(self) -> None:
+        if self._watchlist_storage is None:
+            return
+        try:
+            with open(self._watchlist_storage, "r", encoding="utf-8") as handle:
+                raw = json.load(handle)
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, list):
+            return
+        for item in raw:
+            if isinstance(item, dict) and item.get("id"):
+                self._watchlist[str(item["id"])] = item
+
+    def _persist_watchlist(self) -> None:
+        if self._watchlist_storage is None:
+            return
+        self._watchlist_storage.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = self._watchlist_storage.with_name(self._watchlist_storage.name + ".tmp")
+        try:
+            with open(temp_path, "w", encoding="utf-8") as handle:
+                json.dump(list(self._watchlist.values()), handle, ensure_ascii=False)
+            os.replace(temp_path, self._watchlist_storage)
+        except OSError as exc:
+            utils.logger.warning(f"[VideoSite] 写入追更列表失败: {exc}")
+
+    def list_watchlist(self) -> VideoSiteWatchlistResponse:
+        items = [
+            VideoSiteWatchlistItem(
+                **{
+                    **entry,
+                    "platform_name": PLATFORM_NAMES.get(
+                        str(entry.get("platform") or ""), str(entry.get("platform") or "")
+                    ),
+                }
+            )
+            for entry in self._watchlist.values()
+        ]
+        return VideoSiteWatchlistResponse(items=items)
+
+    def add_watchlist(
+        self,
+        platform: str,
+        item_id: str,
+        title: str = "",
+        cover: str = "",
+        quality: str = "720p",
+        auto_download: bool = True,
+    ) -> VideoSiteWatchlistItem:
+        self._adapter(platform)
+        entry_id = f"{platform}:{item_id}"
+        cached_item = self._items.get(item_id)
+        cached_eps = self._episodes.get(item_id) or []
+        last_idx = max((ep.index for ep in cached_eps), default=0)
+        resolved_title = title or self._work_titles.get(item_id, "") or (
+            cached_item.title if cached_item else item_id
+        )
+        resolved_cover = cover or (cached_item.cover if cached_item else "")
+        record = {
+            "id": entry_id,
+            "platform": platform,
+            "item_id": item_id,
+            "title": resolved_title,
+            "cover": resolved_cover,
+            "quality": quality or "720p",
+            "auto_download": bool(auto_download),
+            "last_episode_index": last_idx,
+            "last_episode_total": len(cached_eps) or (cached_item.episode_total if cached_item else 0),
+            "updated_at": _now_text(),
+        }
+        self._watchlist[entry_id] = record
+        self._persist_watchlist()
+        return VideoSiteWatchlistItem(
+            **record, platform_name=PLATFORM_NAMES.get(platform, platform)
+        )
+
+    def remove_watchlist(self, entry_id: str) -> bool:
+        if entry_id not in self._watchlist:
+            return False
+        self._watchlist.pop(entry_id, None)
+        self._persist_watchlist()
+        return True
+
+    async def check_watchlist(self) -> VideoSiteWatchlistCheckResponse:
+        checked = 0
+        updated = 0
+        enqueued: List[str] = []
+        for entry in list(self._watchlist.values()):
+            checked += 1
+            platform = str(entry["platform"])
+            item_id = str(entry["item_id"])
+            try:
+                res = await self.episodes(platform, item_id)
+            except Exception as exc:  # noqa: BLE001
+                utils.logger.warning(f"[VideoSite] 追更检查失败 {entry['id']}: {exc}")
+                continue
+            eps = res.episodes
+            if not eps:
+                continue
+            max_idx = max(ep.index for ep in eps)
+            prev_idx = int(entry.get("last_episode_index") or 0)
+            new_indexes = [ep.index for ep in eps if ep.index > prev_idx]
+            entry["last_episode_total"] = len(eps)
+            if res.title:
+                entry["title"] = res.title
+            entry["updated_at"] = _now_text()
+            if new_indexes:
+                updated += 1
+                entry["last_episode_index"] = max_idx
+                if entry.get("auto_download", True):
+                    try:
+                        task = await self.download(
+                            platform,
+                            item_id,
+                            new_indexes,
+                            quality=str(entry.get("quality") or "720p"),
+                        )
+                        enqueued.append(task.id)
+                    except Exception as exc:  # noqa: BLE001
+                        utils.logger.warning(f"[VideoSite] 追更自动入队失败 {entry['id']}: {exc}")
+        self._persist_watchlist()
+        return VideoSiteWatchlistCheckResponse(
+            checked=checked,
+            updated=updated,
+            enqueued_tasks=enqueued,
+            items=self.list_watchlist().items,
         )
 
 

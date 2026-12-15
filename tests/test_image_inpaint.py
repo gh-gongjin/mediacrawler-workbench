@@ -353,3 +353,25 @@ def test_stroke_regions_skip_ghost_merge(client, lama_dir, fake_session, monkeyp
     resp = client.post("/api/image-maker/inpaint", json=payload)
     assert resp.status_code == 200
     assert called == [1]
+
+
+def test_brush_erase_endpoint_patches_painted_mask(client, lama_dir, fake_session):
+    created = client.post("/api/image-maker/items", params={"name": "去水印图"}, content=_png(100, 80)).json()
+    item_id = created["id"]
+
+    mask = np.zeros((80, 100), dtype=np.uint8)
+    mask[28:47, 18:62] = 255
+    mask_bytes = cv2.imencode(".png", mask)[1].tobytes()
+
+    resp = client.post(
+        f"/api/image-maker/items/{item_id}/brush-erase",
+        content=mask_bytes,
+        headers={"Content-Type": "image/png"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["erased"] is True
+
+    base_resp = client.get(f"/api/image-maker/items/{item_id}/file", params={"stage": "base"})
+    assert base_resp.status_code == 200
+    out = cv2.imdecode(np.frombuffer(base_resp.content, np.uint8), cv2.IMREAD_COLOR)
+    assert int(out[30, 40, 0]) > 200

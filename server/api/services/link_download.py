@@ -3612,16 +3612,28 @@ class LinkDownloadManager:
                 continue
             if existing.get("status") in ("queued", "downloading", "merging", "paused"):
                 return self._public(existing)
-        parts = [
-            datetime.now().strftime("%Y-%m-%d"),
+        from .pan_settings import pan_settings
+
+        cfg = pan_settings.get()
+        parts: List[str] = []
+        if cfg.get("include_date_dir", True):
+            parts.append(datetime.now().strftime("%Y-%m-%d"))
+        parts.extend([
             "网盘",
             _safe_name(provider_name, "网盘"),
             _safe_name(share_title, "分享"),
-        ]
+        ])
         for part in rel_parts or []:
             if str(part or "").strip():
                 parts.append(_safe_name(part, "目录"))
-        target_dir = DOWNLOAD_DIR / Path(*parts)
+        custom_dir = str(cfg.get("custom_dir") or "").strip()
+        if custom_dir:
+            base_root = Path(custom_dir)
+            if not base_root.is_absolute():
+                base_root = DOWNLOAD_DIR / base_root
+        else:
+            base_root = DOWNLOAD_DIR
+        target_dir = base_root / Path(*parts)
         target_dir.mkdir(parents=True, exist_ok=True)
         suffix = Path(filename).suffix
         stem = Path(filename).stem or filename or "文件"
@@ -4392,6 +4404,39 @@ class LinkDownloadManager:
                     media_specs.schedule(produced)
                 except Exception:  # noqa: BLE001 - 索引失败不影响下载结果
                     pass
+                # 网盘下载的电子书自动归档进书架，支持直接在线阅读
+                if (
+                    job.get("entry") == "pan"
+                    and produced.suffix.lower() in {".epub", ".pdf", ".txt", ".md", ".markdown"}
+                ):
+                    try:
+                        from . import ebook_store
+
+                        await asyncio.to_thread(
+                            ebook_store.ingest_file,
+                            produced,
+                            original_filename=produced.name,
+                            source_type="pan",
+                            source_url=str(job.get("url") or ""),
+                            copy_mode=True,
+                        )
+                    except Exception:  # noqa: BLE001 - 书架入库失败不影响网盘下载结果
+                        pass
+                # 网盘下载的压缩包在开启 auto_extract_archive 时自动解压
+                if job.get("entry") == "pan":
+                    try:
+                        from .pan_postprocess import extract_archive, is_supported_archive
+                        from .pan_settings import pan_settings
+
+                        pcfg = pan_settings.get()
+                        if pcfg.get("auto_extract_archive") and is_supported_archive(produced):
+                            await asyncio.to_thread(
+                                extract_archive,
+                                produced,
+                                clean_source=bool(pcfg.get("auto_clean_archive")),
+                            )
+                    except Exception:  # noqa: BLE001 - 解压失败不影响下载完成状态
+                        pass
             else:
                 raise RuntimeError("下载进程结束但没有生成文件")
             _notify_job(job, "completed")

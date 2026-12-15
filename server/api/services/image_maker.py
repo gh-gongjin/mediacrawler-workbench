@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -372,7 +373,27 @@ def analyze(data: bytes, folder: Optional[Path] = None) -> Dict[str, Any]:
             box_w, box_h = x1 - x0, y1 - y0
             if box_w <= 0 or box_h <= 0:
                 continue
-            vertical = box_h >= box_w * VERTICAL_ASPECT
+            angle = 0.0
+            span_w, span_h = box_w, box_h
+            if len(box) >= 4:
+                p0, p1, p3 = box[0], box[1], box[3]
+                span_w = math.hypot(float(p1[0]) - float(p0[0]), float(p1[1]) - float(p0[1]))
+                span_h = math.hypot(float(p3[0]) - float(p0[0]), float(p3[1]) - float(p0[1]))
+                if span_w <= 0 or span_h <= 0:
+                    span_w, span_h = box_w, box_h
+            vertical = span_h >= span_w * VERTICAL_ASPECT
+            if len(box) >= 4:
+                p0, p1, p3 = box[0], box[1], box[3]
+                if vertical:
+                    dx = float(p3[0]) - float(p0[0])
+                    dy = float(p3[1]) - float(p0[1])
+                    raw_deg = math.degrees(math.atan2(-dx, dy))
+                else:
+                    dx = float(p1[0]) - float(p0[0])
+                    dy = float(p1[1]) - float(p0[1])
+                    raw_deg = math.degrees(math.atan2(dy, dx))
+                if abs(raw_deg) >= 1.5 and abs(raw_deg) <= 85.0:
+                    angle = round(raw_deg, 1)
             points = [[int(round(p[0])), int(round(p[1]))] for p in box]
             color, color2 = _sample_colors(img, points)
             lines.append(
@@ -381,8 +402,9 @@ def analyze(data: bytes, folder: Optional[Path] = None) -> Dict[str, Any]:
                     "conf": round(float(conf), 3),
                     "cx": int(round((x0 + x1) / 2)),
                     "cy": int(round((y0 + y1) / 2)),
-                    "size": _font_size(box_w, box_h),
+                    "size": _font_size(span_w, span_h),
                     "vertical": vertical,
+                    "angle": angle,
                     "box": points,
                     "color": color,
                     "color2": color2,

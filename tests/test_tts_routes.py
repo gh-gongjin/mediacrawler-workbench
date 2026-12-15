@@ -106,7 +106,15 @@ class FakeManager:
     def voices(self):
         return self.voices
 
-    def create_voice(self, name, source_audio: Path, source: str, prompt_text: str):
+    def create_voice(
+        self,
+        name,
+        source_audio: Path,
+        source: str,
+        prompt_text: str,
+        start: float = 0.0,
+        duration: float = 10.0,
+    ):
         self.uploaded.append(
             {
                 "name": name,
@@ -126,7 +134,17 @@ class FakeManager:
             created_at="2026-11-11T10:00:00",
         )
 
-    async def generate(self, text, voice_id, speed, fmt, source_kind, source_ref, title):
+    async def generate(
+        self,
+        text,
+        voice_id,
+        speed,
+        fmt,
+        source_kind,
+        source_ref,
+        title,
+        instruct: str = "",
+    ):
         self.calls.append(
             {
                 "kind": "generate",
@@ -203,7 +221,9 @@ class FakeManager:
             raise self.transcribe_error
         return self.transcribe_text
 
-    async def preview_voice(self, voice_id: str, text: str = "", speed: float = 1.0):
+    async def preview_voice(
+        self, voice_id: str, text: str = "", speed: float = 1.0, instruct: str = ""
+    ):
         self.preview_calls.append({"voice_id": voice_id, "text": text, "speed": speed})
         if self.preview_error is not None:
             raise self.preview_error
@@ -228,6 +248,70 @@ class FakeManager:
         if self.waveform_error is not None:
             raise self.waveform_error
         return {"voice_id": voice_id, "duration": 10.0, "peaks": [0.2, 1.0, 0.5]}
+
+    def restore_voice(self, voice_id: str) -> TtsVoice:
+        return TtsVoice(
+            id=voice_id,
+            name="测试音色",
+            duration=4.0,
+            prompt_text="参考",
+            ref_path=f"data/voices/{voice_id}/ref.wav",
+            source="upload",
+            created_at="2026-11-11T10:00:00",
+            has_original=False,
+        )
+
+    def suggest_clips(self, media: Path, duration: float = 8.0):
+        return [
+            {
+                "start": 2.0,
+                "duration": duration,
+                "score": 92,
+                "level": "good",
+                "silence_ratio": 0.1,
+                "snr_db": 28.0,
+            }
+        ]
+
+    def export_voice(self, voice_id: str) -> Path:
+        p = Path(paths.RUNTIME_DIR) / "tmp" / f"{voice_id}.zip"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        return p
+
+    def import_voice(self, zip_path: Path) -> TtsVoice:
+        return TtsVoice(
+            id="vc_imported",
+            name="导入音色",
+            duration=5.0,
+            prompt_text="导入文本",
+            ref_path="data/voices/vc_imported/ref.wav",
+            source="import",
+            created_at="2026-11-11T10:00:00",
+        )
+
+    async def generate_dialogue(self, lines, fmt, title):
+        self.calls.append({"kind": "dialogue", "lines": lines, "format": fmt, "title": title})
+        return _task("tt_dlg")
+
+    def task_srt(self, task_id: str) -> str:
+        return "1\n00:00:00,000 --> 00:00:01,500\n第一句。\n"
+
+    def material_waveform(self, media: Path):
+        return {"voice_id": "material", "duration": 12.0, "peaks": [0.1, 0.8, 0.4]}
+
+    def restore_builtin_voices(self):
+        return [
+            TtsVoice(
+                id="vc_builtin_xiaoxiao",
+                name="温柔女声 · 旁白",
+                duration=8.15,
+                prompt_text="夜色慢慢降临。",
+                ref_path="data/voices/vc_builtin_xiaoxiao/ref.wav",
+                source="builtin",
+                created_at="2026-12-09T12:00:00",
+            )
+        ]
 
 
 @pytest.fixture()
@@ -521,3 +605,76 @@ def test_preview_audio_streams_with_range(client, manager, tmp_path):
     assert response.status_code == 206
     assert response.headers["content-range"] == f"bytes 100-199/{len(payload)}"
     assert response.content == payload[100:200]
+
+
+def test_restore_voice_endpoint(client, manager):
+    response = client.post("/api/tts/voices/vc_1/restore")
+    assert response.status_code == 200
+    assert response.json()["has_original"] is False
+
+
+def test_suggest_clips_endpoint(client, manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "DATA_HOME", tmp_path)
+    media = tmp_path / "downloads" / "demo.mp4"
+    media.parent.mkdir(parents=True, exist_ok=True)
+    media.write_bytes(b"0000")
+
+    response = client.post(
+        "/api/tts/voices/suggest-clips",
+        json={"path": "downloads/demo.mp4", "duration": 6.0},
+    )
+    assert response.status_code == 200
+    clips = response.json()["clips"]
+    assert len(clips) == 1
+    assert clips[0]["score"] == 92
+
+
+def test_export_and_import_voice_endpoints(client, manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "RUNTIME_DIR", tmp_path)
+    exp = client.get("/api/tts/voices/vc_1/export")
+    assert exp.status_code == 200
+    assert exp.headers["content-type"] == "application/zip"
+
+    imp = client.post("/api/tts/voices/import", content=b"PK\x03\x04dummy")
+    assert imp.status_code == 200
+    assert imp.json()["id"] == "vc_imported"
+
+
+def test_generate_dialogue_and_srt_endpoints(client, manager):
+    res = client.post(
+        "/api/tts/generate-dialogue",
+        json={
+            "lines": [
+                {"voice_id": "vc_1", "text": "你好。", "instruct": "开心"},
+                {"voice_id": "vc_2", "text": "欢迎。"},
+            ],
+            "format": "wav",
+            "title": "对话测试",
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["id"] == "tt_dlg"
+    assert manager.calls[-1]["kind"] == "dialogue"
+
+    srt = client.get("/api/tts/tasks/tt_dlg/srt")
+    assert srt.status_code == 200
+    assert "00:00:00,000 --> 00:00:01,500" in srt.text
+
+
+def test_material_waveform_endpoint(client, manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "DATA_HOME", tmp_path)
+    media = tmp_path / "downloads" / "demo.mp4"
+    media.parent.mkdir(parents=True, exist_ok=True)
+    media.write_bytes(b"0000")
+
+    res = client.get("/api/tts/voices/material-waveform", params={"path": "downloads/demo.mp4"})
+    assert res.status_code == 200
+    assert res.json() == {"voice_id": "material", "duration": 12.0, "peaks": [0.1, 0.8, 0.4]}
+
+
+def test_restore_builtins_endpoint(client, manager):
+    res = client.post("/api/tts/voices/restore-builtins")
+    assert res.status_code == 200
+    voices = res.json()["voices"]
+    assert len(voices) == 1
+    assert voices[0]["source"] == "builtin"

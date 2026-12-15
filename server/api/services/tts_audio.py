@@ -108,9 +108,12 @@ def _score(
     return score, level, issues
 
 
-def analyze(path: Path) -> Dict[str, Any]:
-    """给参考音频打分：时长、峰值、削波、静音比例、信噪比各扣一次分。"""
-    samples, rate, channels, scale = _read_samples(path)
+def analyze_samples(
+    samples: List[int], rate: int, channels: int = 1, scale: int = 32768
+) -> Dict[str, Any]:
+    """对内存中的 PCM 样本段打分，供参考音频质检与智能切片复用。"""
+    if not samples:
+        raise ValueError("参考音频是空的")
     duration = len(samples) / max(1, rate)
     peak = max(abs(value) for value in samples)
     clipped = sum(1 for value in samples if abs(value) >= CLIP_LEVEL)
@@ -132,12 +135,23 @@ def analyze(path: Path) -> Dict[str, Any]:
         ordered = sorted(energies)
         loud = ordered[-max(1, len(ordered) // 2) :]
         speech_level = sum(loud) / len(loud)
-        # 没有停顿就没有噪声底可量：给个 None，别用瞎猜的 SNR 扣分
         if len(pauses) >= 2 and speech_level > 0:
             noise_level = sum(pauses) / len(pauses)
             snr_db = round(
                 min(60.0, 20 * math.log10(speech_level / max(noise_level, 1.0))), 1
             )
+        elif len(ordered) >= 8 and speech_level > 0:
+            # 无明显静音停顿时，用最低 15% 非零能量窗估算动态底噪；仅在存在调制动态范围时计算 SNR
+            non_zero = [e for e in ordered if e > 0]
+            if len(non_zero) >= 6:
+                low_slice = non_zero[: max(1, len(non_zero) // 7)]
+                high_slice = non_zero[-max(1, (len(non_zero) * 2) // 5) :]
+                low_level = sum(low_slice) / len(low_slice)
+                high_level = sum(high_slice) / len(high_slice)
+                if high_level > low_level * 1.15:
+                    snr_db = round(
+                        min(60.0, 20 * math.log10(high_level / max(low_level, 1.0))), 1
+                    )
     peak_dbfs = _dbfs(peak, scale)
 
     score, level, issues = _score(duration, peak_dbfs, clip_ratio, silence_ratio, snr_db)
@@ -153,3 +167,9 @@ def analyze(path: Path) -> Dict[str, Any]:
         "snr_db": snr_db,
         "issues": issues,
     }
+
+
+def analyze(path: Path) -> Dict[str, Any]:
+    """给参考音频打分：时长、峰值、削波、静音比例、信噪比各扣一次分。"""
+    samples, rate, channels, scale = _read_samples(path)
+    return analyze_samples(samples, rate, channels, scale)

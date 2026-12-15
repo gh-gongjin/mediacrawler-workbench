@@ -1,0 +1,26 @@
+{
+ "name": "温柔女声 · 旁白",
+ "prompt_text": "夜色慢慢降临，窗外的风轻轻吹过树梢，把白天的喧嚣一点一点带走，只留下安静的陪伴。",
+ "duration": 8.15,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "女声",
+  "旁白",
+  "温柔"
+ ],
+ "default_speed": 1.0,
+ "default_instruct": "温柔旁白",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 8.15,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.5,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.153,
+  "snr_db": 40.9,
+  "issues": []
+ }
+}

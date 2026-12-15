@@ -1,4 +1,4 @@
-export type MaterialSource = 'social' | 'video' | 'web' | 'music' | 'compose'
+export type MaterialSource = 'social' | 'video' | 'web' | 'music' | 'live' | 'compose' | 'ebooks'
 
 export type MaterialType = 'video' | 'gallery' | 'article' | 'audio'
 
@@ -45,8 +45,18 @@ export interface Material {
   media_paths: string[]
   stats: MaterialStats
   ref: Record<string, string>
+  /** 直播录制独有：房间、会话、时长与协议 */
+  live?: {
+    room_id: string
+    platform: string
+    session_id: string
+    duration: number
+    segments: number
+    protocol: string
+  }
   /** 仅在 hidden=all 的请求里有值；素材库默认把隐藏的过滤掉了 */
   hidden?: boolean
+  tags?: string[]
 }
 
 export interface MaterialPlatformFacet {
@@ -70,6 +80,36 @@ export interface MaterialFacets {
   /** 创作者清单（自媒体素材 author 去重，按计数降序） */
   creators: Array<{ name: string; count: number }>
   local: { yes: number; no: number }
+  tags?: Array<{ name: string; count: number }>
+}
+
+export interface LibraryCollection {
+  id: string
+  name: string
+  item_ids: string[]
+  created_at: string
+}
+
+export interface DuplicateGroup {
+  key: string
+  reason: string
+  reclaimable_bytes: number
+  items: Array<{
+    id: string
+    title: string
+    source: string
+    platform_label: string
+    local: boolean
+    size: number
+    collected_at: number
+  }>
+}
+
+export interface DuplicatesScanResponse {
+  groups: DuplicateGroup[]
+  total_groups: number
+  reclaimable_bytes: number
+  space_by_source: Record<string, { count: number; bytes: number }>
 }
 
 export interface MaterialSummary {
@@ -88,6 +128,7 @@ export interface MaterialListResponse {
   page_size: number
   facets: MaterialFacets
   summary: MaterialSummary
+  hidden_total?: number
 }
 
 export interface MaterialQuery {
@@ -109,6 +150,13 @@ export interface MaterialQuery {
   page_size?: number
   /** hide=只看未隐藏（默认），show=只看已隐藏，all=全部（采集结果页用） */
   hidden?: 'hide' | 'show' | 'all'
+  broken?: 'all' | 'yes'
+  min_duration?: number
+  max_duration?: number
+  min_size?: number
+  max_size?: number
+  collection?: string
+  tag?: string
 }
 
 export interface MaterialActionResult {

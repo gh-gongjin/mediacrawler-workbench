@@ -1,0 +1,26 @@
+{
+  "platform": "xiaohongshu",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.xhscdn.com（live-source-play / live-source-play-bak-tx / live-source-play-hw，无签名无过期，但拉流要带页面 Referer）",
+  "resolution": {
+    "entry": "GET www.xiaohongshu.com/livestream/<房间号> 页面 → window.__INITIAL_STATE__ 的 liveStream（无公开目录，只能靠房间号或分享链接）",
+    "fields": ["liveStream.pageStatus", "liveStream.liveStatus", "roomData.roomInfo.roomId", "roomData.roomInfo.status", "roomData.roomInfo.roomTitle", "roomData.roomInfo.monetizeType", "roomData.roomInfo.joinLimitTypes", "roomData.roomInfo.pullConfig", "roomData.hostInfo.nickName", "roomData.hostInfo.userId"],
+    "join_rule": "pageStatus success + roomInfo.status 2 + liveStatus success 才是在播；status 3 / liveStatus end 是已结束；两者不自洽按结构改版（unknown）；monetizeType 非 0 付费、joinLimitTypes 含 1/2 群聊或家族、含 4 地区限定、其余非 0 受限；两个字段缺一个就说明不了公开，不给线路",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 0,
+    "play_lines": 4,
+    "media_request_attempted": true,
+    "media_bytes": 4096,
+    "discovery": "没有公开目录；探针从种子房间页的 nextRoomInfo 逐跳找出在播房间（只用于发现，不取它的房间数据）",
+    "hls_manifest_bytes": 426
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

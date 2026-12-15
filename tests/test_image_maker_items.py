@@ -30,9 +30,10 @@ def client():
     return TestClient(app)
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(image_maker_store, "OUTPUT_DIR", tmp_path / "downloads" / "图片制作")
     return tmp_path / image_maker_store.DIR_NAME
 
 
@@ -387,3 +388,109 @@ def test_rotate_rejects_unsupported_degrees(client, data_dir):
     assert resp.json()["detail"]["message"] == "旋转角度不支持"
     # 角度不合法时图片与元数据都不该动
     assert client.get(f"/api/image-maker/items/{item['id']}").json()["width"] == 4
+
+
+def test_line_layout_fields_and_custom_font(client):
+    item = _create(client)
+    resp = client.patch(
+        f"/api/image-maker/items/{item['id']}",
+        json={
+            "lines": [
+                {
+                    "id": "l_style",
+                    "text": "倾斜文字",
+                    "cx": 2,
+                    "cy": 2,
+                    "size": 24,
+                    "angle": -15.4,
+                    "align": "left",
+                    "letter_spacing": 3.5,
+                    "font": "fontabcdef012345",
+                    "erase": True,
+                }
+            ]
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    line = resp.json()["lines"][0]
+    assert line["angle"] == -15.4
+    assert line["align"] == "left"
+    assert line["letter_spacing"] == 3.5
+    assert line["font"] == "fontabcdef012345"
+
+
+def test_erase_uses_cache_when_boxes_unchanged(client, data_dir, monkeypatch):
+    import base64
+
+    item = _create(client)
+    monkeypatch.setattr(image_maker, "analyze", _fake_analyze([]))
+    lines = client.post(f"/api/image-maker/items/{item['id']}/prepare").json()["lines"]
+    _set_erase(client, item["id"], lines, 0, True)
+
+    calls = []
+    monkeypatch.setattr(image_inpaint, "runtime_ready", lambda: True)
+    monkeypatch.setattr(image_inpaint, "files_ready", lambda folder=None: True)
+
+    def fake_inpaint(data, boxes, pad, colors=None):
+        calls.append(len(boxes))
+        return {"image": "data:image/png;base64," + base64.b64encode(PNG_GREEN).decode("ascii")}
+
+    monkeypatch.setattr(image_inpaint, "inpaint", fake_inpaint)
+
+    assert client.post(f"/api/image-maker/items/{item['id']}/erase").status_code == 200
+    # 关掉再重新打开同一组擦除框，应该直接命中局部缓存，不再重复调 LaMa
+    _set_erase(client, item["id"], lines, 0, False)
+    assert client.post(f"/api/image-maker/items/{item['id']}/erase").status_code == 200
+    _set_erase(client, item["id"], lines, 0, True)
+    assert client.post(f"/api/image-maker/items/{item['id']}/erase").status_code == 200
+    assert len(calls) == 1
+
+
+def test_create_from_source_and_save_output(client, tmp_path, monkeypatch):
+    from api.routers import image_maker as im_router
+    from api.services import watermark as wm_service
+    from api.services.link_download import link_download_manager
+
+    src_img = tmp_path / "poster.png"
+    src_img.write_bytes(_marked_png())
+    monkeypatch.setattr(
+        im_router.watermark_manager,
+        "_media",
+        lambda kind, ref: wm_service._Media(
+            download_id="",
+            path=src_img,
+            title="海报名",
+            url="",
+            media_kind="image",
+            entry_hint="web",
+        ),
+    )
+
+    created = client.post(
+        "/api/image-maker/items/from-source",
+        json={"source_kind": "material", "source_ref": "dy/media/1/poster.png"},
+    )
+    assert created.status_code == 200, created.text
+    item_id = created.json()["id"]
+    assert created.json()["name"] == "海报名"
+
+    out_dir = tmp_path / "downloads" / "图片制作"
+    monkeypatch.setattr(image_maker_store, "OUTPUT_DIR", out_dir)
+    registered = []
+    monkeypatch.setattr(
+        link_download_manager,
+        "register_watermark_output",
+        lambda source_id, output, entry_hint, title="": registered.append((output, title)) or type("J", (), {"id": "dl_im_1"})(),
+    )
+
+    saved = client.post(
+        f"/api/image-maker/items/{item_id}/save-output",
+        params={"format": "jpg", "name": "成品"},
+        content=_marked_png(),
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["job_id"] == "dl_im_1"
+    assert body["filename"].endswith(".jpg")
+    assert len(registered) == 1
+    assert registered[0][0].is_file()

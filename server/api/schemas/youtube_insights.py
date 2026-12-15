@@ -28,6 +28,8 @@ class YtInsightsStatus(BaseModel):
     channel_title: str = ""
     has_data: bool = False
     last_sync: str = ""
+    data_until: str = ""
+    subscribers: int = 0
     data_path: str = ""
     reach: YtReachState = Field(default_factory=YtReachState)
 

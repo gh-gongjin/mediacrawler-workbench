@@ -323,3 +323,122 @@ def test_register_material_output_uses_provided_metadata(monkeypatch, tmp_path):
     assert job.title == "封面标题"
     assert job.entry == "web"
     assert job.source == "watermark"
+
+
+def test_multi_region_command_builds_removelogo_mask(monkeypatch, tmp_path):
+    monkeypatch.setattr(watermark, "ffmpeg_path", lambda: "ffmpeg")
+    manager = _manager()
+    regions = [
+        WatermarkRegion(x=0.05, y=0.05, w=0.2, h=0.1).model_dump(),
+        WatermarkRegion(x=0.75, y=0.80, w=0.2, h=0.1).model_dump(),
+    ]
+    task = {
+        "id": "wm_multi",
+        "source_path": str(tmp_path / "in.mp4"),
+        "part_path": str(tmp_path / "out.part.mp4"),
+        "width": 320,
+        "height": 180,
+        "region": regions[0],
+        "regions": regions,
+        "media_kind": "video",
+        "quality": "balanced",
+    }
+
+    cmd, mask_path = manager._command(task)
+    try:
+        assert mask_path is not None and mask_path.is_file()
+        assert any(part.startswith("removelogo=") for part in cmd)
+    finally:
+        if mask_path is not None:
+            mask_path.unlink(missing_ok=True)
+
+
+def test_extract_video_mask_isolates_static_logo(tmp_path):
+    import cv2
+    import numpy as np
+
+    video_path = tmp_path / "sample.mp4"
+    writer = cv2.VideoWriter(
+        str(video_path),
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        10.0,
+        (160, 120),
+    )
+    assert writer.isOpened()
+    try:
+        for idx in range(12):
+            frame = np.full((120, 160, 3), (idx * 20) % 255, dtype=np.uint8)
+            # 移动背景块
+            cv2.circle(frame, (20 + idx * 10, 80), 12, (40, 180, 90), -1)
+            # 固定位置亮色水印文字
+            cv2.putText(frame, "LOGO", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+            writer.write(frame)
+    finally:
+        writer.release()
+
+    region = WatermarkRegion(x=0.04, y=0.05, w=0.45, h=0.25)
+    mask_path = watermark._extract_video_mask(video_path, [region], 160, 120, "test_smart")
+    try:
+        assert mask_path is not None and mask_path.is_file()
+        mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+        assert mask is not None and mask.shape == (120, 160)
+        # 掩码只覆盖水印笔画而非整块矩形，且框外全黑
+        assert mask[60:, :].max() == 0
+        assert 0.01 < float((mask[:36, :80] > 0).mean()) < 0.85
+    finally:
+        if mask_path is not None:
+            mask_path.unlink(missing_ok=True)
+
+
+def test_encode_image_uses_lama_when_ready(monkeypatch, tmp_path):
+    import base64
+    import cv2
+    import numpy as np
+
+    src = tmp_path / "photo.jpg"
+    img = np.zeros((100, 120, 3), dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", img)
+    assert ok
+    src.write_bytes(buf.tobytes())
+
+    out = tmp_path / "photo-去水印.jpg"
+    part = tmp_path / "photo-去水印.part.jpg"
+    manager = _manager()
+    task = {
+        "id": "wm_lama",
+        "source_kind": "download",
+        "source_ref": "dl_1",
+        "media_kind": "image",
+        "title": "图片",
+        "filename": "photo.jpg",
+        "source_path": str(src),
+        "output_path": str(out),
+        "part_path": str(part),
+        "quality": "balanced",
+        "region": WatermarkRegion(x=0.1, y=0.1, w=0.2, h=0.2).model_dump(),
+        "width": 120,
+        "height": 100,
+        "duration": 0.0,
+        "status": "processing",
+    }
+    manager._tasks["wm_lama"] = task
+    monkeypatch.setattr(manager, "_persist", lambda: None)
+    monkeypatch.setattr(manager, "_register_output", lambda *args, **kwargs: None)
+    monkeypatch.setattr(manager, "_probe", lambda p: {"width": 120, "height": 100})
+    monkeypatch.setattr(watermark.image_inpaint, "runtime_ready", lambda: True)
+    monkeypatch.setattr(watermark.image_inpaint, "files_ready", lambda: True)
+
+    ok_png, png_buf = cv2.imencode(".png", np.full((100, 120, 3), 128, dtype=np.uint8))
+    assert ok_png
+    fake_data_url = "data:image/png;base64," + base64.b64encode(png_buf.tobytes()).decode("ascii")
+    monkeypatch.setattr(
+        watermark.image_inpaint,
+        "inpaint",
+        lambda data, boxes, pad=4: {"image": fake_data_url},
+    )
+
+    asyncio.run(manager._encode(task))
+
+    assert task["status"] == "completed"
+    assert task["method"] == "lama"
+    assert out.is_file() and out.stat().st_size > 0

@@ -26,6 +26,8 @@ from ..schemas.music import (
     MusicEnqueueResponse,
     MusicJob,
     MusicJobsResponse,
+    MusicLibraryBatchRequest,
+    MusicLibraryBatchResponse,
     MusicLibraryDeleteRequest,
     MusicLibraryDeleteResponse,
     MusicLibraryResponse,
@@ -39,7 +41,13 @@ from ..schemas.music import (
     MusicSettingsResponse,
     MusicSettingsUpdateRequest,
     MusicStatusResponse,
+    MusicSubscription,
+    MusicSubscriptionCreateRequest,
+    MusicSubscriptionSyncResponse,
+    MusicSubscriptionsResponse,
     MusicToplistsResponse,
+    MusicTranscodeRequest,
+    MusicTranscodeResponse,
 )
 from music.service import music_manager
 from music.settings import music_settings
@@ -174,6 +182,28 @@ async def delete_library_tracks(request: MusicLibraryDeleteRequest):
     return result
 
 
+@router.post("/library/embed", response_model=MusicLibraryBatchResponse)
+async def batch_embed_library_tracks(request: MusicLibraryBatchRequest):
+    """对已下载曲库文件手动补嵌元数据（歌名/歌手/专辑/歌词/封面）。"""
+    try:
+        return music_manager.batch_embed_metadata(request.paths)
+    except MusicError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/library/transcode", response_model=MusicTranscodeResponse)
+async def transcode_library_tracks(request: MusicTranscodeRequest):
+    """将曲库音轨转码为 MP3 或 M4A 并加入索引。"""
+    try:
+        return music_manager.transcode_tracks(
+            request.paths,
+            target_format=request.target_format,
+            bitrate=request.bitrate,
+        )
+    except MusicError as exc:
+        raise _http_error(exc) from exc
+
+
 # ---------------------------------------------------------------- 榜单 / 分类歌单入口（M2-a）
 
 
@@ -270,10 +300,82 @@ async def delete_collection(collection_id: str):
         raise _http_error(exc) from exc
 
 
+@router.get("/collections/{collection_id}/export")
+async def export_collection(collection_id: str, format: str = "m3u8"):
+    """导出本地歌单为 m3u8 播放列表或 zip 压缩包。"""
+    try:
+        filename, content, media_type = music_manager.export_collection(collection_id, fmt=format)
+    except MusicError as exc:
+        raise _http_error(exc) from exc
+    encoded = quote(filename)
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded}",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/subscriptions", response_model=MusicSubscriptionsResponse)
+async def list_subscriptions():
+    """列出已订阅追更的线上歌单/榜单。"""
+    return music_manager.list_subscriptions()
+
+
+@router.post("/subscriptions", response_model=MusicSubscription)
+async def create_subscription(request: MusicSubscriptionCreateRequest):
+    """新增线上歌单/榜单订阅追更。"""
+    try:
+        return await music_manager.create_subscription(
+            platform=request.platform,
+            url=request.url,
+            title=request.title,
+            quality=request.quality,
+            known_ids=request.known_ids,
+        )
+    except MusicError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.delete("/subscriptions/{sub_id}")
+async def delete_subscription(sub_id: str):
+    """取消歌单订阅。"""
+    try:
+        return music_manager.delete_subscription(sub_id)
+    except MusicError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/subscriptions/{sub_id}/sync", response_model=MusicSubscriptionSyncResponse)
+async def sync_subscription(sub_id: str):
+    """同步歌单新增曲目并自动排入下载队列。"""
+    try:
+        return await music_manager.sync_subscription(sub_id)
+    except MusicError as exc:
+        raise _http_error(exc) from exc
+
+
 @router.post("/jobs/clear-finished", response_model=MusicClearResponse)
 async def clear_finished():
     """清掉已完成、失败与已取消的任务记录，不删已下载文件。"""
     return {"removed": music_manager.clear_finished()}
+
+
+@router.post("/jobs/retry-failed", response_model=MusicEnqueueResponse)
+async def retry_failed_jobs():
+    """一键重试队列中所有失败的下载任务。"""
+    return music_manager.retry_failed()
+
+
+@router.post("/jobs/{job_id}/retry", response_model=MusicJob)
+async def retry_job(job_id: str):
+    """重试单首失败或已取消的下载任务。"""
+    try:
+        return music_manager.retry_job(job_id)
+    except MusicError as exc:
+        raise _http_error(exc) from exc
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=MusicJob)

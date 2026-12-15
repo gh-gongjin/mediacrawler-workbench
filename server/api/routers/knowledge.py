@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
@@ -24,8 +26,17 @@ from ..schemas.knowledge import (
     CreatorSyncRequest,
     PoolCreateRequest,
     PoolPatchRequest,
+    ScriptGenerateRequest,
+    ScriptGenerateResponse,
 )
-from ..services import knowledge_analysis, knowledge_card, knowledge_store, knowledge_sync
+from ..services import (
+    cover_cache,
+    knowledge_analysis,
+    knowledge_card,
+    knowledge_store,
+    knowledge_sync,
+    model_settings,
+)
 
 router = APIRouter(prefix="/kb", tags=["knowledge"])
 
@@ -51,7 +62,12 @@ def _capabilities(platform: str) -> Dict[str, bool]:
 
 def _creator_view(creator: Dict[str, Any]) -> Dict[str, Any]:
     platform = str(creator.get("platform") or "")
+    creator_id = str(creator.get("creator_id") or "")
     payload = dict(creator)
+    # 头像同样是签名地址，一样会过期；用独立 key 免得和作品封面撞文件名。
+    payload["avatar"] = _cache_remote(
+        platform, f"avatar_{creator_id}", str(creator.get("avatar") or "")
+    )
     payload["capabilities"] = _capabilities(platform)
     payload["work_count"] = int(creator.get("work_count") or 0)
     payload["syncing"] = knowledge_sync.is_syncing(platform, str(creator.get("creator_id") or ""))
@@ -85,14 +101,55 @@ def _matches_query(row: Dict[str, Any], card: Dict[str, Any], query: str) -> boo
     return any(keyword in str(value or "").casefold() for value in fields)
 
 
+def _cover_dead(url: str, now: float) -> bool:
+    """签名地址是不是已经过期（抖音封面带 ``x-expires``，单位秒）。
+
+    过期的地址交回缓存端点只会换来一次 403，而且**每次渲染都会重打一遍**：
+    一屏十张卡就是十次跨国请求，页面白等 8 秒超时。所以过期了就别把 ``u``
+    带出去——端点直接回 404，前端立刻退到类型占位块。
+    """
+    try:
+        query = parse_qs(urlsplit(url).query)
+    except ValueError:
+        return False
+    raw = (query.get("x-expires") or [""])[0]
+    if not raw:
+        return False
+    try:
+        return int(raw) <= now
+    except (TypeError, ValueError):
+        return False
+
+
+def _cache_remote(platform: str, cache_id: str, url: str, now: Optional[float] = None) -> str:
+    """把远端图床地址换成「本机封面缓存」端点，本地路径原样返回。
+
+    抖音的封面是**带签名的临时地址**（``x-expires`` 只有几天），入库时存下来
+    的那一份到期后 CDN 直接 403，卡片就变成破图。素材库/采集记录早就走这条
+    本地缓存（``/api/data/cover-cache``，服务端抓一次落盘），知识库这里漏了。
+    非 http(s) 的本地地址（``/api/data/media/...``）不能重写：缓存端点只按
+    platform + id 找文件，改写反而会 404。
+    """
+    text = str(url or "").strip()
+    if not text.startswith(("http://", "https://")):
+        return text
+    stamp = time.time() if now is None else now
+    return cover_cache.cache_url(
+        platform, cache_id, "" if _cover_dead(text, stamp) else text
+    )
+
+
 def _work_item(
     row: Dict[str, Any], card: Dict[str, Any], creator: Dict[str, Any]
 ) -> Dict[str, Any]:
     text = card.get("text") if isinstance(card.get("text"), dict) else {}
+    platform = str(row.get("platform") or creator.get("platform") or "")
+    content_id = str(row.get("content_id") or "")
     return {
         **row,
         "creator_id": creator.get("creator_id"),
-        "platform": row.get("platform") or creator.get("platform"),
+        "platform": platform,
+        "cover": _cache_remote(platform, content_id, str(row.get("cover") or "")),
         "hook": card.get("hook") or "",
         "hook_type": card.get("hook_type") or "",
         "card_tags": card.get("tags") or [],
@@ -423,3 +480,35 @@ def delete_pool_item(pool_id: str) -> Dict[str, Any]:
     if not knowledge_store.delete_pool(pool_id):
         raise HTTPException(status_code=404, detail="选题不存在")
     return {"deleted": True}
+
+
+@router.post("/script", response_model=ScriptGenerateResponse)
+async def generate_script(payload: ScriptGenerateRequest) -> ScriptGenerateResponse:
+    """根据知识库选题大纲生成可直接用于口播配音的短视频脚本文案。"""
+    try:
+        config = model_settings.resolve_settings()
+    except model_settings.ModelSettingsError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="请先在「模型设置」中配置大模型后再生成口播脚本",
+        ) from exc
+
+    steps_text = "\n".join(
+        f"{idx + 1}. {step}" for idx, step in enumerate(payload.steps) if str(step).strip()
+    )
+    prompt = (
+        f"你是一位专业短视频编导。请把下面选题写成一篇约 {payload.duration_sec} 秒、可直接开口朗读的口播脚本：\n"
+        "要求：\n"
+        "1. 第一句话必须抓人眼球，适合口语表达；\n"
+        "2. 不要出现【画面】【镜头】【字幕】等舞台提示词或 Markdown 符号，只输出纯口播正文；\n"
+        "3. 句式短促有节奏，方便直接导入 TTS 语音合成。\n\n"
+        f"选题标题：{payload.title}\n"
+        f"开场钩子：{payload.hook or '（无）'}\n"
+        f"结构大纲：\n{steps_text or '（自由展开）'}"
+    )
+    reply = await model_settings.chat(
+        config,
+        [{"role": "user", "content": prompt}],
+        temperature=0.6,
+    )
+    return ScriptGenerateResponse(script=str(reply or "").strip())

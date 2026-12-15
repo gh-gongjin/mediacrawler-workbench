@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Copy, Loader2, Star } from 'lucide-react'
+import { AudioLines, Copy, Loader2, Sparkles, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,6 +12,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAddPoolItem } from '@/hooks/useKnowledge'
+import { knowledgeApi } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/apiError'
+import { useVoiceDubHandoffStore } from '@/store/voiceDubHandoffStore'
 import type { KBIdeaRef } from '@/types/knowledge'
 
 export interface OutlinePayload {
@@ -27,12 +30,19 @@ export interface OutlinePayload {
 interface IdeaDialogProps {
   payload: OutlinePayload | null
   onClose: () => void
+  onGoVoices?: () => void
 }
 
-export function IdeaDialog({ payload, onClose }: IdeaDialogProps) {
+export function IdeaDialog({ payload, onClose, onGoVoices }: IdeaDialogProps) {
   const { t } = useTranslation('knowledge')
   const addPool = useAddPoolItem()
   const [saving, setSaving] = useState(false)
+  const [generatingScript, setGeneratingScript] = useState(false)
+  const [scriptText, setScriptText] = useState('')
+
+  useEffect(() => {
+    setScriptText('')
+  }, [payload?.title])
 
   const steps = payload?.steps?.length
     ? payload.steps
@@ -155,6 +165,75 @@ export function IdeaDialog({ payload, onClose }: IdeaDialogProps) {
               <p className="mt-1.5 text-[10.5px] leading-4 text-ink-faint">
                 {t('idea.footHint')}
               </p>
+            </div>
+            <div className="space-y-1.5 border-t border-line pt-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink-secondary">
+                  口播配音脚本（AI 生成）
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={generatingScript}
+                  className="h-7 gap-1 px-2.5 text-[11px]"
+                  onClick={async () => {
+                    if (!payload) return
+                    setGeneratingScript(true)
+                    try {
+                      const res = await knowledgeApi.generateScript({
+                        title: payload.title,
+                        hook: payload.hook || '',
+                        steps: steps.map((s) => s.text),
+                        duration_sec: 60,
+                      })
+                      setScriptText(res.data.script)
+                      toast.success('口播脚本已生成')
+                    } catch (err) {
+                      toast.error('生成脚本失败', { description: getApiErrorMessage(err) })
+                    } finally {
+                      setGeneratingScript(false)
+                    }
+                  }}
+                >
+                  {generatingScript ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" />
+                  )}
+                  {scriptText ? '重新生成脚本' : 'AI 生成口播脚本'}
+                </Button>
+              </div>
+              {scriptText && (
+                <div className="space-y-1.5">
+                  <textarea
+                    rows={5}
+                    value={scriptText}
+                    onChange={(e) => setScriptText(e.target.value)}
+                    className="w-full resize-y rounded-lg border border-line bg-app-surface-2 px-2.5 py-2 text-[12px] leading-5 text-ink outline-none focus:border-line-strong focus:bg-app-surface"
+                  />
+                  {onGoVoices && (
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-7 gap-1 px-2.5 text-[11px]"
+                        onClick={() => {
+                          useVoiceDubHandoffStore.getState().handoff({
+                            title: payload.title,
+                            text: scriptText.trim(),
+                          })
+                          onClose()
+                          onGoVoices()
+                        }}
+                      >
+                        <AudioLines className="h-3 w-3" />
+                        发送到音色库配音
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

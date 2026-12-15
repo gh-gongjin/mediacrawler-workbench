@@ -1,5 +1,5 @@
 export type SubtitleStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'canceled'
-export type SubtitleTarget = 'en' | 'ko' | 'ja'
+export type SubtitleTarget = 'en' | 'ko' | 'ja' | 'zh'
 export type SubtitleLang = 'zh' | 'en' | 'ko' | 'ja'
 export type SubtitleModelSize = 'small' | 'medium' | 'large-v3'
 
@@ -12,6 +12,8 @@ export interface SubtitleTask {
   keep_source: boolean
   /** 只出英文的快速模式：单遍翻译、不保留原文 */
   fast?: boolean
+  /** 翻译走设置页配置的大模型；关闭时用本地离线模型 */
+  high_quality?: boolean
   model: SubtitleModelSize
   status: SubtitleStatus
   stage: string

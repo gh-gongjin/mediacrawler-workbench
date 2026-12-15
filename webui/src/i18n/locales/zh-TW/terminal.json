@@ -1,0 +1,35 @@
+{
+  "page": {
+    "title": "執行日誌",
+    "description": "擷取程序的標準輸出會即時顯示在這裡。"
+  },
+  "header": {
+    "entries": "{{count}} 筆",
+    "clear": "清空",
+    "restore": "還原全部",
+    "autoScroll": "自動捲動",
+    "filter": "級別"
+  },
+  "filter": {
+    "all": "全部",
+    "info": "資訊",
+    "success": "成功",
+    "warning": "警告",
+    "error": "錯誤",
+    "debug": "偵錯"
+  },
+  "empty": {
+    "title": "暫無日誌",
+    "description": "啟動擷取任務後，這裡會即時顯示執行輸出。",
+    "filtered": "該級別暫無日誌",
+    "clearFilter": "查看全部級別"
+  },
+  "status": {
+    "live": "即時",
+    "offline": "未連線"
+  },
+  "clearedHint": "已清空顯示，歷史日誌仍保留在伺服器端。",
+  "footer": {
+    "openFullPage": "開啟日誌頁"
+  }
+}

@@ -14,14 +14,19 @@
 
 from __future__ import annotations
 
+from typing import Type, TypeVar
+
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ..app_version import APP_VERSION
 from ..schemas.link_download import (
     ExtensionInfoResponse,
+    ExtensionParseRequest,
+    ExtensionStartRequest,
     ExtensionSubmitRequest,
     ExtensionSubmitResponse,
+    LinkParseResponse,
 )
 from ..services.link_download import (
     DOWNLOAD_DIR,
@@ -68,16 +73,14 @@ async def ping(request: Request):
     )
 
 
-@router.post("/submit", response_model=ExtensionSubmitResponse)
-async def submit(request: Request):
-    """把扩展选中的媒体加入下载队列，返回对应的下载任务。
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
 
-    这里自己解 JSON 而不是声明 pydantic 入参：FastAPI 会先按 Content-Type
-    解包，普通表单能绕开来源校验先拿到 422，守卫就形同虚设。
-    """
+
+async def _parse_json_body(request: Request, model_cls: Type[_ModelT]) -> _ModelT:
+    """校验扩展来源与 JSON 请求体，避免 FastAPI 先行解包绕过来源守卫。"""
     _check_json(request)
     try:
-        payload = ExtensionSubmitRequest.model_validate(await request.json())
+        return model_cls.model_validate(await request.json())
     except ValidationError as exc:
         raise HTTPException(
             status_code=422,
@@ -88,6 +91,12 @@ async def submit(request: Request):
             status_code=400,
             detail={"message": "请求体不是合法 JSON", "detail": str(exc)},
         ) from exc
+
+
+@router.post("/submit", response_model=ExtensionSubmitResponse)
+async def submit(request: Request):
+    """把扩展选中的媒体加入下载队列，返回对应的下载任务。"""
+    payload = await _parse_json_body(request, ExtensionSubmitRequest)
     items = [item.model_dump() for item in payload.items]
     try:
         jobs = await link_download_manager.start_extension(
@@ -103,6 +112,44 @@ async def submit(request: Request):
             detail={"message": exc.message, "detail": exc.detail},
         ) from exc
     return ExtensionSubmitResponse(jobs=jobs)
+
+
+@router.post("/parse", response_model=LinkParseResponse)
+async def parse_page(request: Request):
+    """解析扩展当前所在的网页链接（支持 yt-dlp 站点清晰度解析与嗅探）。"""
+    payload = await _parse_json_body(request, ExtensionParseRequest)
+    language = str(request.headers.get("accept-language") or "").strip()
+    try:
+        return await link_download_manager.parse(
+            payload.page_url,
+            http_headers={"Accept-Language": language} if language else None,
+        )
+    except LinkDownloadError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"message": exc.message, "detail": exc.detail},
+        ) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail={"message": "解析失败", "detail": f"{type(exc).__name__}: {exc}"},
+        ) from exc
+
+
+@router.post("/start", response_model=ExtensionSubmitResponse)
+async def start_parsed(request: Request):
+    """按扩展解析出的清晰度/媒体项启动一条网页下载任务。"""
+    payload = await _parse_json_body(request, ExtensionStartRequest)
+    try:
+        job = await link_download_manager.start(
+            payload.parse_id, payload.option_id, entry="web"
+        )
+    except LinkDownloadError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"message": exc.message, "detail": exc.detail},
+        ) from exc
+    return ExtensionSubmitResponse(jobs=[job])
 
 
 @router.post("/open-folder")

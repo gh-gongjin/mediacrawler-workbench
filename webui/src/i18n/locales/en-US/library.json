@@ -70,7 +70,9 @@
     "video": "Video sites",
     "web": "Web crawl",
     "music": "Music",
-    "compose": "Video generation"
+    "live": "Live recording",
+    "compose": "Video generation",
+    "ebooks": "E-books"
   },
   "type": {
     "video": "Video",
@@ -150,6 +152,7 @@
     "favorite": "Add to favorites",
     "unfavorite": "Remove from favorites",
     "delete": "Delete",
+    "close": "Close",
     "body": "Body",
     "bodyLoading": "Loading body…",
     "bodyEmpty": "Body unavailable or missing for this item"
@@ -157,9 +160,9 @@
   "subtitle": {
     "title": "Generate subtitles",
     "audioTitle": "Transcribe text",
-    "hint": "Recognize speech locally and produce English, Korean or Japanese subtitles; the original file stays untouched",
+    "hint": "Recognize speech and produce subtitles in Chinese, English, Korean or Japanese; the original file stays untouched",
     "audioHint": "Recognize the audio locally and export the transcript as a subtitle file you can download",
-    "localOnly": "All recognition and translation run on this machine. No file upload, no API key needed.",
+    "localOnly": "By default all recognition and translation run on this machine — no upload, no API key needed. With an LLM translation on, only the subtitle text goes to the model service you configured.",
     "modelsDir": "Model folder",
     "device": "Recognition device",
     "deviceGpu": "GPU accelerated",
@@ -214,9 +217,13 @@
       "zh": "Chinese"
     },
     "keepSource": "Also keep the source transcript",
-    "keepSourceDesc": "Saves the recognized source text as a sidecar (usually .zh.srt) for reference and bilingual tracks.",
+    "keepSourceDesc": "Saves the recognized source text as a sidecar (.zh.srt for Chinese sources, .en.srt for English) for reference and bilingual tracks.",
     "fastMode": "English-only fast mode",
     "fastModeDesc": "Skips the source transcript and gap re-scan and translates in one pass; about 2–3× faster, with rougher cue breaks and speech inside long silences possibly missed.",
+    "highQuality": "Translate with an LLM",
+    "highQualityDesc": "Subtitles are sent in batches to the model service configured in Settings · Model service, which reads more naturally than the offline model. Turn it off to stay local — no network, no usage cost.",
+    "highQualityUnconfigured": "No model service configured yet, so this cannot run. Set up a provider and API key in Settings · Model service first.",
+    "highQualityNeedSetup": "Configure model service first",
     "fastModeNoSource": "Fast mode produces English subtitles only and does not keep the source transcript.",
     "start": "Generate",
     "backgroundStarted": "Moved to background. Keep working; progress is on the Tasks page.",

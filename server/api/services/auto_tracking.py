@@ -32,6 +32,8 @@ from paths import RUNTIME_DIR
 STATE_PATH = RUNTIME_DIR / "auto_tracking.json"
 
 TICK_SECONDS = 15
+# 服务刚启动时留出窗口给前端首屏加载与轻量预热，避免第 0 秒就拉起追更爬虫和浏览器
+STARTUP_DELAY_SECONDS = 15.0
 PROBE_INTERVAL = 300
 STUCK_RUN_SECONDS = 60
 # 创作者之间留出冷却时间，避免连续新建会话触发平台风控
@@ -748,24 +750,9 @@ def local_boundary(platform: str, creator_id: str) -> Optional[dict]:
     creator_hash = creator_favorites.get_creator_hash(platform, creator_id)
     if not creator_hash:
         return None
-    from ..routers.data import _collect_records
+    from . import content_index
 
-    notes = _collect_records().get("note") or {}
-    best_seconds = 0
-    best_id = ""
-    for item in notes.values():
-        if item.get("platform") != platform:
-            continue
-        raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
-        if str(raw.get("creator_hash") or "").strip().lower() != creator_hash:
-            continue
-        seconds = _published_seconds(item.get("published_at"))
-        if seconds > best_seconds:
-            best_seconds = seconds
-            best_id = str(item.get("id") or "")
-    if best_seconds <= 0:
-        return None
-    return {"creator_boundary": best_seconds, "creator_boundary_id": best_id}
+    return content_index.get_latest_creator_boundary(platform, creator_hash)
 
 
 def build_run_config(
@@ -919,8 +906,13 @@ async def shutdown_browser() -> None:
 
 
 class AutoTrackingScheduler:
-    def __init__(self, tick_seconds: float = TICK_SECONDS):
+    def __init__(
+        self,
+        tick_seconds: float = TICK_SECONDS,
+        startup_delay: float = STARTUP_DELAY_SECONDS,
+    ):
         self.tick_seconds = tick_seconds
+        self.startup_delay = max(0.0, float(startup_delay))
         self._task: Optional[asyncio.Task] = None
         self._tick_lock = asyncio.Lock()
 
@@ -941,6 +933,8 @@ class AutoTrackingScheduler:
             pass
 
     async def _loop(self) -> None:
+        if self.startup_delay > 0:
+            await asyncio.sleep(self.startup_delay)
         while True:
             try:
                 await self.tick()
@@ -962,7 +956,11 @@ class AutoTrackingScheduler:
         if current is not None:
             if _manager_busy():
                 return
-            run = run_history.find_run(current["run_id"]) if current["run_id"] else None
+            run = (
+                await asyncio.to_thread(run_history.find_run, current["run_id"])
+                if current["run_id"]
+                else None
+            )
             if run is not None and not run.get("finished_at"):
                 idle_since = current.get("idle_since") or 0.0
                 now = _now()
@@ -1234,7 +1232,11 @@ class AutoTrackingScheduler:
         _sync_legacy_runtime(runtime)
 
     async def _finalize_current(self, current: dict) -> None:
-        run = run_history.find_run(current["run_id"]) if current["run_id"] else None
+        run = (
+            await asyncio.to_thread(run_history.find_run, current["run_id"])
+            if current["run_id"]
+            else None
+        )
         platform = str(current.get("platform") or PLATFORM)
         detail = ""
         outcome = "interrupted"

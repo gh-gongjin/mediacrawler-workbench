@@ -19,8 +19,14 @@ from ..schemas.video_site import (
     VideoSiteEpisodesResponse,
     VideoSiteResolveLinkRequest,
     VideoSiteResolveLinkResponse,
+    VideoSiteSearchAllRequest,
+    VideoSiteSearchAllResponse,
     VideoSiteSearchRequest,
     VideoSiteSearchResponse,
+    VideoSiteWatchlistAddRequest,
+    VideoSiteWatchlistCheckResponse,
+    VideoSiteWatchlistItem,
+    VideoSiteWatchlistResponse,
 )
 from ..services.video_site import ADAPTERS, VideoSiteError, video_site_manager
 
@@ -107,12 +113,24 @@ async def list_episodes(request: VideoSiteEpisodesRequest):
         ) from exc
 
 
+@router.post("/search-all", response_model=VideoSiteSearchAllResponse)
+async def search_all_videos(request: VideoSiteSearchAllRequest):
+    """跨平台聚合搜索同一关键词。"""
+    return await video_site_manager.search_all(
+        request.keyword, request.page, platforms=request.platforms
+    )
+
+
 @router.post("/download", response_model=VideoSiteDownloadTask)
 async def download_episodes(request: VideoSiteDownloadRequest):
     """把选中的集排进下载队列。"""
     try:
         return await video_site_manager.download(
-            request.platform, request.item_id, request.indexes
+            request.platform,
+            request.item_id,
+            request.indexes,
+            quality=request.quality,
+            concurrency=request.concurrency,
         )
     except VideoSiteError as exc:
         raise _http_error(exc) from exc
@@ -155,6 +173,15 @@ async def resume_download(task_id: str):
         raise _http_error(exc) from exc
 
 
+@router.post("/downloads/{task_id}/retry-failed", response_model=VideoSiteDownloadTask)
+async def retry_failed_download(task_id: str):
+    """仅重试任务里失败或已取消的集，已完成的保持不动。"""
+    try:
+        return await video_site_manager.retry_failed(task_id)
+    except VideoSiteError as exc:
+        raise _http_error(exc) from exc
+
+
 class VideoSiteBatchDeleteRequest(BaseModel):
     task_ids: list[str] = Field(default_factory=list)
 
@@ -174,4 +201,36 @@ async def batch_delete_downloads(request: VideoSiteBatchDeleteRequest):
     """批量移除视频站下载任务记录。"""
     removed = video_site_manager.batch_delete(request.task_ids)
     return {"status": "ok", "removed": removed}
+
+
+@router.get("/watchlist", response_model=VideoSiteWatchlistResponse)
+async def list_watchlist():
+    return video_site_manager.list_watchlist()
+
+
+@router.post("/watchlist", response_model=VideoSiteWatchlistItem)
+async def add_watchlist(request: VideoSiteWatchlistAddRequest):
+    try:
+        return video_site_manager.add_watchlist(
+            request.platform,
+            request.item_id,
+            title=request.title,
+            cover=request.cover,
+            quality=request.quality,
+            auto_download=request.auto_download,
+        )
+    except VideoSiteError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.delete("/watchlist/{entry_id:path}")
+async def remove_watchlist(entry_id: str):
+    if not video_site_manager.remove_watchlist(entry_id):
+        raise HTTPException(status_code=404, detail={"message": "追更条目不存在"})
+    return {"status": "ok", "id": entry_id}
+
+
+@router.post("/watchlist/check", response_model=VideoSiteWatchlistCheckResponse)
+async def check_watchlist():
+    return await video_site_manager.check_watchlist()
 

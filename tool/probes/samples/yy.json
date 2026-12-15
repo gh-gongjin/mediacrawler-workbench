@@ -1,0 +1,24 @@
+{
+  "platform": "yy",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "tx-flv-web.yy.com / ks-flv-web.yy.com（stream-manager 的 CDN 线路，URL 带 t 签名约 10 分钟）",
+  "resolution": {
+    "entry": "more/page.action?biz=other 找在播频道 → POST stream-manager/v3/channel/streams（JSON 正文按 text/plain 发）→ avp_info_res.stream_line_addr",
+    "fields": ["data.data[].sid", "data.data[].ssid", "resultCode", "data.desc", "data.name", "data.startTime", "avp_info_res.stream_line_addr[].cdn_info.url", "avp_info_res.stream_line_addr[].line_seq", "channel_stream_info.streams[].json.gear_info.gear"],
+    "join_rule": "liveInfoDetail 的 data 为 null 表示不是在播（关播 / 未知频道 / 短号无法区分），此时读房间页 pageInfo 判关播并拿规范频道号；404 页与没有 pageInfo 判 unknown；stream-manager 无线路才回落到手机 HLS，且如实标档位未确认",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 30,
+    "play_lines": 1,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

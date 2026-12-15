@@ -1268,3 +1268,134 @@ async def test_bili_search_merges_bangumi_and_film(monkeypatch):
     assert items[0].cover == "https://i0.hdslb.com/bfs/bangumi/fanren.png"
     assert items[1].subtitle == "全30集 · 中国大陆"
     assert items[1].url == "https://www.bilibili.com/bangumi/play/ss21448"
+
+
+def test_pick_option_respects_preferred_quality():
+    parsed = SimpleNamespace(
+        options=[
+            SimpleNamespace(id="480", height=480, label="480P"),
+            SimpleNamespace(id="720", height=720, label="720P"),
+            SimpleNamespace(id="1080", height=1080, label="1080P"),
+            SimpleNamespace(id="2160", height=2160, label="4K"),
+        ],
+        sniffed=[],
+    )
+    assert video_site._pick_option(parsed, "best") == ("2160", "4K")
+    assert video_site._pick_option(parsed, "1080p") == ("1080", "1080P")
+    assert video_site._pick_option(parsed, "720p") == ("720", "720P")
+    assert video_site._pick_option(parsed, "480p") == ("480", "480P")
+
+
+@pytest.mark.asyncio
+async def test_retry_failed_uses_persisted_episodes_snapshot(tmp_path, monkeypatch):
+    path = tmp_path / "tasks.json"
+    mgr = video_site.VideoSiteManager(storage=None)
+    ep1 = video_site.VideoSiteEpisode(index=1, title="第01话", url="https://v.example/1")
+    ep2 = video_site.VideoSiteEpisode(index=2, title="第02话", url="https://v.example/2")
+    record = make_task_record(
+        status="failed",
+        total=2,
+        finished=1,
+        failed=1,
+        items=[
+            video_site.VideoSiteDownloadItem(index=1, title="第01话", status="completed", path=""),
+            video_site.VideoSiteDownloadItem(index=2, title="第02话", status="failed", error="超时"),
+        ],
+    )
+    record["episodes_snapshot"] = {1: ep1, 2: ep2}
+    mgr._tasks[record["id"]] = record
+    mgr._storage = path
+    mgr._persist()
+
+    monkeypatch.setattr(
+        video_site, "link_download_manager",
+        SimpleNamespace(list_jobs=lambda: SimpleNamespace(jobs=[])),
+    )
+    restored = video_site.VideoSiteManager(storage=path)
+    downloaded_calls = []
+
+    async def fake_download_one(rec, entry, ep, reuse_job_id=""):
+        downloaded_calls.append(ep.index)
+        return "job_2", "1080P", ""
+
+    monkeypatch.setattr(restored, "_download_one", fake_download_one)
+    task = await restored.retry_failed(record["id"])
+    await restored._workers[task.id]
+    assert downloaded_calls == [2]
+    final_task = restored.list_tasks().tasks[0]
+    assert final_task.status == "completed"
+    assert final_task.finished == 2
+    assert final_task.failed == 0
+
+
+@pytest.mark.asyncio
+async def test_search_all_aggregates_and_isolates_errors(monkeypatch):
+    class _OkAdapter:
+        async def search(self, keyword, page):
+            return (
+                [
+                    video_site.VideoSiteItem(
+                        id="qq:1", platform="qq", title=f"{keyword}-腾讯"
+                    )
+                ],
+                1,
+                "",
+            )
+
+    class _FailAdapter:
+        async def search(self, keyword, page):
+            raise video_site.VideoSiteError("需要登录", status_code=401)
+
+    monkeypatch.setattr(
+        video_site,
+        "ADAPTERS",
+        {"qq": _OkAdapter(), "youku": _FailAdapter()},
+    )
+    mgr = video_site.VideoSiteManager(storage=None)
+    res = await mgr.search_all("凡人", 1, platforms=["qq", "youku"])
+    assert len(res.results) == 2
+    assert res.results[0].platform == "qq"
+    assert len(res.results[0].items) == 1
+    assert res.results[1].platform == "youku"
+    assert res.results[1].error == "需要登录"
+
+
+@pytest.mark.asyncio
+async def test_watchlist_add_check_and_auto_download(tmp_path, monkeypatch):
+    storage = tmp_path / "tasks.json"
+    wl_storage = tmp_path / "watchlist.json"
+    mgr = video_site.VideoSiteManager(storage=storage, watchlist_storage=wl_storage)
+    mgr._episodes["abc"] = [
+        video_site.VideoSiteEpisode(index=1, title="第1集", url="https://qq.example/1"),
+        video_site.VideoSiteEpisode(index=2, title="第2集", url="https://qq.example/2"),
+    ]
+
+    added = mgr.add_watchlist("qq", "abc", title="测试剧集", quality="1080p")
+    assert added.last_episode_index == 2
+
+    class _Adapter:
+        async def episodes(self, item_id):
+            return (
+                [
+                    video_site.VideoSiteEpisode(index=1, title="第1集", url="https://qq.example/1"),
+                    video_site.VideoSiteEpisode(index=2, title="第2集", url="https://qq.example/2"),
+                    video_site.VideoSiteEpisode(index=3, title="第3集", url="https://qq.example/3"),
+                ],
+                "测试剧集",
+                "",
+            )
+
+    monkeypatch.setattr(mgr, "_adapter", lambda p: _Adapter())
+    enqueued = []
+
+    async def fake_download(platform, item_id, indexes, quality="720p", concurrency=1):
+        enqueued.append((platform, item_id, indexes, quality))
+        return video_site.VideoSiteDownloadTask(id="vs_auto_1", platform=platform, title="测试剧集")
+
+    monkeypatch.setattr(mgr, "download", fake_download)
+    check = await mgr.check_watchlist()
+    assert check.checked == 1
+    assert check.updated == 1
+    assert check.enqueued_tasks == ["vs_auto_1"]
+    assert enqueued == [("qq", "abc", [3], "1080p")]
+    assert mgr.remove_watchlist("qq:abc") is True

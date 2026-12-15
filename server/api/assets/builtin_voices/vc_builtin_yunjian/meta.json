@@ -1,0 +1,26 @@
+{
+ "name": "沉稳男声 · 解说",
+ "prompt_text": "在漫长的历史长河中，每一次技术的悄然转向，往往都在不经意间改写了整个时代的轨迹。",
+ "duration": 7.83,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "男声",
+  "解说",
+  "纪录片"
+ ],
+ "default_speed": 0.95,
+ "default_instruct": "低沉悬疑",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 7.83,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.4,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.137,
+  "snr_db": 39.5,
+  "issues": []
+ }
+}

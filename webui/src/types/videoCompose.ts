@@ -6,7 +6,7 @@ export type VideoComposeMode = 'auto' | 'transcode'
 
 export type VideoComposeActualMode = '' | 'copy' | 'transcode'
 
-export type VideoComposeClipKind = 'material' | 'import'
+export type VideoComposeClipKind = 'material' | 'import' | 'image'
 
 export type VideoComposeSource = 'social' | 'video' | 'web' | 'local' | 'compose' | 'other'
 
@@ -34,6 +34,8 @@ export type VideoComposeCellOrder = 'together' | 'sequence'
 
 /** 片段放进格子时的适配方式：铺满裁切 / 完整显示（等比缩放并补黑边） */
 export type VideoComposeFit = 'cover' | 'contain' | 'blur'
+export type VideoComposeTransition = 'none' | 'fade' | 'dissolve'
+export type VideoComposeQuality = 'fast' | 'standard' | 'high'
 
 /** 水印落在九宫格的哪一格 */
 export type VideoComposeWatermarkPosition =
@@ -98,6 +100,21 @@ export interface VideoComposeWatermarkImage {
   id: string
   width: number
   height: number
+}
+
+export interface VideoComposeBgm {
+  audio_id: string
+  name: string
+  volume: number
+  orig_volume: number
+  loop: boolean
+  fade_out: number
+}
+
+export interface VideoComposeBgmUpload {
+  id: string
+  name: string
+  duration: number
 }
 
 export interface VideoComposeClipItem {
@@ -171,6 +188,11 @@ export interface VideoComposeClip {
   ref: string
   start: number
   end?: number | null
+  duration?: number | null
+  ken_burns?: boolean
+  speed?: number
+  volume?: number
+  rotate?: 0 | 90 | 180 | 270
 }
 
 export interface VideoComposePlan {
@@ -189,6 +211,10 @@ export interface VideoComposePlan {
   cell_order?: VideoComposeCellOrder
   /** 逐屏编排；旧任务为空，按 layout 固定分段还原 */
   groups?: VideoComposeGroup[]
+  bgm?: VideoComposeBgm | null
+  transition?: VideoComposeTransition
+  transition_duration?: number
+  quality?: VideoComposeQuality
   filename: string
   output_dir: string
 }
@@ -222,6 +248,10 @@ export interface VideoComposeTask {
   /** 逐屏编排；旧任务为空 */
   groups: VideoComposeGroup[]
   watermark?: VideoComposeWatermark | null
+  bgm?: VideoComposeBgm | null
+  transition?: VideoComposeTransition
+  transition_duration?: number
+  quality?: VideoComposeQuality
   output_dir: string
   output_path: string
   output_name: string
@@ -285,6 +315,10 @@ export interface VideoComposeStartPayload {
   cell_order?: VideoComposeCellOrder
   /** 开启后成品必须重编码一次（不传 = 不加水印） */
   watermark?: VideoComposeWatermark | null
+  bgm?: VideoComposeBgm | null
+  transition?: VideoComposeTransition
+  transition_duration?: number
+  quality?: VideoComposeQuality
   output_dir?: string
 }
 
@@ -294,4 +328,8 @@ export interface ComposeClip {
   item: VideoComposeClipItem
   start: number
   end: number
+  ken_burns?: boolean
+  speed?: number
+  volume?: number
+  rotate?: 0 | 90 | 180 | 270
 }

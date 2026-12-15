@@ -67,7 +67,9 @@ def env(tmp_path, monkeypatch):
 
     calls: list[tuple[str, str, float]] = []
 
-    def fake_synthesize(ident, text, prompt_text, prompt_wav, out_path, speed=1.0):
+    def fake_synthesize(
+        ident, text, prompt_text, prompt_wav, out_path, speed=1.0, instruct=""
+    ):
         calls.append((text, prompt_text, speed))
         _write_wav(Path(out_path), 0.3)
         return {"type": "done", "seconds": 0.3}
@@ -119,7 +121,9 @@ def test_preview_voice_reports_sentence_progress(env, monkeypatch):
     manager = TtsManager()
     seen = []
 
-    def fake_synthesize(ident, text, prompt_text, prompt_wav, out_path, speed=1.0):
+    def fake_synthesize(
+        ident, text, prompt_text, prompt_wav, out_path, speed=1.0, instruct=""
+    ):
         seen.append(manager.preview_progress("vc_test"))
         _write_wav(Path(out_path), 0.3)
         return {"type": "done", "seconds": 0.3}
@@ -141,7 +145,9 @@ def test_preview_voice_reports_sentence_progress(env, monkeypatch):
 def test_preview_voice_marks_progress_failed(env, monkeypatch):
     manager = TtsManager()
 
-    def broken_synthesize(ident, text, prompt_text, prompt_wav, out_path, speed=1.0):
+    def broken_synthesize(
+        ident, text, prompt_text, prompt_wav, out_path, speed=1.0, instruct=""
+    ):
         raise tts_service.TtsEngineError("boom")
 
     monkeypatch.setattr(tts_service.tts_engine, "synthesize", broken_synthesize)
@@ -202,7 +208,9 @@ def test_preview_voice_keeps_previous_sample_when_resynthesis_fails(env, monkeyp
     target = manager.preview_audio("vc_test")
     good = target.read_bytes()
 
-    def broken_synthesize(ident, text, prompt_text, prompt_wav, out_path, speed=1.0):
+    def broken_synthesize(
+        ident, text, prompt_text, prompt_wav, out_path, speed=1.0, instruct=""
+    ):
         raise tts_service.TtsEngineError("boom")
 
     monkeypatch.setattr(tts_service.tts_engine, "synthesize", broken_synthesize)

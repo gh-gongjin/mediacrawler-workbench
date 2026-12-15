@@ -120,6 +120,38 @@ def extract_aweme_count(payload: Any) -> int:
     return max(0, _to_int(user.get("aweme_count")))
 
 
+def _extract_douyin_live_info(info: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract live room status and web_rid from a Douyin user_info dict."""
+    raw_room_id = info.get("room_id_str") or info.get("room_id") or 0
+    room_id_str = (
+        str(raw_room_id).strip()
+        if str(raw_room_id).strip().isdigit() and str(raw_room_id).strip() != "0"
+        else ""
+    )
+    room_data = info.get("room_data")
+    if isinstance(room_data, str) and room_data.strip():
+        try:
+            room_data = json.loads(room_data)
+        except (ValueError, TypeError):
+            room_data = {}
+    if not isinstance(room_data, dict):
+        room_data = {}
+    owner = room_data.get("owner") if isinstance(room_data.get("owner"), dict) else {}
+    web_rid = str(
+        room_data.get("web_rid")
+        or owner.get("web_rid")
+        or info.get("web_rid")
+        or ""
+    ).strip()
+    live_title = str(room_data.get("title") or "").strip()
+    return {
+        "is_live": bool(web_rid or room_id_str),
+        "web_rid": web_rid,
+        "live_room_id": room_id_str,
+        "live_title": live_title,
+    }
+
+
 def extract_douyin_user_candidates(payload: Any, limit: int = 8) -> List[Dict]:
     """Normalize a Douyin user-search response into deduplicated creator candidates."""
     if not isinstance(payload, dict):
@@ -152,6 +184,7 @@ def extract_douyin_user_candidates(payload: Any, limit: int = 8) -> List[Dict]:
         if not sec_uid or sec_uid in seen:
             continue
         seen.add(sec_uid)
+        live_info = _extract_douyin_live_info(info)
         candidates.append(
             {
                 "sec_uid": sec_uid,
@@ -165,6 +198,7 @@ def extract_douyin_user_candidates(payload: Any, limit: int = 8) -> List[Dict]:
                     or _first_url(info.get("avatar_larger"))
                     or _first_url(info.get("avatar_medium"))
                 ),
+                **live_info,
             }
         )
         if len(candidates) >= limit:

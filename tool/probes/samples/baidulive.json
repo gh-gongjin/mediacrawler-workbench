@@ -1,0 +1,24 @@
+{
+  "platform": "baidulive",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.bdstatic.com（live_flv_url 走 hls-live，源站 flv-live 证书对不上主机名）、*.lss-user.baidubce.com",
+  "resolution": {
+    "entry": "签名 feed 表单（md5 排序字段 + web 常量）→ 房间命令 371（data 是 JSON）→ video 里摊平线路",
+    "fields": ["data.feed.items[].room_id", "data.feed.items[].live_status", "data.371.status", "data.371.host.nick_name", "data.371.video.title", "data.371.video.live_flv_url", "data.371.video.live_hls_url"],
+    "join_rule": "status 0 在播、2/20 关播、3 已结束、-1/1 预告，其它一律 unknown；is_forbidden_url / ban_status > 0 时即便 status=0 也按证据不足处理。线路先 FLV 后 HLS，*_origin 是源站（flv-live.bdstatic.com 证书主机名不匹配，拉流会 TLS 失败，交给多线路游标跳过）",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "feed_items": 20,
+    "play_lines": 4,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

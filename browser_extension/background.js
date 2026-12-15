@@ -1,4 +1,4 @@
-/* MediaCrawler 取流：抓页面媒体，投递给本机下载通道。
+/* MediaCrawler Workbench 取流：抓页面媒体，投递给本机下载通道。
  *
  * 只做三件事：
  *   1. 用 webRequest 记录每个标签页里出现的媒体文件（URL / 大小 / MIME / 文件名）
@@ -275,11 +275,7 @@ async function collectCookies(urls) {
   return [...seen.values()];
 }
 
-async function submit(tabId, urls) {
-  const items = await collectItems(tabId);
-  const picked = items.filter((item) => urls.includes(item.url));
-  if (!picked.length) return { ok: false, error: "没有选中可下载的媒体" };
-
+async function postExtension(path, payload, fallbackError) {
   const base = await probeBase(false);
   if (!base) {
     return {
@@ -287,6 +283,31 @@ async function submit(tabId, urls) {
       error: "没找到本机MediaCrawler Workbench服务（8080/8091/8081/18080 均无响应）",
     };
   }
+  try {
+    const response = await fetch(`${base}/api/extension/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message =
+        (data && data.detail && data.detail.message) ||
+        `${fallbackError}（HTTP ${response.status}）`;
+      return { ok: false, error: message };
+    }
+    return { ok: true, data, base };
+  } catch (error) {
+    apiBase = "";
+    await chrome.storage.local.remove("apiBase");
+    return { ok: false, error: `连不上本机服务：${error}` };
+  }
+}
+
+async function submit(tabId, urls) {
+  const items = await collectItems(tabId);
+  const picked = items.filter((item) => urls.includes(item.url));
+  if (!picked.length) return { ok: false, error: "没有选中可下载的媒体" };
 
   let tab = null;
   try {
@@ -311,43 +332,47 @@ async function submit(tabId, urls) {
     cookies: await collectCookies(cookieUrls),
   };
 
+  const result = await postExtension("submit", body, "提交失败");
+  if (!result.ok) return result;
+  return { ok: true, jobs: result.data.jobs || [], base: result.base };
+}
+
+async function parsePage(tabId) {
+  let tab = null;
   try {
-    const response = await fetch(`${base}/api/extension/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const message =
-        (data && data.detail && data.detail.message) || `提交失败（HTTP ${response.status}）`;
-      return { ok: false, error: message };
-    }
-    return { ok: true, jobs: data.jobs || [], base };
-  } catch (error) {
-    apiBase = "";
-    await chrome.storage.local.remove("apiBase");
-    return { ok: false, error: `连不上本机服务：${error}` };
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    tab = null;
   }
+  const pageUrl = (tab && tab.url) || "";
+  if (!/^https?:/i.test(pageUrl)) {
+    return { ok: false, error: "当前标签页不是可解析的网页链接" };
+  }
+  const result = await postExtension(
+    "parse",
+    { page_url: pageUrl, title: (tab && tab.title) || "" },
+    "解析失败"
+  );
+  if (!result.ok) return result;
+  return { ok: true, parsed: result.data, base: result.base };
+}
+
+async function startParsed(parseId, optionId) {
+  if (!parseId || !optionId) {
+    return { ok: false, error: "缺少解析任务或清晰度选项" };
+  }
+  const result = await postExtension(
+    "start",
+    { parse_id: parseId, option_id: optionId },
+    "启动下载失败"
+  );
+  if (!result.ok) return result;
+  return { ok: true, jobs: result.data.jobs || [], base: result.base };
 }
 
 async function openFolder() {
-  const base = await probeBase(false);
-  if (!base) return { ok: false, error: "没找到本机MediaCrawler Workbench服务" };
-  try {
-    const response = await fetch(`${base}/api/extension/open-folder`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { ok: false, error: (data.detail && data.detail.message) || "打开失败" };
-    }
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: `连不上本机服务：${error}` };
-  }
+  const result = await postExtension("open-folder", {}, "打开失败");
+  return result.ok ? { ok: true } : result;
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -359,6 +384,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (type === "submit") {
       return submit(message.tabId, Array.isArray(message.urls) ? message.urls : []);
+    }
+    if (type === "parse-page") {
+      return parsePage(message.tabId);
+    }
+    if (type === "start-parsed") {
+      return startParsed(message.parseId, message.optionId);
     }
     if (type === "open-folder") return openFolder();
     return { ok: false, error: "未知操作" };

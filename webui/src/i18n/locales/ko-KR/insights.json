@@ -3,6 +3,7 @@
     "title": "성과 진단",
     "description": "계정과 작품의 성과·잔존·병목 진단 · 플랫폼마다 확보 가능한 데이터만 표시",
     "lastSync": "마지막 동기화",
+    "dataUntil": "데이터 기준일",
     "rangeDays": "{{count}}일",
     "sync": "데이터 동기화",
     "syncing": "동기화 중…",

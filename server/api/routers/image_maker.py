@@ -17,15 +17,19 @@ from fastapi.responses import FileResponse
 
 from ..schemas.image_maker import (
     ImageMakerAnalyzeResponse,
+    ImageMakerFromSourceRequest,
     ImageMakerInpaintRequest,
     ImageMakerInpaintResponse,
     ImageMakerItem,
     ImageMakerItemsResponse,
     ImageMakerItemUpdate,
+    ImageMakerMattingRequest,
     ImageMakerRotateRequest,
+    ImageMakerSaveOutputResponse,
     ImageMakerStatus,
 )
-from ..services import image_inpaint, image_maker, image_maker_store
+from ..services import image_inpaint, image_maker, image_maker_store, image_matting
+from ..services.watermark import WatermarkError, watermark_manager
 
 router = APIRouter(prefix="/image-maker", tags=["image-maker"])
 
@@ -43,7 +47,8 @@ def _http_error(exc: image_maker.ImageMakerError) -> HTTPException:
 async def get_status():
     ocr = await asyncio.to_thread(image_maker.status)
     paint = await asyncio.to_thread(image_inpaint.status)
-    return {**ocr, "inpaint": paint}
+    matting = await asyncio.to_thread(image_matting.status)
+    return {**ocr, "inpaint": paint, "matting": matting}
 
 
 @router.post("/models/download", response_model=ImageMakerStatus)
@@ -60,6 +65,18 @@ async def download_inpaint_models():
     """显式下载 LaMa 擦字权重（约 208MB），同样后台下载、轮询 status。"""
     try:
         return await asyncio.to_thread(image_inpaint.start_download)
+    except image_maker.ImageMakerError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/matting/models/download", response_model=ImageMakerStatus)
+async def download_matting_models(model: str = "birefnet"):
+    """显式下载 AI 抠图权重（birefnet 约 224MB / ppmattingv2 约 35MB），后台下载、轮询 status。"""
+    try:
+        matting = await asyncio.to_thread(image_matting.start_download, None, model)
+        ocr = await asyncio.to_thread(image_maker.status)
+        paint = await asyncio.to_thread(image_inpaint.status)
+        return {**ocr, "inpaint": paint, "matting": matting}
     except image_maker.ImageMakerError as exc:
         raise _http_error(exc) from exc
 
@@ -134,6 +151,56 @@ async def create_item(request: Request, name: str = ""):
         raise _http_error(exc) from exc
 
 
+@router.post("/items/from-source", response_model=ImageMakerItem)
+async def create_item_from_source(payload: ImageMakerFromSourceRequest):
+    """直接从素材库或下载任务里的图片创建工作项，无需浏览器二次下载上传。"""
+    try:
+        media = watermark_manager._media(payload.source_kind, payload.source_ref)
+    except WatermarkError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"message": exc.message, "detail": exc.detail},
+        ) from exc
+    if media.media_kind != "image":
+        raise HTTPException(
+            status_code=400, detail={"message": "只支持从图片创建工作项", "detail": ""}
+        )
+    data = await asyncio.to_thread(media.path.read_bytes)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={"message": "图片太大", "detail": "请上传 24MB 以内的图片"},
+        )
+    try:
+        return await asyncio.to_thread(image_maker_store.create_item, data, media.title)
+    except image_maker.ImageMakerError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/items/{item_id}/save-output", response_model=ImageMakerSaveOutputResponse)
+async def save_item_output(
+    item_id: str,
+    request: Request,
+    format: str = "png",
+    name: str = "",
+):
+    """将编辑后的成品图存入下载目录并登记到下载库。"""
+    body = await request.body()
+    if not body:
+        raise HTTPException(status_code=400, detail={"message": "文件为空", "detail": ""})
+    if len(body) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={"message": "图片太大", "detail": "成品体积超过 24MB 上限"},
+        )
+    try:
+        return await asyncio.to_thread(
+            image_maker_store.save_output, item_id, body, format, name
+        )
+    except image_maker.ImageMakerError as exc:
+        raise _http_error(exc) from exc
+
+
 @router.get("/items/{item_id}")
 async def get_item(item_id: str):
     try:
@@ -166,9 +233,41 @@ async def prepare_item(item_id: str, force: bool = False):
 
 @router.post("/items/{item_id}/erase", response_model=ImageMakerItem)
 async def erase_item(item_id: str):
-    """按标记为替换的文字行重算底图；首次要建 LaMa 会话，前端要放宽超时。"""
+    """按标记为替换的行重算底图；首次要建 LaMa 会话，前端要放宽超时。"""
     try:
         return await asyncio.to_thread(image_maker_store.erase_item, item_id)
+    except image_maker.ImageMakerError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/items/{item_id}/brush-erase", response_model=ImageMakerItem)
+async def brush_erase_item(item_id: str, request: Request):
+    """按涂抹灰度掩码擦除底图上的水印/Logo/杂物。"""
+    mask_bytes = await request.body()
+    if not mask_bytes:
+        raise HTTPException(status_code=400, detail={"message": "涂抹掩码为空", "detail": ""})
+    if len(mask_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail={"message": "掩码文件太大", "detail": ""})
+    try:
+        return await asyncio.to_thread(image_maker_store.brush_erase_item, item_id, mask_bytes)
+    except image_maker.ImageMakerError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/items/{item_id}/matting", response_model=ImageMakerItem)
+async def matte_item(item_id: str, payload: ImageMakerMattingRequest):
+    """对工作项执行 AI 抠图（BiRefNet_lite / PP-MattingV2），支持 ROI 与边缘精修。"""
+    try:
+        return await asyncio.to_thread(
+            image_maker_store.matte_item,
+            item_id,
+            model=payload.model,
+            roi=payload.roi,
+            decontaminate=payload.decontaminate,
+            feather=payload.feather,
+            erode=payload.erode,
+            force=payload.force,
+        )
     except image_maker.ImageMakerError as exc:
         raise _http_error(exc) from exc
 

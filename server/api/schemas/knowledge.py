@@ -54,3 +54,14 @@ class PoolPatchRequest(BaseModel):
     hook: Optional[str] = None
     score: Optional[int] = None
     status: Optional[PoolStatus] = None
+
+
+class ScriptGenerateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    hook: str = ""
+    steps: List[str] = Field(default_factory=list)
+    duration_sec: int = Field(default=60, ge=15, le=300)
+
+
+class ScriptGenerateResponse(BaseModel):
+    script: str

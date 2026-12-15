@@ -258,17 +258,61 @@ class CloudDriveProvider:
 
     # ------------------------------------------------------------------ 解析
 
+    async def resolve_children(
+        self,
+        pwd_id: str,
+        stoken: str,
+        pdir_fid: str,
+        cookies: str,
+    ) -> List[PanFile]:
+        """按需懒加载单个子目录的直接子项；遇到子目录标记 ``children_loaded=False``。"""
+        items, _ = await self.list_dir(pwd_id, stoken, pdir_fid, cookies)
+        out: List[PanFile] = []
+        for item in items:
+            node = _to_file(item)
+            if node is None:
+                continue
+            if node.is_dir:
+                node.children_loaded = False
+            out.append(node)
+        return out
+
     async def resolve(
         self,
         pwd_id: str,
         passcode: str,
         cookies: str,
+        *,
+        lazy: bool = False,
     ) -> PanShare:
         stoken = await self.token(pwd_id, passcode, cookies)
         title = ""
         truncated = False
         total = 0
         roots: List[PanFile] = []
+        if lazy:
+            items, page_title = await self.list_dir(pwd_id, stoken, "0", cookies)
+            if page_title:
+                title = page_title
+            for item in items:
+                node = _to_file(item)
+                if node is None:
+                    continue
+                if node.is_dir:
+                    node.children_loaded = False
+                roots.append(node)
+            if not roots:
+                raise PanError("分享里没有可下载的文件（可能是空文件夹）", "share_empty")
+            return PanShare(
+                provider=self.key,
+                provider_name=self.name,
+                pwd_id=pwd_id,
+                title=title or f"分享 {pwd_id}",
+                stoken=stoken,
+                files=roots,
+                truncated=False,
+                passcode=passcode or "",
+            )
         # 广度优先逐层展开：目录的 children 挂到父节点上，根目录单独放在 files
         pending: List[Tuple[str, int, List[PanFile]]] = [("0", 0, roots)]
         while pending:
@@ -306,6 +350,63 @@ class CloudDriveProvider:
             passcode=passcode or "",
         )
         return share
+
+    async def list_my_dir(self, pdir_fid: str, cookies: str) -> List[PanFile]:
+        """列出用户自己网盘账号下的目录（需要登录 Cookie）。"""
+        if not cookies:
+            raise PanError(f"浏览我的网盘需要先登录{self.name}", "login_required", status_code=401)
+        data = await self._call(
+            "GET",
+            "/1/clouddrive/file/sort",
+            pwd_id="",
+            cookies=cookies,
+            params={
+                "pdir_fid": "0" if str(pdir_fid or "0") in ("", "0") else str(pdir_fid),
+                "_page": 1,
+                "_size": 100,
+                "_fetch_total": 1,
+                "_sort": "file_type:asc,updated_at:desc",
+            },
+        )
+        out: List[PanFile] = []
+        for item in data.get("list") or []:
+            if not isinstance(item, dict):
+                continue
+            node = _to_file(item)
+            if node is not None:
+                if node.is_dir:
+                    node.children_loaded = False
+                out.append(node)
+        return out
+
+    async def save_files(
+        self,
+        *,
+        pwd_id: str,
+        stoken: str,
+        fids: List[str],
+        target_dir_fid: str,
+        cookies: str,
+    ) -> int:
+        """把分享里的文件一键转存到我的网盘指定目录。"""
+        if not cookies:
+            raise PanError(f"转存到我的网盘需要先登录{self.name}", "login_required", status_code=401)
+        await self._call(
+            "POST",
+            "/1/clouddrive/share/sharepage/save",
+            pwd_id=pwd_id,
+            cookies=cookies,
+            payload={
+                "fid_list": list(fids),
+                "fid_token_list": [],
+                "to_pdir_fid": "0" if str(target_dir_fid or "0") in ("", "0") else str(target_dir_fid),
+                "pwd_id": pwd_id,
+                "stoken": stoken,
+                "pdir_fid": "0",
+                "scene": "link",
+            },
+        )
+        return len(fids)
 
 
 def _to_file(item: Dict[str, Any]) -> Optional[PanFile]:

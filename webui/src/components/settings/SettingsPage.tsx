@@ -12,6 +12,7 @@ import {
 import { useAppVersion } from '@/hooks/useAppVersion'
 import { companionApi, musicApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { Stepper } from '@/components/ui/stepper'
 import { cn } from '@/lib/utils'
 import type { ModelsConfigResponse } from '@/lib/api'
 import type { DownloadSettings, DownloadSettingsResponse } from '@/types/download'
@@ -59,47 +60,6 @@ function toDraft(value: DownloadSettingsResponse): DownloadSettings {
 
 function isSameDraft(a: DownloadSettings, b: DownloadSettings): boolean {
   return SETTING_KEYS.every((key) => a[key] === b[key])
-}
-
-interface StepperProps {
-  value: number
-  min: number
-  max: number
-  step?: number
-  onChange: (value: number) => void
-  label: string
-}
-
-function Stepper({ value, min, max, step = 1, onChange, label }: StepperProps) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className="inline-flex h-8 items-center overflow-hidden rounded-md border border-line bg-app-surface"
-    >
-      <button
-        type="button"
-        onClick={() => onChange(Math.max(min, value - step))}
-        disabled={value <= min}
-        aria-label="−"
-        className="h-full w-8 text-[15px] leading-none text-ink-muted transition-colors hover:bg-app-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
-      >
-        −
-      </button>
-      <span className="num h-full min-w-[52px] border-x border-line px-2 text-center font-mono text-[13px] font-semibold leading-8 tabular-nums text-ink">
-        {value}
-      </span>
-      <button
-        type="button"
-        onClick={() => onChange(Math.min(max, value + step))}
-        disabled={value >= max}
-        aria-label="+"
-        className="h-full w-8 text-[15px] leading-none text-ink-muted transition-colors hover:bg-app-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
-      >
-        +
-      </button>
-    </div>
-  )
 }
 
 interface PreviewProps {
@@ -652,6 +612,70 @@ export function SettingsPage({ onGoQueue }: SettingsPageProps) {
                   <p className="mt-1 text-[11px] leading-5 text-bad">
                     {t('musicEmbed.saveError', { message: embedError })}
                   </p>
+                )}
+                {!embedUnavailable && musicSettingsQuery.data && (
+                  <div className="mt-4 grid grid-cols-1 gap-3 border-t border-line pt-3 sm:grid-cols-3">
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11.5px] font-medium text-ink">并发下载数</span>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => {
+                              void musicApi
+                                .saveSettings({ max_concurrency: n })
+                                .then((res) => queryClient.setQueryData(['musicSettings'], res.data))
+                            }}
+                            className={
+                              (musicSettingsQuery.data?.max_concurrency ?? 3) === n
+                                ? 'rounded border border-ink bg-ink px-2 py-0.5 text-[11px] text-app-surface'
+                                : 'rounded border border-line bg-app-surface-2 px-2 py-0.5 text-[11px] text-ink-muted hover:text-ink'
+                            }
+                          >
+                            {n} 路
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11.5px] font-medium text-ink">高音质失败自动降级</span>
+                      <Switch
+                        checked={musicSettingsQuery.data?.auto_fallback_quality ?? true}
+                        onCheckedChange={(next) => {
+                          void musicApi
+                            .saveSettings({ auto_fallback_quality: next })
+                            .then((res) => queryClient.setQueryData(['musicSettings'], res.data))
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11.5px] font-medium text-ink">目录命名模板</span>
+                      <div className="flex items-center gap-1">
+                        {[
+                          { id: 'artist_dir', label: '歌手/歌名' },
+                          { id: 'flat_dash', label: '歌手 - 歌名' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              void musicApi
+                                .saveSettings({ filename_template: opt.id })
+                                .then((res) => queryClient.setQueryData(['musicSettings'], res.data))
+                            }}
+                            className={
+                              (musicSettingsQuery.data?.filename_template ?? 'artist_dir') === opt.id
+                                ? 'rounded border border-ink bg-ink px-2 py-0.5 text-[11px] text-app-surface'
+                                : 'rounded border border-line bg-app-surface-2 px-2 py-0.5 text-[11px] text-ink-muted hover:text-ink'
+                            }
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                 )}
               </div>
             </section>

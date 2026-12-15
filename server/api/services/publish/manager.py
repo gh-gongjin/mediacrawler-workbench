@@ -51,6 +51,23 @@ def _now() -> str:
     return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _parse_scheduled_at(raw: str) -> Optional[datetime]:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    normalized = text.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        raise PublishError("定时发布时间格式无效", "请选择有效的日期和时间。") from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.now().astimezone().tzinfo)
+    now = datetime.now().astimezone()
+    if dt.timestamp() <= now.timestamp() - 30:
+        raise PublishError("定时发布时间已过期", "请选择晚于当前时间的发布时间。")
+    return dt.astimezone()
+
+
 def _store_path() -> Path:
     # 运行时取，不缓存：用户在设置里换数据目录时任务记录要跟着搬家。
     return Path(paths.RUNTIME_DIR) / STORE_NAME
@@ -73,6 +90,7 @@ class PublishManager:
         self._autostart = autostart
         self._lock = threading.RLock()
         self._tasks: Dict[str, Dict[str, Any]] = {}
+        self._timers: Dict[str, threading.Timer] = {}
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="publish"
         )
@@ -95,9 +113,16 @@ class PublishManager:
         items = payload.get("tasks", []) if isinstance(payload, dict) else payload
         if not isinstance(items, list):
             return
+        rearm: List[tuple[str, float]] = []
+        now_ts = datetime.now().astimezone().timestamp()
         with self._lock:
             for item in items:
                 if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                scheduled_ts = float(item.get("scheduled_ts") or 0.0)
+                if item.get("status") == "queued" and scheduled_ts > now_ts:
+                    self._tasks[str(item["id"])] = item
+                    rearm.append((str(item["id"]), max(0.1, scheduled_ts - now_ts)))
                     continue
                 if item.get("status") in ACTIVE:
                     item["status"] = "failed"
@@ -105,6 +130,9 @@ class PublishManager:
                     item["finished_at"] = _now()
                 self._tasks[str(item["id"])] = item
         self._persist()
+        if self._autostart:
+            for task_id, delay in rearm:
+                self._schedule_timer(task_id, delay)
 
     def _persist(self) -> None:
         path = self.path
@@ -223,6 +251,17 @@ class PublishManager:
                 )
             selected.append((platform_code, chosen, platform, channel, visibility))
 
+        scheduled_dt = _parse_scheduled_at(str(payload.get("scheduled_at") or ""))
+        scheduled_display = (
+            scheduled_dt.strftime("%Y-%m-%d %H:%M:%S") if scheduled_dt else ""
+        )
+        scheduled_ts = scheduled_dt.timestamp() if scheduled_dt else 0.0
+        delay_seconds = (
+            max(0.0, scheduled_ts - datetime.now().astimezone().timestamp())
+            if scheduled_dt
+            else 0.0
+        )
+
         file_hash = _file_hash(path)
         common = {
             "work_id": work_id,
@@ -273,12 +312,14 @@ class PublishManager:
                     "warnings": [],
                     "verified": False,
                     "status": "queued",
-                    "stage": "排队中",
+                    "stage": f"定时 {scheduled_display}" if scheduled_display else "排队中",
                     "progress": 0.0,
                     "error": "",
                     "retry_count": 0,
                     "created_at": _now(),
                     "finished_at": "",
+                    "scheduled_at": scheduled_display,
+                    "scheduled_ts": scheduled_ts,
                     "upload_session_uri": "",
                     **common,
                 }
@@ -288,12 +329,36 @@ class PublishManager:
 
         if created and self._autostart:
             for task_id in created:
-                self._executor.submit(self.run_sync, task_id)
+                if delay_seconds > 0:
+                    self._schedule_timer(task_id, delay_seconds)
+                else:
+                    self._executor.submit(self.run_sync, task_id)
         return {
             "task_ids": created,
             "tasks": [self._public(self._tasks[item]) for item in created],
             "duplicates": duplicates,
         }
+
+    def _schedule_timer(self, task_id: str, delay: float) -> None:
+        with self._lock:
+            old = self._timers.pop(task_id, None)
+            if old is not None:
+                old.cancel()
+            timer = threading.Timer(delay, self._on_timer_fire, args=(task_id,))
+            timer.daemon = True
+            self._timers[task_id] = timer
+            timer.start()
+
+    def _on_timer_fire(self, task_id: str) -> None:
+        with self._lock:
+            self._timers.pop(task_id, None)
+            task = self._tasks.get(task_id)
+            if task is None or task.get("status") != "queued":
+                return
+            task["stage"] = "排队中"
+            self._persist()
+        if self._autostart:
+            self._executor.submit(self.run_sync, task_id)
 
     # ------------------------------------------------------------------ 执行
 
@@ -456,7 +521,14 @@ class PublishManager:
 
     def _public(self, task: Dict[str, Any]) -> Dict[str, Any]:
         # 不下发本机绝对路径与凭据相关字段，前端只拿展示需要的。
-        hidden = {"file_path", "file_hash", "idempotency_key", "subtitle_paths", "account_id"}
+        hidden = {
+            "file_path",
+            "file_hash",
+            "idempotency_key",
+            "subtitle_paths",
+            "account_id",
+            "scheduled_ts",
+        }
         view = {key: value for key, value in task.items() if key not in hidden}
         # 草稿没有 BV 链接，历史任务里也只存了空串；「查看」统一落到平台草稿箱，
         # 否则用户点不到、以为没上传成功（2026-11-23 B 站实测反馈）。
@@ -514,6 +586,8 @@ class PublishManager:
                 warnings=[],
                 retry_count=int(task.get("retry_count") or 0) + 1,
                 finished_at="",
+                scheduled_at="",
+                scheduled_ts=0.0,
             )
             self._persist()
         if self._autostart:
@@ -529,6 +603,9 @@ class PublishManager:
                 raise PublishError(
                     "只能取消排队中的任务", "上传已经开始，请在完成后到平台侧处理。"
                 )
+            timer = self._timers.pop(task_id, None)
+            if timer is not None:
+                timer.cancel()
             task.update(status="canceled", stage="已取消", error="", finished_at=_now())
             self._persist()
         return self.get(task_id)

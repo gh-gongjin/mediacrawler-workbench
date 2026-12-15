@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FolderOpen, Loader2, Play, RefreshCw, Trash2, Wand2 } from 'lucide-react'
+import { FolderOpen, History, Loader2, Play, RefreshCw, Search, Trash2, Wand2, Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -16,13 +16,17 @@ import { Switch } from '@/components/ui/switch'
 import { highlightsApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { cn } from '@/lib/utils'
+import { useComposeHandoffStore } from '@/store/composeHandoffStore'
+import { useHighlightsHandoffStore } from '@/store/highlightsHandoffStore'
 import { usePublishStore } from '@/store/publishStore'
 import type {
   HighlightAutoFile,
   HighlightAutoJob,
   HighlightOutput,
   HighlightPlatform,
+  HighlightPreset,
   HighlightSourceItem,
+  HighlightSubStyle,
 } from '@/types/highlights'
 import { AutoJobCard, type ApplyPick } from './AutoJobCard'
 import {
@@ -42,9 +46,10 @@ const SOURCE_PAGE_SIZE = 60
 interface Props {
   onGoLibrary?: () => void
   onGoPublish?: () => void
+  onGoCompose?: () => void
 }
 
-export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
+export function HighlightsPage({ onGoLibrary, onGoPublish, onGoCompose }: Props) {
   const { t } = useTranslation('highlights')
   const queryClient = useQueryClient()
 
@@ -52,13 +57,22 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
   const [only, setOnly] = useState<SourceFilter>('all')
   const [view, setView] = useState<SourceView>('flat')
   const [activeId, setActiveId] = useState('')
+  const [batchMode, setBatchMode] = useState(false)
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
   const [codes, setCodes] = useState<string[]>(['douyin'])
   const [per, setPer] = useState(3)
   const [limit, setLimit] = useState(60)
+  const [kind, setKind] = useState<'clips' | 'comp'>('clips')
+  const [hookFirst, setHookFirst] = useState(false)
+  const [preset, setPreset] = useState<HighlightPreset>('general')
   const [subs, setSubs] = useState(true)
+  const [subStyle, setSubStyle] = useState<HighlightSubStyle>('classic')
   const [bundle, setBundle] = useState(true)
   const [mix, setMix] = useState<'skip' | 'blur' | 'black'>('skip')
   const [legacyOpen, setLegacyOpen] = useState(false)
+  const [allRecordsOpen, setAllRecordsOpen] = useState(false)
+  const [recordSearch, setRecordSearch] = useState('')
+  const [recordStatusFilter, setRecordStatusFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all')
   const [legacyScope, setLegacyScope] = useState<'source' | 'all'>('source')
   const [legacyPreview, setLegacyPreview] = useState<{
     output: HighlightOutput
@@ -122,6 +136,17 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
   })
   const platforms: HighlightPlatform[] = platformsQuery.data ?? []
 
+  const pendingHandoffId = useHighlightsHandoffStore((s) => s.pendingMaterialId)
+  const consumeHandoff = useHighlightsHandoffStore((s) => s.consume)
+
+  useEffect(() => {
+    if (!pendingHandoffId) return
+    setOnly('all')
+    setView('flat')
+    setActiveId(pendingHandoffId)
+    consumeHandoff()
+  }, [pendingHandoffId, consumeHandoff])
+
   // 默认选一条：优先已分析，其次第一条有本地文件的视频
   useEffect(() => {
     if (activeId) return
@@ -133,7 +158,7 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
 
   const codeKey = codes.join(',')
   const previewQuery = useQuery({
-    queryKey: ['highlights', 'auto', 'preview', activeId, codeKey, per, limit],
+    queryKey: ['highlights', 'auto', 'preview', activeId, codeKey, per, limit, kind, hookFirst, preset],
     queryFn: async () =>
       (
         await highlightsApi.autoPreview({
@@ -141,6 +166,9 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
           platforms: codes,
           per,
           limit,
+          kind,
+          hook_first: hookFirst,
+          preset,
         })
       ).data,
     enabled: Boolean(activeId) && codes.length > 0,
@@ -206,21 +234,48 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
   }
 
   const startMutation = useMutation({
-    mutationFn: async () =>
-      (
-        await highlightsApi.startAuto({
-          material_id: activeId,
+    mutationFn: async () => {
+      if (batchMode && checkedIds.size > 0) {
+        const res = await highlightsApi.startAutoBatch({
+          material_ids: Array.from(checkedIds),
           platforms: codes,
           per,
           limit,
+          kind,
+          hook_first: hookFirst,
+          preset,
           subs,
+          sub_style: subStyle,
           bundle,
           mix,
         })
-      ).data,
-    onSuccess: (job) => {
-      statusRef.current[job.id] = job.status
-      toast.success(t('auto.started'))
+        return { batch: true as const, jobs: res.data.items }
+      }
+      const res = await highlightsApi.startAuto({
+        material_id: activeId,
+        platforms: codes,
+        per,
+        limit,
+        kind,
+        hook_first: hookFirst,
+        preset,
+        subs,
+        sub_style: subStyle,
+        bundle,
+        mix,
+      })
+      return { batch: false as const, job: res.data }
+    },
+    onSuccess: (result) => {
+      if (result.batch) {
+        for (const job of result.jobs) statusRef.current[job.id] = job.status
+        toast.success(t('auto.batchStarted', { count: result.jobs.length }))
+        setCheckedIds(new Set())
+        setBatchMode(false)
+      } else {
+        statusRef.current[result.job.id] = result.job.status
+        toast.success(t('auto.started'))
+      }
       refreshJobs()
     },
     onError: (error) =>
@@ -279,8 +334,32 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
   })
 
   const activeSource = sourceRows.find((item) => item.material_id === activeId)
+  const batchCount = batchMode ? checkedIds.size : 0
   const startDisabled =
-    !activeId || codes.length === 0 || Boolean(runningJob) || startMutation.isPending
+    (batchMode ? batchCount === 0 : !activeId) ||
+    codes.length === 0 ||
+    startMutation.isPending
+
+  const toggleChecked = (materialId: string) => {
+    setCheckedIds((previous) => {
+      const next = new Set(previous)
+      if (next.has(materialId)) next.delete(materialId)
+      else next.add(materialId)
+      return next
+    })
+  }
+
+  const toggleCheckedSeason = (ids: string[]) => {
+    setCheckedIds((previous) => {
+      const next = new Set(previous)
+      const allIn = ids.length > 0 && ids.every((id) => next.has(id))
+      for (const id of ids) {
+        if (allIn) next.delete(id)
+        else next.add(id)
+      }
+      return next
+    })
+  }
 
   const toggleCode = (code: string) => {
     setCodes((previous) =>
@@ -291,6 +370,32 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
             .map((item) => item.code),
     )
   }
+
+  const sourceJobs = useMemo(
+    () => (activeId ? jobs.filter((job) => job.material_id === activeId) : []),
+    [jobs, activeId],
+  )
+  const runningCount = useMemo(
+    () => jobs.filter((job) => job.status === 'queued' || job.status === 'processing').length,
+    [jobs],
+  )
+  const filteredAllJobs = useMemo(() => {
+    const q = recordSearch.trim().toLowerCase()
+    return jobs.filter((job) => {
+      if (recordStatusFilter === 'active' && job.status !== 'queued' && job.status !== 'processing') {
+        return false
+      }
+      if (recordStatusFilter === 'completed' && job.status !== 'completed') return false
+      if (recordStatusFilter === 'failed' && job.status !== 'failed' && job.status !== 'canceled') {
+        return false
+      }
+      if (q) {
+        const hay = `${job.title || ''} ${job.material_id}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [jobs, recordSearch, recordStatusFilter])
 
   // 一键出片产生的成品在记录里已经能看到，历史成品区只留候选片段那一版出的
   const autoOutputIds = useMemo(() => {
@@ -327,6 +432,12 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
     onGoPublish?.()
   }
 
+  const handleSendToCompose = (clips: { materialId: string; start: number; end: number }[]) => {
+    if (!clips.length) return
+    useComposeHandoffStore.getState().handoff(clips)
+    onGoCompose?.()
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col px-5 py-5 lg:px-7 lg:py-6">
       <header className="flex flex-none flex-wrap items-start justify-between gap-3">
@@ -335,6 +446,26 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
           <p className="mt-1 text-[12px] text-ink-muted">{t('auto.subtitle')}</p>
         </div>
         <div className="flex flex-none items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => setAllRecordsOpen(true)}
+          >
+            <History className="h-3.5 w-3.5" />
+            {t('auto.allRecords')}
+            {jobs.length > 0 && (
+              <span className="rounded bg-app-surface-2 px-1 font-mono text-[10.5px] text-ink-muted">
+                {jobs.length}
+              </span>
+            )}
+            {runningCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-info/10 px-1.5 py-[1px] text-[10px] text-info">
+                <i className="h-1.5 w-1.5 animate-pulse rounded-full bg-info" />
+                {t('auto.allRecordsActive', { count: runningCount })}
+              </span>
+            )}
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -376,8 +507,11 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
             }
           }}
           activeId={activeId}
-          checked={new Set()}
-          multiEnabled={false}
+          checked={checkedIds}
+          multiEnabled={batchMode}
+          allowUnanalyzedCheck
+          onToggleMulti={() => setBatchMode((value) => !value)}
+          onCheckSeason={toggleCheckedSeason}
           search={search}
           only={only}
           analyzedCount={sourcesMeta?.analyzed_count ?? 0}
@@ -385,7 +519,7 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
           onSearch={setSearch}
           onOnly={setOnly}
           onSelect={setActiveId}
-          onCheck={() => undefined}
+          onCheck={toggleChecked}
           onGoLibrary={onGoLibrary}
           onPreview={setSourcePreview}
           view={view}
@@ -464,6 +598,38 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
 
               <div className="flex flex-wrap items-end gap-3">
                 <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] text-ink-faint">{t('settings.kind')}</span>
+                  <Select
+                    value={kind}
+                    onValueChange={(value) => setKind(value as 'clips' | 'comp')}
+                  >
+                    <SelectTrigger className="h-7 w-[92px] text-[11.5px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="clips">{t('settings.clips')}</SelectItem>
+                      <SelectItem value="comp">{t('settings.comp')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] text-ink-faint">{t('auto.preset')}</span>
+                  <Select
+                    value={preset}
+                    onValueChange={(value) => setPreset(value as HighlightPreset)}
+                  >
+                    <SelectTrigger className="h-7 w-[104px] text-[11.5px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="general">{t('auto.presetGeneral')}</SelectItem>
+                      <SelectItem value="talk">{t('auto.presetTalk')}</SelectItem>
+                      <SelectItem value="drama">{t('auto.presetDrama')}</SelectItem>
+                      <SelectItem value="action">{t('auto.presetAction')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+                <label className="flex flex-col gap-1">
                   <span className="text-[10.5px] text-ink-faint">{t('auto.per')}</span>
                   <Select value={String(per)} onValueChange={(value) => setPer(Number(value))}>
                     <SelectTrigger className="h-7 w-[74px] text-[11.5px]">
@@ -514,10 +680,39 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
                     </SelectContent>
                   </Select>
                 </label>
+                {kind === 'comp' && (
+                  <label className="flex items-center gap-1.5 pb-0.5 text-[11.5px] text-ink-secondary">
+                    <Switch
+                      checked={hookFirst}
+                      onCheckedChange={setHookFirst}
+                      aria-label={t('settings.hookFirst')}
+                    />
+                    {t('settings.hookFirst')}
+                  </label>
+                )}
                 <label className="flex items-center gap-1.5 pb-0.5 text-[11.5px] text-ink-secondary">
                   <Switch checked={subs} onCheckedChange={setSubs} aria-label={t('auto.subs')} />
                   {t('auto.subs')}
                 </label>
+                {subs && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[10.5px] text-ink-faint">{t('auto.subStyle')}</span>
+                    <Select
+                      value={subStyle}
+                      onValueChange={(value) => setSubStyle(value as HighlightSubStyle)}
+                    >
+                      <SelectTrigger className="h-7 w-[112px] text-[11.5px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="classic">{t('auto.subStyleClassic')}</SelectItem>
+                        <SelectItem value="bold_yellow">{t('auto.subStyleBoldYellow')}</SelectItem>
+                        <SelectItem value="boxed">{t('auto.subStyleBoxed')}</SelectItem>
+                        <SelectItem value="safe_top">{t('auto.subStyleSafeTop')}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </label>
+                )}
                 <label className="flex items-center gap-1.5 pb-0.5 text-[11.5px] text-ink-secondary">
                   <Switch checked={bundle} onCheckedChange={setBundle} aria-label={t('auto.bundleTitle')} />
                   {t('auto.bundleTitle')}
@@ -534,7 +729,11 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
                     ) : (
                       <Wand2 className="h-3.5 w-3.5" />
                     )}
-                    {runningJob ? t('auto.running') : t('auto.start')}
+                    {batchMode
+                      ? t('auto.startBatch', { count: batchCount })
+                      : runningJob
+                        ? t('auto.enqueue')
+                        : t('auto.start')}
                   </Button>
                 </div>
               </div>
@@ -579,7 +778,7 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
             <div className="flex items-baseline justify-between px-0.5">
               <h2 className="text-[13px] font-semibold text-ink">{t('auto.records')}</h2>
               <span className="text-[10.5px] text-ink-faint">
-                {jobs.length ? t('auto.recordCount', { count: jobs.length }) : ''}
+                {sourceJobs.length ? t('auto.recordCount', { count: sourceJobs.length }) : ''}
               </span>
             </div>
             {jobsQuery.isLoading ? (
@@ -587,12 +786,16 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {t('auto.loading')}
               </div>
-            ) : jobs.length === 0 ? (
+            ) : !activeId ? (
               <div className="rounded-xl border border-dashed border-line bg-app-surface px-4 py-8 text-center text-[11.5px] text-ink-muted">
                 {t('auto.recordsEmpty')}
               </div>
+            ) : sourceJobs.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line bg-app-surface px-4 py-6 text-center text-[11.5px] text-ink-muted">
+                {t('auto.recordsEmptyForSource')}
+              </div>
             ) : (
-              jobs.map((job, index) => (
+              sourceJobs.map((job, index) => (
                 <AutoJobCard
                   key={job.id}
                   job={job}
@@ -610,6 +813,7 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
                     applyMutation.mutate({ jobId, picks, platforms: targets })
                   }
                   onPublish={handlePublish}
+                  onSendToCompose={onGoCompose ? handleSendToCompose : undefined}
                 />
               ))
             )}
@@ -767,6 +971,182 @@ export function HighlightsPage({ onGoLibrary, onGoPublish }: Props) {
               className="max-h-[70vh] w-full rounded-lg bg-black"
             />
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={allRecordsOpen} onOpenChange={setAllRecordsOpen}>
+        <DialogContent className="flex max-h-[82vh] max-w-[820px] flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between gap-2 text-[14px]">
+              <span>
+                {t('auto.allRecordsTitle')}
+                <span className="ml-2 text-[11.5px] font-normal text-ink-faint">
+                  {t('auto.recordCount', { count: jobs.length })}
+                </span>
+              </span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-ink-faint" />
+              <input
+                value={recordSearch}
+                onChange={(event) => setRecordSearch(event.target.value)}
+                placeholder={t('auto.allRecordsSearch')}
+                className="h-8 w-full rounded-lg border border-line bg-app-surface-2 pl-7 pr-2.5 text-[12px] text-ink outline-none focus:border-line-strong focus:bg-app-surface"
+              />
+            </div>
+            <div className="inline-flex rounded-lg border border-line bg-app-surface-2 p-0.5 text-[11px]">
+              {(
+                [
+                  { key: 'all', label: t('auto.allRecordsFilterAll') },
+                  { key: 'active', label: t('auto.allRecordsFilterActive') },
+                  { key: 'completed', label: t('auto.allRecordsFilterCompleted') },
+                  { key: 'failed', label: t('auto.allRecordsFilterFailed') },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={() => setRecordStatusFilter(chip.key)}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 transition-colors',
+                    recordStatusFilter === chip.key
+                      ? 'bg-app-surface font-medium text-ink shadow-card'
+                      : 'text-ink-muted hover:text-ink',
+                  )}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            {filteredAllJobs.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line py-10 text-center text-[11.5px] text-ink-muted">
+                {jobs.length === 0 ? t('auto.recordsEmpty') : t('auto.allRecordsEmptyFiltered')}
+              </div>
+            ) : (
+              filteredAllJobs.map((job) => {
+                const running = job.status === 'queued' || job.status === 'processing'
+                const platformNames = job.platforms
+                  .map((code) => platforms.find((item) => item.code === code)?.label ?? code)
+                  .join(' · ')
+                return (
+                  <div
+                    key={job.id}
+                    className="rounded-xl border border-line bg-app-surface-2 p-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={cn(
+                          'h-2 w-2 flex-none rounded-full',
+                          job.status === 'completed' && 'bg-good',
+                          running && 'animate-pulse bg-info',
+                          job.status === 'failed' && 'bg-bad',
+                          job.status === 'canceled' && 'bg-ink-faint',
+                        )}
+                      />
+                      <b className="min-w-0 flex-1 truncate text-[12.5px] text-ink">
+                        {job.title || job.material_id}
+                      </b>
+                      <span className="rounded bg-app-surface px-1.5 py-[1px] text-[10.5px] text-ink-secondary">
+                        {t(`auto.status.${job.status}`)}
+                      </span>
+                      <span className="text-[10.5px] text-ink-muted">
+                        {job.kind === 'comp' ? t('settings.comp') : t('settings.clips')} ·{' '}
+                        {platformNames}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-faint">
+                      <span>
+                        {t('auto.job.files', { count: job.files.length })}
+                        {job.size > 0 ? ` · ${fileSize(job.size)}` : ''}
+                      </span>
+                      {job.created_at && (
+                        <span>· {job.created_at.replace('T', ' ').slice(0, 16)}</span>
+                      )}
+                      <div className="ml-auto flex items-center gap-1.5">
+                        {running && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-[11px] text-ink-muted hover:text-bad"
+                            onClick={() => cancelMutation.mutate(job.id)}
+                          >
+                            {t('auto.cancel')}
+                          </Button>
+                        )}
+                        {(job.bundle_meta || job.bundle) && job.files.length > 0 && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            onClick={() => {
+                              const anchor = document.createElement('a')
+                              anchor.href = highlightsApi.autoBundleUrl(job.id)
+                              anchor.download = ''
+                              anchor.click()
+                            }}
+                          >
+                            <Download className="h-3 w-3" />
+                            {t('auto.job.bundle')}
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2.5 text-[11px]"
+                          onClick={() => {
+                            setActiveId(job.material_id)
+                            setAllRecordsOpen(false)
+                          }}
+                        >
+                          {t('auto.allRecordsLocate')}
+                        </Button>
+                        <button
+                          type="button"
+                          title={t('auto.job.delete')}
+                          aria-label={t('auto.job.delete')}
+                          disabled={
+                            deleteMutation.isPending && deleteMutation.variables === job.id
+                          }
+                          onClick={() => deleteMutation.mutate(job.id)}
+                          className="grid h-6 w-6 place-items-center rounded text-ink-faint hover:bg-app-surface hover:text-bad disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {running && (
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between text-[10.5px] text-ink-muted">
+                          <span>{job.stage}</span>
+                          <span className="font-mono">{job.progress}%</span>
+                        </div>
+                        <div className="h-1 overflow-hidden rounded-full bg-app-surface-3">
+                          <i
+                            className="block h-full rounded-full bg-ink transition-[width] duration-500"
+                            style={{ width: `${job.progress}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {job.status === 'failed' && job.error && (
+                      <p className="mt-1.5 rounded bg-bad-soft px-2 py-1 text-[11px] text-bad">
+                        {job.error}
+                      </p>
+                    )}
+                  </div>
+                )
+              })
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </div>

@@ -1,0 +1,164 @@
+{
+  "page": {
+    "title": "擷取資料",
+    "description": "依擷取批次檢視已擷取的筆記，留言會隨筆記一併顯示；原始檔案可預覽與下載。"
+  },
+  "runs": {
+    "title": "擷取批次",
+    "all": "全部批次",
+    "count": "共 {{value}} 個批次",
+    "untitled": "未記錄關鍵字",
+    "legacy": "依日期",
+    "notesCount": "{{value}} 則筆記",
+    "commentsCount": "{{value}} 則留言",
+    "filesHint": "原始檔案依日期儲存，可能包含多個批次。"
+  },
+  "summary": {
+    "notes": "筆記",
+    "comments": "留言",
+    "files": "資料檔案",
+    "latest": "最近更新",
+    "never": "暫無資料"
+  },
+  "tab": {
+    "notes": "筆記",
+    "files": "檔案"
+  },
+  "filter": {
+    "allPlatforms": "全部平台",
+    "searchNotes": "搜尋標題、作者、關鍵字或 ID",
+    "sort": "排序",
+    "sortTime": "最新",
+    "sortLikes": "按讚最多",
+    "clear": "清除篩選"
+  },
+  "table": {
+    "note": "筆記",
+    "author": "作者",
+    "likes": "按讚",
+    "comments": "留言",
+    "collected": "收藏",
+    "shares": "分享",
+    "keyword": "關鍵字",
+    "time": "時間",
+    "platform": "平台",
+    "actions": "操作",
+    "view": "詳情",
+    "open": "開啟原文",
+    "file": "檔案",
+    "format": "格式",
+    "records": "記錄數",
+    "size": "大小",
+    "modified": "修改時間",
+    "delete": "刪除"
+  },
+  "favorite": {
+    "add": "收藏內容",
+    "remove": "取消收藏",
+    "added": "已收藏，可在收藏頁的「內容」中檢視",
+    "removed": "已取消收藏",
+    "failed": "收藏操作失敗，請稍後再試"
+  },
+  "pagination": {
+    "total": "共 {{count}} 筆",
+    "page": "第 {{page}} / {{pages}} 頁",
+    "prev": "上一頁",
+    "next": "下一頁"
+  },
+  "empty": {
+    "title": "尚未擷取任何資料",
+    "description": "啟動一次擷取後，筆記與留言會自動彙整到這裡。",
+    "go": "前往擷取",
+    "filtered": "沒有符合的記錄",
+    "filteredHint": "換個關鍵字或清除篩選試試。",
+    "kind": {
+      "notes": "暫無筆記記錄",
+      "files": "暫無資料檔案"
+    },
+    "kindHint": {
+      "notes": "目前範圍內尚未擷取到筆記。",
+      "files": "完成一次擷取後會在這裡產生資料檔案。"
+    }
+  },
+  "loading": "載入中…",
+  "error": {
+    "title": "資料載入失敗",
+    "retry": "重試"
+  },
+  "detail": {
+    "noteTitle": "筆記詳情",
+    "content": "內文",
+    "tags": "標籤",
+    "metrics": "互動數據",
+    "media": "媒體",
+    "video": "影片",
+    "videoDownload": "下載影片",
+    "comments": "留言",
+    "commentsCaptured": "已擷取 {{count}} 則",
+    "commentsError": "留言載入失敗",
+    "commentsEmpty": "這則筆記沒有擷取到留言",
+    "commentsEmptyHint": "擷取時開啟「擷取留言」，或調高每則筆記的留言上限。",
+    "source": "來源檔案",
+    "original": "開啟原連結",
+    "raw": "完整欄位",
+    "noContent": "（無內文）",
+    "subCount": "回覆",
+    "copyId": "複製 ID",
+    "id": "ID",
+    "showCreatorPosts": "檢視創作者作品",
+    "followCreator": "追蹤創作者",
+    "followed": "已追蹤",
+    "resolvingCreator": "正在讀取作者…",
+    "watermark": "加上浮水印",
+    "refreshCover": "重新擷取封面",
+    "refreshingCover": "正在重新擷取封面…",
+    "refreshCoverHint": "僅重新下載這部影片的封面，不重下整部影片",
+    "publish": "發布",
+    "dragWindow": "拖曳視窗",
+    "expand": "展開全文",
+    "collapse": "收起全文",
+    "openFolder": "開啟資料夾"
+  },
+  "delete": {
+    "title": "刪除筆記",
+    "description": "將從本機資料檔案中移除「{{title}}」，此操作無法復原。",
+    "noTitle": "（無標題）",
+    "loading": "正在統計刪除範圍…",
+    "notes": "筆記",
+    "noteCount": "{{value}} 則",
+    "copies": "含 {{value}} 份歷史副本，將一併刪除",
+    "comments": "留言",
+    "commentCount": "{{value}} 則",
+    "commentCopies": "含 {{value}} 筆歷史重複記錄",
+    "media": "媒體檔案",
+    "noMedia": "無",
+    "files": "涉及資料檔案",
+    "fileCount": "{{value}} 個",
+    "afterward": "刪除後會同步更新概覽、批次與檔案清單。",
+    "cancel": "取消",
+    "confirm": "刪除",
+    "deleting": "正在刪除…",
+    "error": "刪除失敗，請稍後再試。",
+    "previewError": "無法取得刪除範圍。",
+    "retry": "重試"
+  },
+  "batchDelete": {
+    "action": "刪除批次",
+    "title": "刪除批次",
+    "description": "將刪除「{{label}}」中的全部筆記，以及其留言與媒體檔案。此操作無法復原。",
+    "otherBatchComments": "含 {{value}} 則在其他批次擷取的留言",
+    "confirm": "刪除批次",
+    "error": "刪除批次失敗，請稍後再試。"
+  },
+  "file": {
+    "preview": "預覽",
+    "download": "下載",
+    "previewTitle": "檔案預覽",
+    "previewHint": "前 {{shown}} 筆，共 {{total}} 筆",
+    "searchPlaceholder": "在檔案中搜尋…",
+    "empty": "檔案中沒有可預覽的內容",
+    "unsupported": "該格式暫不支援頁面預覽，請直接下載。",
+    "error": "預覽失敗，請下載檔案檢視。",
+    "records": "{{count}} 筆"
+  }
+}

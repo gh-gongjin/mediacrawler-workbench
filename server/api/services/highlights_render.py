@@ -392,6 +392,7 @@ def build_ass(
     width: int,
     height: int,
     ratio: str,
+    sub_style: str = "classic",
 ) -> str:
     """把落在 [start, end) 里的转写句子转成 ASS，时间轴平移到段起点。"""
     rows: List[Tuple[float, float, str]] = []
@@ -426,9 +427,23 @@ def build_ass(
         else:
             merged.append(row)
 
-    font_size = max(30, int(round(height * (0.030 if str(ratio) == "v" else 0.032))))
-    margin_v = int(round(height * (0.12 if str(ratio) == "v" else 0.06)))
+    style_key = str(sub_style or "classic").strip().lower()
+    font_ratio = 0.034 if style_key == "bold_yellow" else (0.030 if str(ratio) == "v" else 0.032)
+    font_size = max(30, int(round(height * font_ratio)))
+    if style_key == "safe_top":
+        margin_v = int(round(height * (0.22 if str(ratio) == "v" else 0.10)))
+    else:
+        margin_v = int(round(height * (0.12 if str(ratio) == "v" else 0.06)))
     margin_lr = int(round(width * 0.06))
+    if style_key == "bold_yellow":
+        primary_col, outline_col, back_col = "&H0000E5FF", "&H00101010", "&HA0000000"
+        border_style, outline_w, shadow_w = 1, 4, 1
+    elif style_key == "boxed":
+        primary_col, outline_col, back_col = "&H00FFFFFF", "&H80000000", "&H80000000"
+        border_style, outline_w, shadow_w = 3, 6, 0
+    else:
+        primary_col, outline_col, back_col = "&H00FFFFFF", "&H00202020", "&HA0000000"
+        border_style, outline_w, shadow_w = 1, 3, 0
     header = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -441,8 +456,8 @@ def build_ass(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,"
         " BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle,"
         " BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,Microsoft YaHei,{font_size},&H00FFFFFF,&H00FFFFFF,&H00202020,"
-        f"&HA0000000,-1,0,0,0,100,100,0,0,1,3,0,2,{margin_lr},{margin_lr},{margin_v},1",
+        f"Style: Default,Microsoft YaHei,{font_size},{primary_col},&H00FFFFFF,{outline_col},"
+        f"{back_col},-1,0,0,0,100,100,0,0,{border_style},{outline_w},{shadow_w},2,{margin_lr},{margin_lr},{margin_v},1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -855,7 +870,22 @@ class HighlightsRenderManager(BackgroundTaskMixin):
                 crop = float(item.get("dur") or 0)
             except (TypeError, ValueError):
                 crop = 0.0
-            normalized.append({"material_id": material_id, "i": index, "dur": max(0.0, crop)})
+            try:
+                start_offset = max(0.0, float(item.get("start_offset") or 0))
+            except (TypeError, ValueError):
+                start_offset = 0.0
+            pick_mix = str(item.get("mix") or "").strip().lower()
+            if pick_mix and pick_mix not in ("skip", "blur", "black"):
+                raise HighlightsRenderError("画面填充方式不合法")
+            normalized.append(
+                {
+                    "material_id": material_id,
+                    "i": index,
+                    "start_offset": start_offset,
+                    "dur": max(0.0, crop),
+                    "mix": pick_mix,
+                }
+            )
         if not normalized:
             raise HighlightsRenderError("没有选中任何片段")
 
@@ -879,6 +909,7 @@ class HighlightsRenderManager(BackgroundTaskMixin):
             "resolution": str(payload.get("resolution") or ("1920x1080" if kind == "comp" else "1080x1920")),
             "mix": str(payload.get("mix") or ("black" if kind == "comp" else "blur")),
             "subs": bool(payload.get("subs", True)),
+            "sub_style": str(payload.get("sub_style") or "classic").strip().lower() or "classic",
             "hook_first": bool(payload.get("hook_first", False)),
             "budget": budget,
             "picks": normalized,
@@ -927,7 +958,13 @@ class HighlightsRenderManager(BackgroundTaskMixin):
                 raise HighlightsRenderError(
                     f"素材 {material_id} 里没有第 {pick['i']} 段", status_code=404
                 )
-            full = max(0.5, float(segment["end"]) - float(segment["start"]))
+            seg_start = float(segment["start"])
+            seg_end = float(segment["end"])
+            offset = min(
+                max(0.0, float(pick.get("start_offset") or 0)),
+                max(0.0, seg_end - seg_start - 0.5),
+            )
+            full = max(0.5, seg_end - (seg_start + offset))
             crop = float(pick.get("dur") or 0)
             total += min(full, crop) if crop > 0 else full
         return total
@@ -955,8 +992,14 @@ class HighlightsRenderManager(BackgroundTaskMixin):
             if segment is None:
                 raise HighlightsRenderError(f"素材 {material_id} 里没有第 {pick['i']} 段")
             path, material = analysis.resolve_material(material_id, index)
-            start = float(segment["start"])
-            full = max(0.5, float(segment["end"]) - start)
+            seg_start = float(segment["start"])
+            seg_end = float(segment["end"])
+            offset = min(
+                max(0.0, float(pick.get("start_offset") or 0)),
+                max(0.0, seg_end - seg_start - 0.5),
+            )
+            start = seg_start + offset
+            full = max(0.5, seg_end - start)
             crop = float(pick.get("dur") or 0)
             dur = min(full, crop) if crop > 0 else full
             pieces.append(
@@ -967,6 +1010,7 @@ class HighlightsRenderManager(BackgroundTaskMixin):
                     "end": start + dur,
                     "dur": dur,
                     "score": float(segment.get("comp") or 0),
+                    "mix": str(pick.get("mix") or ""),
                     "path": path,
                     "title": str((record.get("material") or {}).get("title") or material.get("title") or path.stem),
                 }
@@ -1088,14 +1132,18 @@ class HighlightsRenderManager(BackgroundTaskMixin):
                                 width,
                                 height,
                                 task["ratio"],
+                                sub_style=str(task.get("sub_style") or "classic"),
                             )
                             ass_path = work / f"sub_{position:02d}.ass"
                             ass_path.write_text(body, encoding="utf-8")
                     part = work / f"part_{position:02d}.mp4"
+                    # 每段可以有自己的填充方式：对白段用 blur 保住源片硬字幕，
+                    # 动作段用 skip 满屏；没有逐段设置时退回任务默认值。
+                    piece_mix = str(piece.get("mix") or task["mix"])
                     # 模糊铺底 / 裁切铺满前先裁掉源片自带的电影黑边，否则
                     # 原画会把黑边一起带进竖屏画面，看起来像多个画面
                     letterbox = None
-                    if str(task["mix"]) in ("blur", "skip"):
+                    if piece_mix in ("blur", "skip"):
                         letterbox = await asyncio.to_thread(
                             detect_letterbox,
                             str(piece["path"]),
@@ -1109,7 +1157,7 @@ class HighlightsRenderManager(BackgroundTaskMixin):
                         piece["dur"],
                         width,
                         height,
-                        task["mix"],
+                        piece_mix,
                         has_audio,
                         ass_path,
                         True,

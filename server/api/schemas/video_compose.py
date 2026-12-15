@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 VideoComposeStatus = Literal["queued", "processing", "completed", "failed", "canceled"]
 VideoComposeStage = Literal["", "probing", "preparing", "concat", "finalizing"]
 VideoComposeMode = Literal["auto", "transcode"]
-VideoComposeClipKind = Literal["material", "import"]
+VideoComposeClipKind = Literal["material", "import", "image"]
 VideoComposeSource = Literal["social", "video", "web", "local", "compose", "other"]
 # 单屏顺序拼接沿用原有路线；其余版式每 N 段拼成一屏、组与组顺序播放
 # mixed 只出现在任务回显里：表示每一屏的版式不同
@@ -33,6 +33,8 @@ VideoComposeAudioMix = Literal["first", "mix", "mute"]
 VideoComposeCellOrder = Literal["together", "sequence"]
 # 片段放进格子（或整屏）时的适配方式：铺满裁切 / 完整显示等比缩放并补黑边
 VideoComposeFit = Literal["cover", "contain", "blur"]
+VideoComposeTransition = Literal["none", "fade", "dissolve"]
+VideoComposeQuality = Literal["fast", "standard", "high"]
 # 水印落在画面的哪一角 / 哪一边
 VideoComposeWatermarkPosition = Literal[
     "tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"
@@ -91,6 +93,26 @@ class VideoComposeWatermark(BaseModel):
         if self.type == "image":
             return bool(self.image_id)
         return bool(self.text.strip() or self.icon_id)
+
+
+class VideoComposeBgm(BaseModel):
+    """全局背景音乐：在最终成片阶段混入，支持原声/配乐音量配比与片尾淡出。"""
+
+    audio_id: str = Field(default="", max_length=64)
+    name: str = Field(default="", max_length=120)
+    volume: float = Field(default=0.35, ge=0.0, le=2.0)
+    orig_volume: float = Field(default=1.0, ge=0.0, le=2.0)
+    loop: bool = True
+    fade_out: float = Field(default=1.5, ge=0.0, le=5.0)
+
+    def active(self) -> bool:
+        return bool(self.audio_id)
+
+
+class VideoComposeBgmUpload(BaseModel):
+    id: str
+    name: str
+    duration: float = 0.0
 
 
 class VideoComposeGroup(BaseModel):
@@ -178,6 +200,11 @@ class VideoComposeClip(BaseModel):
     ref: str = Field(min_length=1, max_length=1024)
     start: float = Field(default=0, ge=0)
     end: Optional[float] = Field(default=None, gt=0)
+    duration: Optional[float] = Field(default=None, ge=0.5, le=30.0)
+    ken_burns: bool = False
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    volume: float = Field(default=1.0, ge=0.0, le=2.0)
+    rotate: Literal[0, 90, 180, 270] = 0
 
 
 class VideoComposePlan(BaseModel):
@@ -195,8 +222,12 @@ class VideoComposePlan(BaseModel):
     cell_order: VideoComposeCellOrder = "together"
     # 逐屏编排；为空时按 layout 的固定分段还原
     groups: List[VideoComposeGroup] = Field(default_factory=list)
-    # 旧任务没有水印字段
+    # 开启后成品必须重编码一次（不传 = 不加水印，保留免转码快路径）
     watermark: Optional[VideoComposeWatermark] = None
+    bgm: Optional[VideoComposeBgm] = None
+    transition: VideoComposeTransition = "none"
+    transition_duration: float = Field(default=0.5, ge=0.2, le=2.0)
+    quality: VideoComposeQuality = "standard"
     filename: str = ""
     output_dir: str = ""
 
@@ -232,6 +263,10 @@ class VideoComposeTask(BaseModel):
     # 逐屏编排；旧任务为空
     groups: List[VideoComposeGroup] = Field(default_factory=list)
     watermark: Optional[VideoComposeWatermark] = None
+    bgm: Optional[VideoComposeBgm] = None
+    transition: VideoComposeTransition = "none"
+    transition_duration: float = 0.5
+    quality: VideoComposeQuality = "standard"
     output_dir: str = ""
     output_path: str = ""
     output_name: str = ""
@@ -263,6 +298,10 @@ class VideoComposeStartRequest(BaseModel):
     groups: Optional[List[VideoComposeGroup]] = None
     # 开启后成品必须重编码一次（不传 = 不加水印，保留免转码快路径）
     watermark: Optional[VideoComposeWatermark] = None
+    bgm: Optional[VideoComposeBgm] = None
+    transition: VideoComposeTransition = "none"
+    transition_duration: float = Field(default=0.5, ge=0.2, le=2.0)
+    quality: VideoComposeQuality = "standard"
     output_dir: Optional[str] = Field(default=None, max_length=1024)
 
 
@@ -295,3 +334,8 @@ class VideoComposeImportResponse(BaseModel):
 class VideoComposeRevealRequest(BaseModel):
     task_id: str = ""
     dir: str = ""
+
+
+class VideoComposeBgmFromPathRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+    name: str = Field(default="", max_length=120)

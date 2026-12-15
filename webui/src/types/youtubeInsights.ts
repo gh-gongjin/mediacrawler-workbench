@@ -15,6 +15,8 @@ export interface YtInsightsStatus {
   channel_title: string
   has_data: boolean
   last_sync: string
+  data_until: string
+  subscribers: number
   data_path: string
   reach?: YtReachState
 }

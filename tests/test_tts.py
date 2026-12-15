@@ -1087,3 +1087,62 @@ def test_finalize_falls_back_to_plain_wav_without_ffmpeg(monkeypatch, tmp_path):
 
     assert output.is_file()
     assert not live.exists()
+
+
+def test_create_voice_passes_start_and_duration(monkeypatch, tmp_path):
+    monkeypatch.setattr(tts_module, "_voices_root", lambda: tmp_path / "voices")
+    monkeypatch.setattr(tts_module, "_ffmpeg", lambda: "ffmpeg")
+    src = _tone_wav(tmp_path / "src.wav", 12.0)
+    captured: Dict[str, Any] = {}
+
+    def fake_run(command, capture_output=True, text=True, check=False):
+        captured["command"] = list(command)
+        _tone_wav(Path(command[-1]), 6.0)
+        return type("Proc", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+
+    monkeypatch.setattr(tts_module.subprocess, "run", fake_run)
+    voice = TtsManager().create_voice("测试切片", src, "material", "参考文本", start=2.5, duration=6.0)
+    assert "-ss" in captured["command"]
+    assert "2.50" in captured["command"]
+    assert "6.00" in captured["command"]
+    assert voice.duration == 6.0
+
+
+def test_optimize_voice_trims_and_normalizes(monkeypatch, tmp_path):
+    monkeypatch.setattr(tts_module, "_voices_root", lambda: tmp_path / "voices")
+    monkeypatch.setattr(tts_module, "_ffmpeg", lambda: "ffmpeg")
+    folder = tmp_path / "voices" / "vc_opt"
+    folder.mkdir(parents=True)
+    _tone_wav(folder / "ref.wav", 8.0)
+    (folder / "meta.json").write_text(
+        '{"name":"优化测试","prompt_text":"你好","duration":8.0,"created_at":"2026-12-07T00:00:00","source":"upload"}',
+        encoding="utf-8",
+    )
+    captured: Dict[str, Any] = {}
+
+    def fake_run(command, capture_output=True, text=True, check=False):
+        captured["command"] = list(command)
+        _tone_wav(Path(command[-1]), 5.0)
+        return type("Proc", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+
+    monkeypatch.setattr(tts_module.subprocess, "run", fake_run)
+    updated = TtsManager().optimize_voice("vc_opt", start=1.0, end=6.0, trim_silence=True, normalize=True)
+    assert "-ss" in captured["command"]
+    assert "-to" in captured["command"]
+    assert any("silenceremove" in str(arg) and "loudnorm" in str(arg) for arg in captured["command"])
+    assert updated.duration == 5.0
+
+
+def test_update_voice_persists_and_dedups_tags(monkeypatch, tmp_path):
+    monkeypatch.setattr(tts_module, "_voices_root", lambda: tmp_path / "voices")
+    folder = tmp_path / "voices" / "vc_tag"
+    folder.mkdir(parents=True)
+    _tone_wav(folder / "ref.wav", 4.0)
+    (folder / "meta.json").write_text(
+        '{"name":"标签测试","prompt_text":"你好","duration":4.0,"created_at":"2026-12-07T00:00:00","source":"upload"}',
+        encoding="utf-8",
+    )
+    updated = TtsManager().update_voice("vc_tag", None, None, ["男声", "口播", "男声", "  "])
+    assert updated.tags == ["男声", "口播"]
+    listed = TtsManager().voices()
+    assert listed[0].tags == ["男声", "口播"]

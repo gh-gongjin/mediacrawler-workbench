@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Check, Eraser, Loader2, Play, ScanEye } from 'lucide-react'
+import { AlertTriangle, Check, Download, Eraser, ImagePlus, Loader2, Play, Plus, ScanEye, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -9,7 +9,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { watermarkApi } from '@/lib/api'
+import { imageMakerApi, watermarkApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { formatBytes } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -62,11 +62,14 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
   const locale = i18n.language
   const targetKey = `${target.source_kind}:${target.source_ref}`
   const [quality, setQuality] = useState<WatermarkQuality>('balanced')
-  const [region, setRegion] = useState<WatermarkRegion | null>(null)
+  const [regions, setRegions] = useState<WatermarkRegion[]>([])
+  const [activeIndex, setActiveIndex] = useState(0)
   const [task, setTask] = useState<WatermarkTask | null>(null)
   const [previewBroken, setPreviewBroken] = useState(false)
+  const [lamaPolling, setLamaPolling] = useState(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{
+    index: number
     mode: DragMode
     startX: number
     startY: number
@@ -82,19 +85,63 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
     staleTime: 0,
   })
   const inspect = inspectQuery.data
+  const region = regions[activeIndex] ?? regions[0] ?? null
 
   useEffect(() => {
     setTask(null)
-    setRegion(null)
+    setRegions([])
+    setActiveIndex(0)
   }, [targetKey])
 
   useEffect(() => {
     if (!inspect) return
     setQuality(inspect.task?.quality ?? inspect.options.find((item) => item.recommended)?.id ?? 'balanced')
-    setRegion(inspect.region)
+    const initialRegions = inspect.regions?.length ? inspect.regions : [inspect.region]
+    setRegions(initialRegions)
+    setActiveIndex(0)
     setTask(inspect.task)
     setPreviewBroken(false)
   }, [inspect])
+
+  const lamaQuery = useQuery({
+    queryKey: ['watermarkLamaStatus'],
+    queryFn: async () => (await watermarkApi.lamaStatus()).data,
+    enabled: open && inspect?.media_kind === 'image' && (lamaPolling || !inspect?.lama_ready),
+    refetchInterval: (query) => {
+      const st = query.state.data?.status
+      return st === 'downloading' ? 1000 : false
+    },
+  })
+
+  useEffect(() => {
+    if (lamaPolling && lamaQuery.data?.ready) {
+      setLamaPolling(false)
+      void inspectQuery.refetch()
+    }
+  }, [lamaPolling, lamaQuery.data?.ready, inspectQuery])
+
+  const lamaDownloadMutation = useMutation({
+    mutationFn: async () => (await watermarkApi.downloadLama()).data,
+    onSuccess: () => {
+      setLamaPolling(true)
+      void lamaQuery.refetch()
+    },
+  })
+
+  const sendToImageMakerMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await imageMakerApi.createFromSource({
+          source_kind: target.source_kind,
+          source_ref: target.source_ref,
+        })
+      ).data,
+    onSuccess: (created) => {
+      window.sessionStorage.setItem('im_pending_select', created.id)
+      onOpenChange(false)
+      window.location.hash = '#/image-maker'
+    },
+  })
 
   const activeId = task && (task.status === 'processing' || task.status === 'queued') ? task.id : null
   const taskQuery = useQuery({
@@ -122,7 +169,8 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
         source_kind: target.source_kind,
         source_ref: target.source_ref,
         quality,
-        region: region ?? undefined,
+        region: regions[0] ?? undefined,
+        regions: regions.length ? regions : undefined,
       })
       return data
     },
@@ -139,17 +187,20 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
     },
   })
 
-  const beginDrag = (mode: DragMode) => (event: React.PointerEvent<HTMLDivElement>) => {
+  const beginDrag = (index: number, mode: DragMode) => (event: React.PointerEvent<HTMLDivElement>) => {
     const stage = stageRef.current
-    if (!stage || !region) return
+    const targetBox = regions[index]
+    if (!stage || !targetBox) return
     event.preventDefault()
     event.stopPropagation()
+    setActiveIndex(index)
     const rect = stage.getBoundingClientRect()
     dragRef.current = {
+      index,
       mode,
       startX: event.clientX,
       startY: event.clientY,
-      box: { ...region },
+      box: { ...targetBox },
       width: rect.width,
       height: rect.height,
     }
@@ -158,19 +209,19 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
       if (!drag) return
       const dx = (moveEvent.clientX - drag.startX) / Math.max(1, drag.width)
       const dy = (moveEvent.clientY - drag.startY) / Math.max(1, drag.height)
-      if (drag.mode === 'move') {
-        setRegion({
-          ...drag.box,
-          x: clamp(drag.box.x + dx, 0, 1 - drag.box.w),
-          y: clamp(drag.box.y + dy, 0, 1 - drag.box.h),
-        })
-      } else {
-        setRegion({
-          ...drag.box,
-          w: clamp(drag.box.w + dx, MIN_BOX, 1 - drag.box.x),
-          h: clamp(drag.box.h + dy, MIN_BOX, 1 - drag.box.y),
-        })
-      }
+      const updated: WatermarkRegion =
+        drag.mode === 'move'
+          ? {
+              ...drag.box,
+              x: clamp(drag.box.x + dx, 0, 1 - drag.box.w),
+              y: clamp(drag.box.y + dy, 0, 1 - drag.box.h),
+            }
+          : {
+              ...drag.box,
+              w: clamp(drag.box.w + dx, MIN_BOX, 1 - drag.box.x),
+              h: clamp(drag.box.h + dy, MIN_BOX, 1 - drag.box.y),
+            }
+      setRegions((prev) => prev.map((item, i) => (i === drag.index ? updated : item)))
     }
     const onUp = () => {
       dragRef.current = null
@@ -179,6 +230,24 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+  }
+
+  const addRegion = () => {
+    if (regions.length >= 6) return
+    const next: WatermarkRegion = {
+      x: 0.72,
+      y: 0.82,
+      w: 0.22,
+      h: 0.1,
+    }
+    setRegions((prev) => [...prev, next])
+    setActiveIndex(regions.length)
+  }
+
+  const removeRegion = (index: number) => {
+    if (regions.length <= 1) return
+    setRegions((prev) => prev.filter((_, i) => i !== index))
+    setActiveIndex((prevIdx) => Math.max(0, Math.min(prevIdx, regions.length - 2)))
   }
 
   const step = useMemo<'loading' | 'error' | 'config' | 'progress' | 'result'>(
@@ -285,10 +354,12 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
                   </dt>
                   <dd className="num text-right text-ink">
                     {isImage
-                      ? t('watermark.methodDelogo')
+                      ? task.method === 'lama'
+                        ? t('watermark.methodLama')
+                        : t('watermark.methodDelogo')
                       : `${inspect?.options.find((item) => item.id === task.quality)?.codec ?? ''}${
-                          inspect ? ` · ${inspect.width}×${inspect.height}` : ''
-                        }`}
+                          task.method === 'smart_mask' ? ` · ${t('watermark.methodSmartMask')}` : ''
+                        }${inspect ? ` · ${inspect.width}×${inspect.height}` : ''}`}
                   </dd>
                   {!isImage && (
                     <>
@@ -327,17 +398,19 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
                       className="block max-h-[32vh] w-auto opacity-60"
                       onError={() => setPreviewBroken(true)}
                     />
-                    {!previewBroken && region && (
-                      <div
-                        className="absolute rounded-sm border border-good/70 bg-good/10"
-                        style={{
-                          left: `${region.x * 100}%`,
-                          top: `${region.y * 100}%`,
-                          width: `${region.w * 100}%`,
-                          height: `${region.h * 100}%`,
-                        }}
-                      />
-                    )}
+                    {!previewBroken &&
+                      regions.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="absolute rounded-sm border border-good/70 bg-good/10"
+                          style={{
+                            left: `${item.x * 100}%`,
+                            top: `${item.y * 100}%`,
+                            width: `${item.w * 100}%`,
+                            height: `${item.h * 100}%`,
+                          }}
+                        />
+                      ))}
                   </div>
                 )}
                 <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-white/85">
@@ -393,24 +466,53 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
                         className="block max-h-[44vh] w-auto"
                         onError={() => setPreviewBroken(true)}
                       />
-                      <div
-                        onPointerDown={beginDrag('move')}
-                        className="absolute cursor-move rounded-sm border border-dashed border-warn-bright bg-warn/15 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
-                        style={{
-                          left: `${region.x * 100}%`,
-                          top: `${region.y * 100}%`,
-                          width: `${region.w * 100}%`,
-                          height: `${region.h * 100}%`,
-                        }}
-                      >
-                        <span className="absolute -bottom-[19px] left-0 whitespace-nowrap rounded bg-warn px-1 py-[1px] text-[9.5px] leading-[13px] text-white">
-                          {t('watermark.boxLabel', { size: boxLabel })}
-                        </span>
-                        <span
-                          onPointerDown={beginDrag('resize')}
-                          className="absolute -bottom-1 -right-1 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-warn"
-                        />
-                      </div>
+                      {regions.map((item, idx) => {
+                        const isActive = idx === activeIndex
+                        const itemW = Math.round(item.w * inspect.width)
+                        const itemH = Math.round(item.h * inspect.height)
+                        return (
+                          <div
+                            key={idx}
+                            onPointerDown={beginDrag(idx, 'move')}
+                            className={cn(
+                              'absolute cursor-move rounded-sm border border-dashed shadow-[0_0_0_1px_rgba(0,0,0,0.45)]',
+                              isActive
+                                ? 'z-10 border-warn-bright bg-warn/15'
+                                : 'border-white/70 bg-white/10',
+                            )}
+                            style={{
+                              left: `${item.x * 100}%`,
+                              top: `${item.y * 100}%`,
+                              width: `${item.w * 100}%`,
+                              height: `${item.h * 100}%`,
+                            }}
+                          >
+                            {isActive && (
+                              <span className="absolute -bottom-[19px] left-0 whitespace-nowrap rounded bg-warn px-1 py-[1px] text-[9.5px] leading-[13px] text-white">
+                                {t('watermark.boxLabel', { size: `${itemW}×${itemH}` })}
+                              </span>
+                            )}
+                            {regions.length > 1 && (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  removeRegion(idx)
+                                }}
+                                className="absolute -right-1.5 -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-bad text-white shadow"
+                                title="删除框"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+                            <span
+                              onPointerDown={beginDrag(idx, 'resize')}
+                              className="absolute -bottom-1 -right-1 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-warn"
+                            />
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
                 </div>
@@ -427,19 +529,68 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
                     <ScanEye className="h-3.5 w-3.5 text-ink-muted" />
                     {t('watermark.detected')}
                   </span>
-                  <span className="num text-ink-muted">
-                    {t('watermark.detectedMeta', {
-                      resolution: `${inspect.width}×${inspect.height}`,
-                      size: boxLabel,
-                    })}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="num text-ink-muted">
+                      {t('watermark.detectedMeta', {
+                        resolution: `${inspect.width}×${inspect.height}`,
+                        size: boxLabel,
+                      })}
+                    </span>
+                    {regions.length < 6 && (
+                      <button
+                        type="button"
+                        onClick={addRegion}
+                        className="inline-flex items-center gap-0.5 rounded border border-line px-1.5 py-0.5 text-[10.5px] text-ink hover:border-line-strong hover:bg-app-surface-2"
+                      >
+                        <Plus className="h-3 w-3" />
+                        {t('watermark.addBox')}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
               {isImage ? (
-                <p className="rounded-lg border border-line bg-app-surface-2 px-3 py-2.5 text-[11.5px] leading-5 text-ink-muted">
-                  {t('watermark.imageNote')}
-                </p>
+                <div className="flex flex-col gap-2">
+                  <p className="rounded-lg border border-line bg-app-surface-2 px-3 py-2.5 text-[11.5px] leading-5 text-ink-muted">
+                    {t('watermark.imageNote')}
+                  </p>
+                  {inspect.lama_ready || lamaQuery.data?.ready ? (
+                    <p className="flex items-center gap-1.5 rounded-lg border border-good/25 bg-good-soft px-3 py-2 text-[11.5px] text-good">
+                      <Sparkles className="h-3.5 w-3.5 flex-none" />
+                      {t('watermark.lamaReadyNote')}
+                    </p>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-app-surface-2 px-3 py-2 text-[11.5px] text-ink-muted">
+                      <span className="leading-4">{t('watermark.lamaMissingNote')}</span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 flex-none gap-1 px-2 text-[11px]"
+                        disabled={
+                          lamaDownloadMutation.isPending ||
+                          lamaQuery.data?.status === 'downloading'
+                        }
+                        onClick={() => lamaDownloadMutation.mutate()}
+                      >
+                        {lamaDownloadMutation.isPending ||
+                        lamaQuery.data?.status === 'downloading' ? (
+                          <>
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            {t('watermark.lamaDownloading', {
+                              percent: lamaQuery.data?.percent ?? 0,
+                            })}
+                          </>
+                        ) : (
+                          <>
+                            <Download className="h-3 w-3" />
+                            {t('watermark.lamaDownload')}
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  )}
+                </div>
               ) : (
               <div>
                 <div className="flex items-baseline justify-between">
@@ -541,6 +692,22 @@ export function WatermarkDrawer({ target, open, onOpenChange, onFinished }: Wate
         <footer className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">
           {step === 'config' && (
             <>
+              {isImage && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mr-auto h-8 gap-1 px-2.5 text-[11.5px]"
+                  disabled={sendToImageMakerMutation.isPending}
+                  onClick={() => sendToImageMakerMutation.mutate()}
+                >
+                  {sendToImageMakerMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-3.5 w-3.5" />
+                  )}
+                  {t('watermark.sendToImageMaker')}
+                </Button>
+              )}
               <Button variant="outline" size="sm" className="h-8 px-3 text-[12px]" onClick={close}>
                 {t('watermark.cancel')}
               </Button>

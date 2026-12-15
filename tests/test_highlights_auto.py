@@ -103,6 +103,7 @@ def _record() -> dict:
         {
             "i": i, "kind": kind, "start": start, "end": start + dur, "dur": dur,
             "shorts": shorts, "comp": comp, "first": f"第{i}段", "text": f"第{i}段正文。",
+            "hook": 6.0, "standalone": 6.0,
             "thumb": "",
         }
         for i, kind, start, dur, shorts, comp in rows
@@ -142,12 +143,53 @@ def test_auto_pick_falls_back_when_nothing_fits():
     assert any("没有片段落在 5s 内" in line for line in warnings)
 
 
-def test_auto_pick_never_returns_empty_when_segments_exist():
+def test_auto_pick_returns_empty_when_only_transition():
     record = _record()
     record["segments"] = [item for item in record["segments"] if item["kind"] == "transition"]
     picks, _platform_picks, _note, warnings = auto.auto_pick(record, ["douyin"], per=3, limit=60)
-    assert picks
-    assert any("没有可用的正文段" in line for line in warnings)
+    assert picks == []
+    assert any("硬门槛" in line for line in warnings)
+
+
+def test_auto_pick_keeps_comp_only_segment_for_horizontal():
+    """横屏合集仍可用“钩子弱但信息量高”的段，不能被 Shorts 门槛误伤。"""
+    record = _record()
+    record["segments"] = [
+        {
+            "i": 1, "kind": "story", "start": 0, "end": 40, "dur": 40,
+            "shorts": 3.0, "comp": 8.5, "hook": 3.0, "standalone": 6.0,
+            "first": "信息段", "text": "信息段。", "thumb": "",
+        }
+    ]
+    picks, platform_picks, _note, _warnings = auto.auto_pick(
+        record, ["shorts", "bili"], per=1, limit=0
+    )
+    assert platform_picks["shorts"] == []
+    assert platform_picks["bili"] == [1]
+    assert [item["i"] for item in picks] == [1]
+
+
+def test_auto_pick_skips_low_standalone_for_shorts():
+    """竖屏硬门槛：开头承接上文、脱离上下文听不懂的段不能自动发。"""
+    record = _record()
+    record["segments"] = [
+        {
+            "i": 1, "kind": "story", "start": 0, "end": 30, "dur": 30,
+            "shorts": 6.5, "comp": 6.0, "hook": 7.0, "standalone": 2.0,
+            "first": "了，还好他……", "text": "了，还好他……", "thumb": "",
+        },
+        {
+            "i": 2, "kind": "story", "start": 30, "end": 60, "dur": 30,
+            "shorts": 6.5, "comp": 6.0, "hook": 7.0, "standalone": 6.0,
+            "first": "主动招惹他就没事", "text": "主动招惹他就没事。", "thumb": "",
+        },
+    ]
+    picks, platform_picks, _note, warnings = auto.auto_pick(
+        record, ["douyin"], per=3, limit=0
+    )
+    assert [item["i"] for item in picks] == [2]
+    assert platform_picks["douyin"] == [2]
+    assert any("硬门槛" in line for line in warnings)
 
 
 # ---------------------------------------------------------------- 物料
@@ -379,3 +421,130 @@ def test_manager_file_resolves_and_404s(tmp_path, monkeypatch):
     assert moved.value.status_code == 404
     with pytest.raises(auto.HighlightsAutoError):
         manager.file("hj_e", 5)
+
+
+def test_framing_for_pick_keeps_dialogue_and_crops_action():
+    assert auto.framing_for_pick({"kind": ""}, "v", "skip", True) == "blur"
+    assert auto.framing_for_pick({"kind": "action"}, "v", "skip", True) == "skip"
+    assert auto.framing_for_pick({"kind": "action"}, "h", "black", True) == "black"
+
+
+def test_framing_for_pick_honors_manual_mix():
+    assert auto.framing_for_pick({"kind": ""}, "v", "skip", False) == "skip"
+    assert auto.framing_for_pick({"kind": "action"}, "v", "black", False) == "black"
+
+
+def test_pick_payload_supports_start_offset():
+    record = {"material_id": "m1"}
+    segment = {"i": 2, "start": 10.0, "end": 40.0, "shorts": 7.5, "comp": 6.0}
+    pick = auto._pick_payload(record, segment, duration=15.0, start_offset=5.0)
+    assert pick["start"] == 15.0
+    assert pick["end"] == 30.0
+    assert pick["dur"] == 15.0
+    assert pick["start_offset"] == 5.0
+
+
+def test_preview_comp_mode_counts_one_file_per_platform(tmp_path, monkeypatch):
+    monkeypatch.setattr(auto.analysis, "material_index", lambda: {"m1": {"title": "t", "duration": 100}})
+    monkeypatch.setattr(auto.analysis, "resolve_material", lambda mid, idx: (tmp_path / "a.mp4", idx[mid]))
+    monkeypatch.setattr(
+        auto,
+        "_record_or_none",
+        lambda mid: {
+            "material_id": mid,
+            "duration": 100,
+            "material": {"title": "t"},
+            "segments": [
+                {"i": 1, "start": 0, "end": 20, "dur": 20, "shorts": 8.0, "comp": 7.0, "hook": 7.0, "standalone": 7.0},
+                {"i": 2, "start": 25, "end": 50, "dur": 25, "shorts": 7.5, "comp": 8.0, "hook": 6.0, "standalone": 6.0},
+            ],
+        },
+    )
+    res = auto.preview({"material_id": "m1", "platforms": ["douyin", "bili"], "per": 2, "limit": 60, "kind": "comp", "hook_first": True})
+    assert res["kind"] == "comp"
+    assert res["hook_first"] is True
+    assert res["files"] == 2
+    assert res["output_seconds"] == 90.0
+
+
+def test_start_batch_queues_multiple_materials(tmp_path, monkeypatch):
+    monkeypatch.setattr(auto, "_jobs_path", lambda: tmp_path / "auto_jobs.json")
+    monkeypatch.setattr(auto.analysis, "material_index", lambda: {
+        "m1": {"title": "A", "duration": 60},
+        "m2": {"title": "B", "duration": 60},
+    })
+    monkeypatch.setattr(auto.analysis, "resolve_material", lambda mid, idx: (tmp_path / f"{mid}.mp4", idx[mid]))
+    monkeypatch.setattr(auto, "_record_or_none", lambda mid: None)
+    monkeypatch.setattr(auto.render.highlights_render_manager, "tasks", lambda: [])
+    manager = auto.HighlightsAutoManager()
+    spawned = []
+    monkeypatch.setattr(manager, "_spawn", lambda coro: (coro.close(), spawned.append(1))[1])
+    jobs = manager.start_batch({"material_ids": ["m1", "m2", "m1"], "platforms": ["douyin"]})
+    assert [j["material_id"] for j in jobs] == ["m1", "m2"]
+    assert all(j["status"] == "queued" for j in jobs)
+    assert len(spawned) == 2
+
+
+def test_build_ass_supports_sub_style_presets():
+    cues = [(0.0, 3.0, "第一句测试字幕")]
+    yellow = auto.render.build_ass(cues, 0.0, 5.0, 1080, 1920, "v", sub_style="bold_yellow")
+    assert "&H0000E5FF" in yellow
+    boxed = auto.render.build_ass(cues, 0.0, 5.0, 1080, 1920, "v", sub_style="boxed")
+    assert "3,6,0,2," in boxed
+    safe_top = auto.render.build_ass(cues, 0.0, 5.0, 1080, 1920, "v", sub_style="safe_top")
+    classic = auto.render.build_ass(cues, 0.0, 5.0, 1080, 1920, "v", sub_style="classic")
+    assert safe_top != classic
+
+
+def test_update_bundle_persists_edited_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(auto, "_jobs_path", lambda: tmp_path / "auto_jobs.json")
+    manager = auto.HighlightsAutoManager()
+    manager._jobs["hj_b"] = {
+        "id": "hj_b",
+        "material_id": "m1",
+        "platforms": ["douyin"],
+        "bundle_meta": {"titles": ["旧标题"], "desc": "旧简介", "tags": ["旧标签"], "cover": "c.jpg", "items": []},
+    }
+    updated = manager.update_bundle(
+        "hj_b",
+        {
+            "titles": ["新标题"],
+            "desc": "新简介",
+            "tags": ["#干货", "口播"],
+            "items": [{"i": 1, "title": "片段标题", "desc": "片段简介"}],
+        },
+    )
+    assert updated["bundle_meta"]["titles"] == ["新标题"]
+    assert updated["bundle_meta"]["tags"] == ["干货", "口播"]
+    assert updated["bundle_meta"]["cover"] == "c.jpg"
+    assert updated["bundle_meta"]["items"][0]["title"] == "片段标题"
+
+
+def test_auto_pick_respects_content_preset():
+    record = {
+        "material_id": "m1",
+        "segments": [
+            {"i": 1, "start": 0, "end": 20, "dur": 20, "kind": "method", "hook": 8.0, "insight": 9.0, "emotion": 4.0, "standalone": 8.0, "sound": 3.0, "shorts": 7.5, "comp": 7.0},
+            {"i": 2, "start": 25, "end": 45, "dur": 20, "kind": "action", "hook": 6.0, "insight": 2.0, "emotion": 8.5, "standalone": 7.0, "sound": 9.5, "shorts": 7.0, "comp": 6.5},
+        ],
+    }
+    talk_picks, _, _, _ = auto.auto_pick(record, ["douyin"], per=1, limit=60, preset="talk")
+    assert [p["i"] for p in talk_picks] == [1]
+    action_picks, _, _, _ = auto.auto_pick(record, ["douyin"], per=1, limit=60, preset="action")
+    assert [p["i"] for p in action_picks] == [2]
+
+
+def test_polish_meta_uses_model_and_clamps_title(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(auto.bundle.model_settings, "resolve_settings", lambda: {"provider": "test"})
+
+    async def fake_chat(config, messages, temperature=0.5):
+        return '{"titles": ["超长测试爆款标题一二三四五六七八九十"], "desc": "润色后简介", "tags": ["#高光", "燃剪"], "items": [{"i": 1, "title": "片段爆款标题", "desc": "片段润色简介"}]}'
+
+    monkeypatch.setattr(auto.bundle.model_settings, "chat", fake_chat)
+    picks = [{"i": 1, "kind": "claim", "first": "原首句", "text": "原正文"}]
+    res = asyncio.run(auto.bundle.polish_meta(picks, "测试视频", ["xhs"]))
+    assert len(res["titles"][0]) <= 20
+    assert res["tags"] == ["高光", "燃剪"]
+    assert res["items"][0]["title"] == "片段爆款标题"

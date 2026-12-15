@@ -390,7 +390,22 @@ def _seg(index: int, shorts: float, comp: float = 0.0) -> dict:
     }
 
 
-def test_select_keeps_only_scoring_highlights():
+def test_settle_trims_sentence_starting_mid_sentence():
+    """段首“了，还好……”是上一句尾巴，定型时应该往后推，不能原样发布。"""
+    cues = [
+        (0.0, 2.0, "了，还好他属于混沌中立阵营。"),
+        (2.0, 10.0, "主动招惹他就没事。"),
+        (10.0, 15.0, "他们得赶紧离开。"),
+    ]
+    scored = [{
+        "i": 1, "cue_start": 0, "cue_end": 3, "hook": 7, "insight": 5,
+        "emotion": 5, "standalone": 6, "kind": "story", "trim": 1,
+    }]
+    settled = settle_segments(cues, scored)
+    assert len(settled) == 1
+    assert settled[0]["first"].startswith("主动招惹")
+    assert settled[0]["trim"] == 2
+
     """主线：20 段里 6 段过线，落盘就只留这 6 段，不再是全片每一段。"""
     scores = [6.2, 5.7, 5.55, 5.3, 5.3, 5.1, 4.8, 4.3, 4.2, 4.15,
               4.15, 4.15, 4.15, 4.05, 3.8, 3.8, 3.8, 3.65, 3.5, 2.8]
@@ -478,9 +493,9 @@ def _levels(seconds, loud):
     return rows
 
 
-def _events(seconds, loud, quiet=0.02):
+def _events(seconds, loud, quiet=0.02, strength=0.4):
     return [
-        (second, 0.4 if any(a <= second < b for a, b in loud) else quiet)
+        (second, strength if any(a <= second < b for a, b in loud) else quiet)
         for second, _value in _levels(seconds, [])
     ]
 
@@ -504,8 +519,8 @@ def test_plan_action_spans_rejects_bgm_only_loudness():
     assert plan_action_spans(levels, events, [(0.0, 15.0)], 80) == []
 
 
-def test_plan_action_spans_caps_to_loudest_window():
-    """一场打斗太长时只留电平最高的 60 秒窗口，不能出一条分钟级长片。"""
+def test_plan_action_spans_caps_to_target_window():
+    """一场打斗太长时只留 20–45 秒窗口，不能出一条分钟级长片。"""
     levels = _levels(120, [(20, 110)])
     events = _events(120, [(20, 110)])
     for index, (second, value) in enumerate(levels):
@@ -515,8 +530,34 @@ def test_plan_action_spans_caps_to_loudest_window():
 
     assert len(spans) == 1
     begin, finish = spans[0]
-    assert finish - begin == pytest.approx(60.0, abs=1.0)
+    assert finish - begin == pytest.approx(45.0, abs=1.0)
     assert begin >= 50.0
+
+
+def test_plan_action_spans_prefers_visual_motion_peak():
+    """同样响的两段，画面在打斗的那段应该被选中。"""
+    levels = _levels(120, [(20, 110)])
+    events = _events(120, [(20, 110)])
+    motion = [(float(second), 0.05) for second in range(121)]
+    for second in range(85, 111):
+        motion[second] = (float(second), 1.0)
+    spans = plan_action_spans(
+        levels, events, [(0.0, 10.0)], 120, motion=motion
+    )
+
+    assert len(spans) == 1
+    begin, finish = spans[0]
+    assert finish - begin == pytest.approx(45.0, abs=1.0)
+    assert begin >= 55.0
+
+
+def test_plan_action_spans_rejects_flat_visual_with_weak_audio():
+    """画面完全不动、声音事件也不强时，不能只凭电平算动作。"""
+    levels = _levels(80, [(20, 50)])
+    events = _events(80, [(20, 50)], strength=0.2)
+    motion = [(float(second), 0.0) for second in range(81)]
+
+    assert plan_action_spans(levels, events, [(0.0, 15.0)], 80, motion=motion) == []
 
 
 def test_build_action_segments_only_scores_by_sound():
@@ -537,6 +578,25 @@ def test_build_action_segments_only_scores_by_sound():
     assert 2.0 <= row["shorts"] <= 7.0
     assert row["sound"] is not None and 2.0 <= row["sound"] <= 10.0
     assert row["dur"] >= 6.0
+
+
+def test_build_action_segments_adds_visual_score():
+    levels = _levels(80, [(20, 50)])
+    events = _events(80, [(20, 50)])
+    cues = [(0.0, 15.0, "前面是对话。")]
+    settled = settle_segments(cues, [{"i": 1, "cue_start": 0, "cue_end": 1,
+                                      "hook": 5, "insight": 5, "emotion": 5,
+                                      "standalone": 5, "kind": "story"}])
+    motion = [(float(second), 0.05) for second in range(81)]
+    for second in range(20, 51):
+        motion[second] = (float(second), 1.0)
+    rows = build_action_segments(levels, events, cues, settled, 80, motion, [22, 28, 34])
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["visual"] > 0.7
+    assert "画面运动/切镜密集" in row["why"]
+    assert row["shorts"] > 5.0
 
 
 def _series_index(tmp_path):
@@ -618,4 +678,39 @@ def test_build_source_series_reports_analyzed_per_season(tmp_path, monkeypatch):
     season = drama["seasons"][0]
     assert (season["season"], season["count"], season["analyzed"]) == (0, 3, 2)
     assert (season["episode_min"], season["episode_max"], season["missing"]) == (1, 3, [])
+
+
+def test_danmaku_offsets_and_boost_highlights(tmp_path):
+    import json
+    import api.services.highlights as highlights
+
+    video = tmp_path / "rec_1.mp4"
+    video.write_bytes(b"mp4")
+    danmaku = tmp_path / "rec_1.danmaku.jsonl"
+    rows = [
+        {"offset_sec": 5.0, "text": "a"},
+        {"offset_sec": 12.0, "text": "b"},
+        {"offset_sec": 13.0, "text": "c"},
+        {"offset_sec": 14.0, "text": "d"},
+        {"offset_sec": 15.0, "text": "e"},
+        {"offset_sec": 16.0, "text": "f"},
+        {"offset_sec": 17.0, "text": "g"},
+        {"offset_sec": 18.0, "text": "h"},
+    ]
+    danmaku.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+
+    offsets = highlights.load_danmaku_offsets(video)
+    assert len(offsets) == 8
+
+    segs = [
+        {"i": 1, "start": 0.0, "end": 10.0, "shorts": 5.0, "comp": 5.0},
+        {"i": 2, "start": 10.0, "end": 20.0, "shorts": 5.2, "comp": 5.2},
+    ]
+    boosted = highlights.apply_danmaku_boost(segs, offsets)
+    assert boosted[0]["danmaku_count"] == 1
+    assert "danmaku_boost" not in boosted[0]
+    assert boosted[1]["danmaku_count"] == 7
+    assert boosted[1]["danmaku_boost"] > 0
+    assert boosted[1]["shorts"] > 5.2
+    assert boosted[1]["shorts_ready"] is True
 

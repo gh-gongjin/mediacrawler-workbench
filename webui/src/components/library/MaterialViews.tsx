@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  BookOpen,
   CheckCircle2,
   Download,
   Eraser,
@@ -19,6 +20,7 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  X,
 } from 'lucide-react'
 import { LyricLineContent, lyricsFromDocument, useLyrics } from '@/components/music/lyrics'
 import { Badge } from '@/components/ui/badge'
@@ -35,6 +37,8 @@ import {
 } from '@/components/ui/dialog'
 import { VideoStage } from '@/components/ui/video-stage'
 import { VideoProgressBar } from '@/components/ui/video-progress-bar'
+import { VideoToolbar } from '@/components/ui/video-toolbar'
+import { useVideoTools } from '@/hooks/useVideoTools'
 import { useRecords } from '@/hooks/useCrawler'
 import { useVideoSubtitles } from '@/hooks/useVideoSubtitles'
 import { formatBytes, formatNumber, formatRecordDate } from '@/lib/format'
@@ -467,6 +471,8 @@ interface MaterialDetailPanelProps {
   /** 只重采封面（抖音视频）；不传就没有这个入口 */
   onRefreshCover?: () => void
   refreshingCover?: boolean
+  /** 电子书素材：在详情弹窗中点击进入沉浸阅读 */
+  onReadEbook?: () => void
 }
 
 export function MaterialDetailPanel({
@@ -485,12 +491,18 @@ export function MaterialDetailPanel({
   onPublish,
   onRefreshCover,
   refreshingCover = false,
+  onReadEbook,
 }: MaterialDetailPanelProps) {
   const { t, i18n } = useTranslation('library')
   const { t: tc } = useTranslation('common')
   const { t: ta } = useTranslation('ai')
   const locale = i18n.language
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const tools = useVideoTools({
+    videoRef,
+    title: material?.title,
+    resetKey: material?.id,
+  })
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const [resumeTime, setResumeTime] = useState(0)
   const [galleryIndex, setGalleryIndex] = useState(0)
@@ -768,10 +780,14 @@ export function MaterialDetailPanel({
                         ref={videoRef}
                         src={preview}
                         controls
+                        controlsList="nofullscreen"
                         playsInline
                         preload="metadata"
                         onDoubleClick={handleToggleFullscreen}
-                        className="h-full w-full bg-black object-contain"
+                        className={
+                          'h-full w-full bg-black object-contain ' +
+                          (tools.mirrored ? 'scale-x-[-1]' : '')
+                        }
                       >
                         {subtitles.tracks.map((track) => (
                           <track
@@ -784,15 +800,30 @@ export function MaterialDetailPanel({
                           />
                         ))}
                       </video>
-                      <button
-                        type="button"
-                        onClick={handleToggleFullscreen}
-                        title={t('detail.fullscreen', { defaultValue: '全屏播放' })}
-                        className="absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-white/20 bg-black/65 px-2.5 py-1 text-[11.5px] font-medium text-white backdrop-blur-sm transition hover:bg-black/85"
-                      >
-                        <Maximize2 className="h-3.5 w-3.5" />
-                        <span>{t('detail.fullscreen', { defaultValue: '全屏' })}</span>
-                      </button>
+                      <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1.5">
+                        <VideoToolbar
+                          mirrored={tools.mirrored}
+                          playbackRate={tools.playbackRate}
+                          isRecording={tools.isRecording}
+                          recordSeconds={tools.recordSeconds}
+                          pipActive={tools.pipActive}
+                          onScreenshot={tools.takeScreenshot}
+                          onToggleRecord={tools.toggleRecording}
+                          onCycleRate={tools.cycleRate}
+                          onToggleMirror={tools.toggleMirror}
+                          onTogglePip={() => void tools.togglePip()}
+                          allowRate
+                        />
+                        <button
+                          type="button"
+                          onClick={handleToggleFullscreen}
+                          title={t('detail.fullscreen', { defaultValue: '全屏播放' })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-black/60 px-2.5 py-1.5 text-[11.5px] font-medium text-white backdrop-blur-sm transition hover:bg-black/80"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" />
+                          <span>{t('detail.fullscreen', { defaultValue: '全屏' })}</span>
+                        </button>
+                      </div>
                     </div>
                     <VideoProgressBar videoRef={videoRef} srcKey={material.id} />
                   </div>
@@ -953,6 +984,16 @@ export function MaterialDetailPanel({
                     {t('detail.removeWatermark', { defaultValue: '去水印' })}
                   </Button>
                 )}
+                {onReadEbook && (
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={onReadEbook}
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    开始阅读
+                  </Button>
+                )}
                 {(isVideo || isAudio) && material.local && material.local_path && pathSupported && (
                   <MediaOutputsAction
                     path={material.local_path}
@@ -1102,6 +1143,19 @@ export function MaterialDetailPanel({
               </Button>
             </>
           )}
+          {/* 这个弹窗顶部被视频工具条占满，右上角那个 × 会压在「画中画 / 全屏」上，
+              所以一直 hideCloseButton 关掉它。但页脚里又只有删除，等于整屏没有
+              任何关闭落点，只剩 ESC / 点遮罩——必须补一个常显的关闭按钮。
+              它放在 material 判空之外：没素材时页脚什么都不剩，更该留出口。 */}
+          <Button
+            size="sm"
+            variant="outline"
+            className={cn('shrink-0', !material && 'ml-auto')}
+            onClick={onClose}
+          >
+            <X className="h-3.5 w-3.5" />
+            {t('detail.close')}
+          </Button>
         </DialogFooter>
           </>
         )}

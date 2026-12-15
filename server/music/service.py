@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import sys
 import time
 import traceback
 import uuid
+import zipfile
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -34,6 +36,8 @@ from . import lyrics as lyrics_lib
 from .collections import MusicCollections, _path_key
 from .cookies import prepare_cookie_file_live
 from .index import MusicIndex
+from .settings import music_settings
+from .subscriptions import MusicSubscriptions
 from .providers.kugou import KugouProvider
 from .providers.kuwo import KuwoProvider
 from .providers.netease import NeteaseProvider
@@ -290,6 +294,7 @@ class MusicManager:
         }
         self._worker: asyncio.Task | None = None
         self._flusher: asyncio.Task | None = None
+        self._in_flight: dict[str, asyncio.Task] = {}
         self._wake = asyncio.Event()
         self._dirty = False
         # (platform, id, vip) -> (解析时刻, 解析结果)。只缓存分钟级，直链过期就重解析
@@ -300,6 +305,7 @@ class MusicManager:
             builder=lambda folder: self._iter_meta_records(folder, "*.json")
         )
         self._collections = MusicCollections()
+        self._subscriptions = MusicSubscriptions()
         self._load()
 
     # ------------------------------------------------------------------ 对外查询
@@ -719,6 +725,227 @@ class MusicManager:
         """删除歌单本身，不动任何音频成品与 sidecar 文件（B6）。"""
         return self._collections.delete(collection_id)
 
+    def export_collection(self, collection_id: str, fmt: str = "m3u8") -> tuple[str, bytes, str]:
+        """导出本地歌单为 ``.m3u8`` 或 ``.zip``（音频 + 歌词 + m3u8）。"""
+        collection = self._enriched_by_id(collection_id)
+        if collection is None:
+            raise MusicError("歌单不存在或已被删除", status_code=404)
+        name = _safe_name(str(collection.get("name") or "playlist"), "playlist")
+        items = [
+            item
+            for item in (collection.get("tracks") or collection.get("items") or [])
+            if not item.get("missing")
+        ]
+        mode = str(fmt or "m3u8").strip().lower()
+        if mode == "zip":
+            buf = io.BytesIO()
+            m3u_lines = ["#EXTM3U"]
+            used_names: set[str] = set()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+                for item in items:
+                    rel = str(item.get("path") or "").strip()
+                    if not rel:
+                        continue
+                    audio_file = paths.DATA_HOME / rel
+                    if not audio_file.is_file():
+                        continue
+                    base_name = audio_file.name
+                    if base_name in used_names:
+                        base_name = f"{audio_file.stem}_{len(used_names)}{audio_file.suffix}"
+                    used_names.add(base_name)
+                    zf.write(audio_file, arcname=base_name)
+                    lrc_file = audio_file.with_suffix(".lrc")
+                    if lrc_file.is_file():
+                        zf.write(lrc_file, arcname=f"{Path(base_name).stem}.lrc")
+                    dur = int(item.get("duration") or -1)
+                    artist = str(item.get("artist") or "").strip()
+                    title = str(item.get("title") or audio_file.stem).strip()
+                    label = f"{artist} - {title}" if artist else title
+                    m3u_lines.append(f"#EXTINF:{dur},{label}")
+                    m3u_lines.append(base_name)
+                zf.writestr("playlist.m3u8", "\n".join(m3u_lines) + "\n")
+            return f"{name}.zip", buf.getvalue(), "application/zip"
+
+        lines = ["#EXTM3U"]
+        for item in items:
+            rel = str(item.get("path") or "").strip()
+            if not rel:
+                continue
+            dur = int(item.get("duration") or -1)
+            artist = str(item.get("artist") or "").strip()
+            title = str(item.get("title") or Path(rel).stem).strip()
+            label = f"{artist} - {title}" if artist else title
+            lines.append(f"#EXTINF:{dur},{label}")
+            lines.append(str((paths.DATA_HOME / rel)))
+        return (
+            f"{name}.m3u8",
+            ("\n".join(lines) + "\n").encode("utf-8"),
+            "application/vnd.apple.mpegurl; charset=utf-8",
+        )
+
+    def batch_embed_metadata(self, rel_paths: Iterable[str]) -> dict[str, Any]:
+        """对已有曲库文件手动补写元数据（歌词/封面/标签），忽略自动开关。"""
+        updated = 0
+        skipped = 0
+        failed: list[dict[str, str]] = []
+        root = _music_root().resolve()
+        for rel in rel_paths:
+            clean = str(rel or "").strip()
+            if not clean:
+                continue
+            audio = (paths.DATA_HOME / clean).resolve()
+            if not audio.is_file() or (root not in audio.parents and audio != root):
+                failed.append({"path": clean, "reason": "文件不存在或不在音乐目录内"})
+                continue
+            meta_file = audio.with_suffix(".json")
+            meta = _read_meta(meta_file) or {}
+            lyrics_doc = lyrics_lib.read_document(audio)
+            lyrics_text = str(lyrics_doc.get("plain") or "").strip() if lyrics_doc else ""
+            cover = _cover_beside(audio)
+            tags = {
+                "title": meta.get("title") or audio.stem,
+                "artist": meta.get("artist") or "",
+                "album": meta.get("album") or "",
+                "lyrics": lyrics_text,
+            }
+            outcome = embed_lib.apply(audio, tags, cover, force=True)
+            if outcome.get("applied"):
+                meta["embedded"] = True
+                meta["size"] = int(outcome.get("size") or audio.stat().st_size)
+                try:
+                    meta_file.write_text(
+                        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
+                except OSError:
+                    pass
+                self._index.invalidate_dir(audio.parent)
+                updated += 1
+            elif outcome.get("reason") == "unsupported":
+                skipped += 1
+            else:
+                failed.append({"path": clean, "reason": str(outcome.get("reason") or "embed-failed")})
+        return {"updated": updated, "skipped": skipped, "failed": failed}
+
+    def transcode_tracks(
+        self,
+        rel_paths: Iterable[str],
+        *,
+        target_format: str = "mp3",
+        bitrate: str = "320k",
+    ) -> dict[str, Any]:
+        """将曲库音轨转码为 mp3/m4a，生成同目录新文件并同步索引与旁路歌词/封面。"""
+        fmt = str(target_format or "mp3").strip().lower()
+        if fmt not in ("mp3", "m4a"):
+            raise MusicError(f"不支持的目标格式：{fmt}")
+        ffmpeg = embed_lib._detect("ffmpeg")  # noqa: PLC2701
+        if not ffmpeg:
+            raise MusicError("未检测到 ffmpeg，无法执行转码")
+        converted = 0
+        skipped = 0
+        failed: list[dict[str, str]] = []
+        root = _music_root().resolve()
+        codec_args = (
+            ["-c:a", "libmp3lame", "-b:a", bitrate or "320k", "-id3v2_version", "3"]
+            if fmt == "mp3"
+            else ["-c:a", "aac", "-b:a", bitrate or "256k", "-movflags", "+faststart"]
+        )
+        for rel in rel_paths:
+            clean = str(rel or "").strip()
+            if not clean:
+                continue
+            src = (paths.DATA_HOME / clean).resolve()
+            if not src.is_file() or (root not in src.parents and src != root):
+                failed.append({"path": clean, "reason": "文件不存在或不在音乐目录内"})
+                continue
+            dst = src.with_suffix(f".{fmt}")
+            if dst.resolve() == src:
+                skipped += 1
+                continue
+            cmd = [
+                str(ffmpeg),
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(src),
+                "-vn",
+                *codec_args,
+                str(dst),
+            ]
+            try:
+                proc = subprocess.run(cmd, capture_output=True, timeout=120)
+                if proc.returncode != 0 or not dst.is_file() or dst.stat().st_size == 0:
+                    failed.append({"path": clean, "reason": "转码失败"})
+                    continue
+                meta = _read_meta(src.with_suffix(".json")) or {}
+                new_meta = dict(meta)
+                new_meta["path"] = _relative(dst)
+                new_meta["ext"] = fmt
+                new_meta["quality"] = fmt.upper()
+                new_meta["size"] = dst.stat().st_size
+                dst.with_suffix(".json").write_text(
+                    json.dumps(new_meta, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                self._index.invalidate_dir(dst.parent)
+                converted += 1
+            except Exception as exc:  # noqa: BLE001
+                failed.append({"path": clean, "reason": f"{type(exc).__name__}"})
+        return {"converted": converted, "skipped": skipped, "failed": failed}
+
+    # ------------------------------------------------------------------ 歌单订阅追更
+
+    def list_subscriptions(self) -> dict[str, Any]:
+        return {"items": self._subscriptions.all()}
+
+    async def create_subscription(
+        self,
+        *,
+        platform: str,
+        url: str,
+        title: str = "",
+        quality: str = "auto",
+        known_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        self._provider(platform)
+        return self._subscriptions.create(
+            platform=platform,
+            url=url,
+            title=title,
+            quality=quality,
+            known_ids=known_ids,
+        )
+
+    def delete_subscription(self, sub_id: str) -> dict[str, Any]:
+        return self._subscriptions.delete(sub_id)
+
+    async def sync_subscription(self, sub_id: str) -> dict[str, Any]:
+        sub = self._subscriptions.get(sub_id)
+        platform = sub["platform"]
+        resolved = await self.resolve(platform, sub["url"])
+        tracks = list(resolved.get("tracks") or [])
+        known = set(str(x) for x in (sub.get("known_ids") or []))
+        new_tracks: list[dict[str, Any]] = []
+        all_ids: list[str] = []
+        for track in tracks:
+            tid = str(track.get("songmid") or track.get("id") or "")
+            if not tid:
+                continue
+            all_ids.append(tid)
+            if tid not in known:
+                new_tracks.append(track)
+        enqueued_jobs: list[dict[str, Any]] = []
+        if new_tracks:
+            res = await self.enqueue(platform, sub.get("quality") or "auto", new_tracks)
+            enqueued_jobs = list(res.get("jobs") or [])
+        updated = self._subscriptions.mark_synced(
+            sub_id,
+            known_ids=all_ids,
+            added=len(new_tracks),
+            title=str(resolved.get("title") or ""),
+        )
+        return {"subscription": updated, "added": len(new_tracks), "jobs": enqueued_jobs}
+
     def _iter_meta_records(
         self, base: Path | None = None, pattern: str = "*/*/*.json"
     ) -> list[dict[str, Any]]:
@@ -1042,6 +1269,46 @@ class MusicManager:
         self._flush()
         return {"status": "ok", "job_id": job_id}
 
+    def retry_job(self, job_id: str) -> dict[str, Any]:
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise MusicError("任务不存在或已被删除", status_code=404)
+        if job["status"] in ("waiting", "downloading"):
+            return self._public(job)
+        job["status"] = "waiting"
+        job["progress"] = 0.0
+        job["downloaded"] = 0
+        job["speed"] = 0
+        job["error"] = ""
+        job["detail"] = ""
+        job["finished_at"] = None
+        job["_cancel"] = False
+        self._dirty = True
+        self._flush()
+        self.start()
+        self._wake.set()
+        return self._public(job)
+
+    def retry_failed(self) -> dict[str, Any]:
+        retried: list[dict[str, Any]] = []
+        for job in self._jobs.values():
+            if job["status"] == "failed":
+                job["status"] = "waiting"
+                job["progress"] = 0.0
+                job["downloaded"] = 0
+                job["speed"] = 0
+                job["error"] = ""
+                job["detail"] = ""
+                job["finished_at"] = None
+                job["_cancel"] = False
+                retried.append(self._public(job))
+        if retried:
+            self._dirty = True
+            self._flush()
+            self.start()
+            self._wake.set()
+        return {"jobs": retried}
+
     def clear_finished(self) -> int:
         removed = [
             job_id
@@ -1241,12 +1508,16 @@ class MusicManager:
         for job in self._jobs.values():
             if job["status"] == "downloading":
                 job["_cancel"] = True
-        for task in (self._worker, self._flusher):
-            if task is not None and not task.done():
-                task.cancel()
-        pending = [task for task in (self._worker, self._flusher) if task is not None]
+        pending = [
+            task
+            for task in (self._worker, self._flusher, *self._in_flight.values())
+            if task is not None and not task.done()
+        ]
+        for task in pending:
+            task.cancel()
         if pending:
             await asyncio.wait(pending, timeout=5)
+        self._in_flight.clear()
         self._flush()
 
     def _provider(self, platform: str):
@@ -1255,21 +1526,37 @@ class MusicManager:
             raise MusicError(f"暂不支持的音乐平台：{platform}")
         return provider
 
+    async def _run_job(self, job: dict[str, Any]) -> None:
+        try:
+            await self._process(job)
+        finally:
+            self._in_flight.pop(job["id"], None)
+            self._wake.set()
+
     async def _run_worker(self) -> None:
         while True:
-            job = self._next_waiting()
-            if job is None:
+            limit = max(1, music_settings.max_concurrency)
+            started_any = False
+            while len(self._in_flight) < limit:
+                job = self._next_waiting()
+                if job is None:
+                    break
+                job["status"] = "downloading"
+                task = asyncio.create_task(self._run_job(job))
+                self._in_flight[job["id"]] = task
+                started_any = True
+            if not started_any or len(self._in_flight) >= limit:
                 self._wake.clear()
+                if len(self._in_flight) < limit and self._next_waiting() is not None:
+                    continue
                 try:
                     await self._wake.wait()
                 except asyncio.CancelledError:
                     raise
-                continue
-            await self._process(job)
 
     def _next_waiting(self) -> dict[str, Any] | None:
         for job in self._jobs.values():
-            if job["status"] == "waiting":
+            if job["status"] == "waiting" and job["id"] not in self._in_flight:
                 return job
         return None
 
@@ -1286,9 +1573,13 @@ class MusicManager:
         track = job["source"]
         artist = str(track.get("artist") or "").split(" / ")[0].strip() or "未知歌手"
         title = str(track.get("title") or "").strip() or "未命名"
-        target_dir = _music_root() / PLATFORM_LABELS[platform] / _safe_name(artist, "未知歌手")
+        if music_settings.filename_template == "flat_dash":
+            target_dir = _music_root() / PLATFORM_LABELS[platform]
+            stem = _safe_name(f"{artist} - {title}", "未命名")
+        else:
+            target_dir = _music_root() / PLATFORM_LABELS[platform] / _safe_name(artist, "未知歌手")
+            stem = _safe_name(title, "未命名")
         target_dir.mkdir(parents=True, exist_ok=True)
-        stem = _safe_name(title, "未命名")
 
         def cancelled() -> bool:
             return bool(job.get("_cancel"))
@@ -1307,17 +1598,42 @@ class MusicManager:
 
         try:
             if platform in ("qq", "netease"):
+                fallback_chains = {
+                    "flac": ["flac", "mp3_320", "mp3_128"],
+                    "mp3_320": ["mp3_320", "mp3_128"],
+                    "auto": ["auto", "mp3_320", "mp3_128"],
+                    "mp3_128": ["mp3_128"],
+                }
+                if music_settings.auto_fallback_quality:
+                    candidates = fallback_chains.get(
+                        job["requested_quality"], [job["requested_quality"]]
+                    )
+                else:
+                    candidates = [job["requested_quality"]]
                 cookie_path = await prepare_cookie_file_live()
                 try:
-                    result = await provider.download_track_async(
-                        track,
-                        job["requested_quality"],
-                        target_dir,
-                        stem,
-                        cookie_path,
-                        on_progress,
-                        cancelled,
-                    )
+                    last_exc: MusicError | None = None
+                    result = None
+                    for q_try in candidates:
+                        try:
+                            result = await provider.download_track_async(
+                                track,
+                                q_try,
+                                target_dir,
+                                stem,
+                                cookie_path,
+                                on_progress,
+                                cancelled,
+                            )
+                            break
+                        except MusicDownloadCancelled:
+                            raise
+                        except MusicError as exc:
+                            last_exc = exc
+                            if cancelled() or q_try == candidates[-1]:
+                                raise
+                    if result is None and last_exc is not None:
+                        raise last_exc
                 finally:
                     if cookie_path is not None:
                         cookie_path.unlink(missing_ok=True)

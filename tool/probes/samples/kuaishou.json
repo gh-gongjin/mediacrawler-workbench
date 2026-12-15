@@ -1,0 +1,25 @@
+{
+  "platform": "kuaishou",
+  "batch": "A",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.pull.yximgs.com",
+  "resolution": {
+    "entry": "live.kuaishou.com 首页 SSR 数据",
+    "fields": [
+      "homeLiveStream[].playUrls[].adaptationSet.representation[].url"
+    ],
+    "join_rule": "还原 '\\u002F' 转义后直接取 URL，无需签名；服务端已下发完整线路",
+    "requires_login": false
+  },
+  "evidence": {
+    "home_http_status": 200,
+    "media_candidate_urls": 12,
+    "first_byte_status": 200,
+    "first_byte_read": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-10"
+}

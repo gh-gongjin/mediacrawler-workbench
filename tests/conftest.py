@@ -8,6 +8,7 @@
 Pytest configuration and shared fixtures
 """
 
+import os
 import pytest
 import sys
 from pathlib import Path
@@ -15,6 +16,12 @@ from pathlib import Path
 # 让测试按顶层包名导入服务端模块（server/ 是导入根）
 server_dir = Path(__file__).parent.parent / "server"
 sys.path.insert(0, str(server_dir))
+
+# 后台巡检会真去打直播平台接口：测试里必须关掉（单测不联网，也不能被风控）。
+# 需要验证巡检本身时直接构造 LivePatrol 并手动 tick，不走定时器。
+os.environ.setdefault("MW_LIVE_PATROL", "0")
+# 平台探针巡检同样会真去打平台接口（§25），测试里一并关掉后台调度。
+os.environ.setdefault("MW_LIVE_PROBE_PATROL", "0")
 
 
 @pytest.fixture(autouse=True)

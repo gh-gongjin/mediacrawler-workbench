@@ -50,7 +50,7 @@ from ..schemas.subtitle import (
     SubtitleTask,
     SubtitleTasksResponse,
 )
-from . import audio_scene, notifications, sense_voice
+from . import audio_scene, model_settings, notifications, sense_voice
 
 TASKS_PATH = RUNTIME_DIR / "subtitle_tasks.json"
 WHISPER_DIR = paths.MODELS_DIR / "whisper"
@@ -62,8 +62,20 @@ MAX_CONCURRENT = 1
 
 TRANSLATE_REPO = "JustFrederik/m2m_100_418m_ct2_int8"
 TRANSLATE_FILES = ("model.bin", "spm.128k.model", "shared_vocabulary.txt", "config.json")
-DIRECT_TARGETS = ("en", "ko", "ja")
+DIRECT_TARGETS = ("en", "ko", "ja", "zh")
 SOURCE_LANGS = ("zh", "en", "ko", "ja")
+
+# 目标语言的中文名，只用于拼大模型提示词
+LANG_NAMES = {"zh": "简体中文", "en": "英语", "ko": "韩语", "ja": "日语"}
+# 大模型翻译按条批量发：一条一条发既慢又丢上下文，整轨发又会被输出上限截断
+LLM_BATCH_SIZE = 20
+LLM_TRANSLATE_SYSTEM = (
+    "你是专业的影视字幕翻译。用户会给你一个 JSON 对象，其中 lines 是一段按顺序"
+    "排列的字幕行，请逐行从{source}翻译成{target}，要求口语自然、术语准确、"
+    "保留人名与专有名词的常用译法。只输出 JSON 对象："
+    '{{"lines": ["第一行译文", "第二行译文"]}}，行数与顺序必须与输入完全一致；'
+    "不要合并或拆分句子，不要输出序号、时间轴、原文或任何解释。"
+)
 
 WHISPER_TIERS = ("small", "medium", "large-v3")
 WHISPER_TIER_BYTES = {
@@ -303,6 +315,36 @@ def format_srt(segments: List[Tuple[float, float, str]]) -> str:
 
 def subtitle_path(video: Path, lang: str) -> Path:
     return video.with_suffix(f".{lang}.srt")
+
+
+def parse_llm_translation(reply: str, expected: int) -> Optional[List[str]]:
+    """把大模型回复解析成等长的译文列表；格式不对或条数不符就返回 None。
+
+    模型偶尔会裹一层 ```json 代码块、把 lines 塞进别的键，或者自作主张合并句子。
+    这类回复一旦写进 SRT 就是整轨错位，宁可判失败让调用方回退，也不硬凑。
+    """
+    text = str(reply or "").strip()
+    if not text:
+        return None
+    # 去掉 markdown 代码围栏（模型常见的手滑）
+    fence = re.match(r"^```[a-zA-Z]*\s*(.*?)\s*```$", text, flags=re.S)
+    if fence:
+        text = fence.group(1).strip()
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(data, dict):
+        # 只认 lines，别把 {"translations": [...], "note": "..."} 这类当成结果
+        data = data.get("lines")
+    if not isinstance(data, list) or len(data) != expected:
+        return None
+    lines: List[str] = []
+    for item in data:
+        if not isinstance(item, str):
+            return None
+        lines.append(item.strip())
+    return lines
 
 
 class SubtitleError(Exception):
@@ -622,6 +664,7 @@ class SubtitleManager:
             target=task.get("target") or "en",
             keep_source=bool(task.get("keep_source")),
             fast=bool(task.get("fast")),
+            high_quality=bool(task.get("high_quality")),
             model=task.get("model") or WHISPER_SIZE,
             status=task.get("status") or "queued",
             stage=task.get("stage") or "",
@@ -880,6 +923,7 @@ class SubtitleManager:
         keep_source: bool = False,
         model: Optional[str] = None,
         fast: bool = False,
+        high_quality: bool = False,
     ) -> SubtitleTask:
         path = self._media_path(ref)
         if target not in DIRECT_TARGETS:
@@ -890,7 +934,9 @@ class SubtitleManager:
         fast = bool(fast)
         if fast and target != "en":
             raise SubtitleError("快速模式只支持英语字幕", status_code=400)
-        # 快速模式就是「只出英文」：没有中文轨，保留原文无从谈起
+        # 英文轨由 Whisper 直接译出，没有「换翻译引擎」这回事；其余目标才谈得上选引擎
+        high_quality = bool(high_quality) and target != "en"
+        # 快速模式就是「只出英文」：没有原文轨，保留原文无从谈起
         keep_source = bool(keep_source) and not fast
         running = [
             task for task in self._tasks.values()
@@ -900,6 +946,7 @@ class SubtitleManager:
             and bool(task.get("keep_source")) == keep_source
             and str(task.get("model") or WHISPER_SIZE) == size
             and bool(task.get("fast")) == fast
+            and bool(task.get("high_quality")) == high_quality
         ]
         if running:
             return self._public(running[0])
@@ -914,7 +961,18 @@ class SubtitleManager:
                 detail="whisper",
                 status_code=409,
             )
-        if target != "en" and not self._translate_files_ready():
+        if high_quality:
+            # 走大模型就不需要本地翻译模型；但配置没备好要当场说清楚，
+            # 不能等识别跑完二十多分钟才在翻译阶段失败
+            try:
+                model_settings.resolve_settings()
+            except model_settings.ModelSettingsError as exc:
+                raise SubtitleError(
+                    "大模型翻译未配置，请先在「设置 · 模型服务」里填好服务商与密钥",
+                    exc.message,
+                    status_code=409,
+                ) from exc
+        elif target != "en" and not self._translate_files_ready():
             raise SubtitleError(
                 "翻译模型未下载，请先在字幕窗口下载模型",
                 detail="translate",
@@ -935,6 +993,7 @@ class SubtitleManager:
             "target": target,
             "keep_source": keep_source,
             "fast": fast,
+            "high_quality": high_quality,
             "model": size,
             "status": "queued",
             "stage": "",
@@ -1923,6 +1982,107 @@ class SubtitleManager:
             self._persist()
         return outputs
 
+    def _ask_llm_translation(
+        self,
+        config: Dict[str, str],
+        system: str,
+        lines: List[str],
+    ) -> Optional[List[str]]:
+        """把一批字幕交给大模型翻译；格式不对重试一次，仍不行返回 None。"""
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": json.dumps({"lines": lines}, ensure_ascii=False)},
+        ]
+        for attempt in range(2):
+            try:
+                # 这里在识别线程里跑（没有事件循环），asyncio.run 可用；
+                # 每批一次调用，顺带把 httpx 客户端也随批回收
+                reply = asyncio.run(
+                    model_settings.chat(config, messages, temperature=0.2)
+                )
+            except model_settings.ModelSettingsError as exc:
+                utils.logger.warning(
+                    f"[Subtitle] 大模型翻译失败（第 {attempt + 1} 次）：{exc.message}"
+                )
+                continue
+            except Exception as exc:  # noqa: BLE001 - 网络类异常同样按可重试处理
+                utils.logger.warning(
+                    f"[Subtitle] 大模型翻译异常（第 {attempt + 1} 次）：{exc}"
+                )
+                continue
+            parsed = parse_llm_translation(reply, len(lines))
+            if parsed is not None:
+                return parsed
+            utils.logger.warning("[Subtitle] 大模型返回的译文条数与输入不符，重试")
+        return None
+
+    def _translate_cues_llm(
+        self,
+        task: Dict[str, Any],
+        cues: List[Tuple[float, float, str]],
+        source_lang: str,
+        target_lang: str,
+        start_pct: int,
+        end_pct: int,
+    ) -> List[Tuple[float, float, str]]:
+        """用设置页配置的大模型逐批翻译字幕；时间轴仍沿用源轨的切分。
+
+        首批就失败说明配置或额度有问题，当场报错而不是静默降级成机翻——
+        用户是主动勾了「高质量」的，给他一份 M2M100 的译文等于骗人。
+        跑到一半失败则把剩下的整段交回离线模型，长视频不至于全废。
+        """
+        task["stage"] = "translating"
+        task["progress"] = start_pct
+        self._persist()
+        try:
+            config = model_settings.resolve_settings()
+        except model_settings.ModelSettingsError as exc:
+            raise SubtitleError(
+                "大模型翻译未配置，请先在「设置 · 模型服务」里填好服务商与密钥",
+                exc.message,
+                status_code=409,
+            ) from exc
+        system = LLM_TRANSLATE_SYSTEM.format(
+            source=LANG_NAMES.get(source_lang, source_lang),
+            target=LANG_NAMES.get(target_lang, target_lang),
+        )
+        total = len(cues)
+        outputs: List[Tuple[float, float, str]] = []
+        for offset in range(0, total, LLM_BATCH_SIZE):
+            self._check_cancel(task)
+            chunk = cues[offset:offset + LLM_BATCH_SIZE]
+            translated = self._ask_llm_translation(
+                config, system, [text for _start, _end, text in chunk]
+            )
+            if translated is None:
+                if offset == 0:
+                    raise SubtitleError(
+                        "大模型翻译失败，请检查「设置 · 模型服务」的配置或额度后重试",
+                        status_code=502,
+                    )
+                utils.logger.warning(
+                    f"[Subtitle] 大模型在第 {offset} 条起失败，剩余 {total - offset} 条改用离线模型"
+                )
+                self._load_translator()
+                outputs.extend(
+                    self._translate_cues(
+                        task,
+                        cues[offset:],
+                        source_lang,
+                        target_lang,
+                        int(task.get("progress") or start_pct),
+                        end_pct,
+                    )
+                )
+                return outputs
+            for (start, end, _text), text in zip(chunk, translated):
+                if text:
+                    outputs.append((start, end, text))
+            progress = start_pct + int((offset + len(chunk)) / total * (end_pct - start_pct))
+            task["progress"] = min(end_pct, progress)
+            self._persist()
+        return outputs
+
     def _recognize(
         self, task: Dict[str, Any], wav: Path
     ) -> Dict[str, List[Tuple[float, float, str]]]:
@@ -1980,13 +2140,25 @@ class SubtitleManager:
             result["en"] = english
             return result
 
+        # 视频本身就说目标语言（中文素材要中文字幕）：识别结果就是成品。
+        # 再翻一遍等于「自己译自己」，只会得到「的字得」这种崩坏的句子。
+        if source_lang == target:
+            result[target] = source_cues
+            return result
+
         task["stage"] = "loading_translate"
         task["progress"] = transcribe_end
         self._persist()
-        self._load_translator()
         self._check_cancel(task)
         if not source_lang:
             raise SubtitleError("无法识别素材语音的语种，暂时无法翻译", status_code=400)
+        if bool(task.get("high_quality")):
+            result[target] = self._translate_cues_llm(
+                task, source_cues, source_lang, target, transcribe_end + 5, 97
+            )
+            return result
+        self._load_translator()
+        self._check_cancel(task)
         result[target] = self._translate_cues(
             task, source_cues, source_lang, target, transcribe_end + 5, 97
         )

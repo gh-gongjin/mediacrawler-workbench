@@ -1,0 +1,26 @@
+{
+  "platform": "douyu",
+  "batch": "A",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.douyucdn2.cn / *.edgesrv.com（多线路逐条试）",
+  "resolution": {
+    "entry": "目录 → getEncryption 取签名描述符 → getH5PlayV1 带 11 字段签名表单 → 按 cdnsWithName 逐条重签",
+    "fields": ["data.rand_str", "data.key", "data.enc_data", "data.enc_time", "data.rtmp_url", "data.rtmp_live", "data.cdnsWithName[].cdn"],
+    "join_rule": "secret 迭代 enc_time 轮 md5 后拼 rid 与 tt 再取 md5 作为 auth；播放地址是 rtmp_url 与 rtmp_live 用斜杠拼接，不是单独一个字段；默认线路常被本机网络层拦，按多线路游标逐条试",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "signed_form_fields": 11,
+    "guest_did": true,
+    "descriptor_fields_present": 5,
+    "cdn_lines_tried": 4,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

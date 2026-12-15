@@ -3,6 +3,7 @@
     "title": "表现诊断",
     "description": "账号与作品的表现、留存与瓶颈诊断 · 不同平台按各自数据能力呈现",
     "lastSync": "上次同步",
+    "dataUntil": "数据截至",
     "rangeDays": "{{count}} 天",
     "sync": "同步数据",
     "syncing": "同步中…",

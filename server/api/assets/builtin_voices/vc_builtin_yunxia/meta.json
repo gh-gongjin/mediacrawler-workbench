@@ -1,0 +1,26 @@
+{
+ "name": "少年男声 · 剧情",
+ "prompt_text": "别急，我们先顺着这条线索往下查，说不定答案就藏在刚才忽略的那段对话里面。",
+ "duration": 7.6,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "男声",
+  "剧情",
+  "少年"
+ ],
+ "default_speed": 1.0,
+ "default_instruct": "",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 7.6,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.5,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.184,
+  "snr_db": 40.7,
+  "issues": []
+ }
+}

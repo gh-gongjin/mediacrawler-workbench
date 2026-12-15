@@ -526,3 +526,75 @@ def test_failure_keeps_warnings_collected_before_the_error(monkeypatch, mgr):
     assert task["status"] == "failed"
     assert task["warnings"] == ["保存后上传对话框一直没有关闭"]
 
+
+def test_scheduled_publish_delays_execution_and_cancels_cleanly(monkeypatch, mgr):
+    from datetime import datetime, timedelta
+
+    monkeypatch.setattr(channels, "PUBLISH_ENABLED", True)
+    monkeypatch.setattr(channels, "run", _success)
+    mgr._autostart = True
+    future = (datetime.now().astimezone() + timedelta(hours=1)).isoformat()
+    payload = _payload(platforms=["youtube"])
+    payload["scheduled_at"] = future
+
+    res = mgr.create(payload)
+    task_id = res["task_ids"][0]
+    task = mgr.get(task_id)
+    assert task["status"] == "queued"
+    assert task["scheduled_at"] != ""
+    assert "定时" in task["stage"]
+    assert task_id in mgr._timers
+
+    canceled = mgr.cancel(task_id)
+    assert canceled["status"] == "canceled"
+    assert task_id not in mgr._timers
+
+
+def test_scheduled_publish_rejects_past_or_invalid_time(mgr):
+    from datetime import datetime, timedelta
+
+    past = (datetime.now().astimezone() - timedelta(minutes=5)).isoformat()
+    payload = _payload(platforms=["youtube"])
+    payload["scheduled_at"] = past
+    with pytest.raises(PublishError) as exc:
+        mgr.create(payload)
+    assert "过期" in exc.value.message
+
+    payload["scheduled_at"] = "not-a-date"
+    with pytest.raises(PublishError) as exc2:
+        mgr.create(payload)
+    assert "格式无效" in exc2.value.message
+
+
+def test_scheduled_publish_rearms_on_restart(tmp_path):
+    from datetime import datetime, timedelta
+
+    store = tmp_path / "publish_tasks.json"
+    future_ts = (datetime.now().astimezone() + timedelta(hours=2)).timestamp()
+    store.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "tasks": [
+                    {
+                        "id": "sched-1",
+                        "work_id": "work-1",
+                        "platform": "youtube",
+                        "channel": "studio",
+                        "status": "queued",
+                        "stage": "定时 2026-12-07 19:00:00",
+                        "scheduled_at": "2026-12-07 19:00:00",
+                        "scheduled_ts": future_ts,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    reopened = manager.PublishManager(store_path=store, autostart=True)
+    assert reopened.get("sched-1")["status"] == "queued"
+    assert "sched-1" in reopened._timers
+    reopened.cancel("sched-1")
+
+

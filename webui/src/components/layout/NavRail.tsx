@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
   AudioLines,
+  BookOpen,
   Clapperboard,
   FileText,
   Film,
@@ -16,6 +17,7 @@ import {
   Link2,
   ListChecks,
   Music,
+  Radio,
   Search,
   Settings,
   SlidersHorizontal,
@@ -216,6 +218,21 @@ export function NavRail({ tab, onTabChange }: NavRailProps) {
       badge: <Badge value={t('nav.platforms', { count: MUSIC_PLATFORM_IDS.length })} />,
     },
     {
+      tab: 'ebooks',
+      label: t('nav.ebooks'),
+      icon: BookOpen,
+    },
+    {
+      tab: 'live',
+      label: t('nav.live'),
+      icon: Radio,
+      badge: (
+        <em className="ml-auto rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-sans text-[10.5px] font-medium not-italic text-emerald-700">
+          NEW
+        </em>
+      ),
+    },
+    {
       tab: 'tasks',
       label: t('nav.tasks'),
       icon: ListChecks,
@@ -296,6 +313,16 @@ export function NavRail({ tab, onTabChange }: NavRailProps) {
         />
       ),
       muted: configuredPlatforms === 0,
+    },
+    {
+      tab: 'live-settings',
+      label: t('nav.liveSettings'),
+      icon: Radio,
+      badge: (
+        <em className="ml-auto rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-sans text-[10.5px] font-medium not-italic text-emerald-700">
+          NEW
+        </em>
+      ),
     },
     { tab: 'publish-settings', label: t('nav.publishSettings'), icon: KeyRound },
   ]

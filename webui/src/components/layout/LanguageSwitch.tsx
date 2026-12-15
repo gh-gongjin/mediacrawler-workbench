@@ -10,9 +10,11 @@ import {
 } from '@/components/ui/select'
 
 const languages = [
-  { code: 'zh-CN', label: '中文' },
-  { code: 'en-US', label: 'EN' },
-  { code: 'ko-KR', label: '한국어' },
+  { code: 'zh-CN', label: '简体中文', short: '简中' },
+  { code: 'zh-TW', label: '繁體中文', short: '繁中' },
+  { code: 'en-US', label: 'English', short: 'EN' },
+  { code: 'ja-JP', label: '日本語', short: '日本語' },
+  { code: 'ko-KR', label: '한국어', short: '한국어' },
 ]
 
 export function LanguageSwitch({ className }: { className?: string }) {
@@ -24,10 +26,10 @@ export function LanguageSwitch({ className }: { className?: string }) {
     <Select value={i18n.language} onValueChange={(lang) => i18n.changeLanguage(lang)}>
       <SelectTrigger
         aria-label={t('language.label')}
-        className={cn('h-8 w-[82px] px-2 text-[11.5px] text-ink-secondary', className)}
+        className={cn('h-8 min-w-[82px] w-auto px-2 text-[11.5px] text-ink-secondary', className)}
       >
         <Globe className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-        <SelectValue>{currentLang.label}</SelectValue>
+        <SelectValue>{currentLang.short}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {languages.map((lang) => (

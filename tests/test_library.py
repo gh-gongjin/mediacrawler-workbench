@@ -105,6 +105,8 @@ def library_env(tmp_path, monkeypatch):
     monkeypatch.setattr(data_router, "DATA_DIR", data_dir)
     monkeypatch.setattr(paths, "DATA_HOME", tmp_path)
     monkeypatch.setattr(paths, "DATA_DIR", data_dir)
+    # 直播录制记录也在运行时目录里，不隔离的话真实录制会漏进临时素材库
+    monkeypatch.setattr(paths, "RUNTIME_DIR", tmp_path / ".runtime")
     # 音乐成品也并进素材库，测试期间必须挡住真实下载目录
     monkeypatch.setattr(paths, "DOWNLOADS_DIR", data_dir / "downloads")
     data_router._RECORD_CACHE.clear()
@@ -444,13 +446,15 @@ def test_library_facets_keep_other_dimensions_selectable(library_env, monkeypatc
     payload = client.get("/api/library/items", params={"source": "social"}).json()
 
     assert payload["total"] == 2
-    # 来源分面按全量算，选中社交后仍能看见视频站的数量
+    # 来源分面按全量算，选中社交后仍能看见其他来源的数量
     assert payload["facets"]["sources"] == {
         "social": 2,
         "video": 1,
         "web": 0,
         "music": 0,
+        "live": 0,
         "compose": 0,
+        "ebooks": 0,
     }
     # 类型分面按其余条件算，社交里只有一条视频
     assert payload["facets"]["types"] == {"video": 1, "gallery": 1, "article": 0, "audio": 0}
@@ -1306,3 +1310,67 @@ def test_download_materials_keeps_one_card_per_file(library_env, monkeypatch):
 
     assert len(materials) == 1
     assert materials[0]["id"] == "video:dl_real"
+
+
+def test_collect_materials_uses_ttl_cache_and_invalidation(library_env, monkeypatch):
+    library_router.invalidate_materials_cache()
+    calls = {"base": 0}
+
+    def _fake_base():
+        calls["base"] += 1
+        return [{"id": "social:1", "source": "social", "platform": "dy", "type": "video", "local": True}]
+
+    monkeypatch.setattr(library_router, "_base_materials", _fake_base)
+    monkeypatch.setattr(library_router, "_music_materials", lambda: [])
+    monkeypatch.setattr(library_router, "_live_materials", lambda: [])
+    monkeypatch.setattr(library_router, "_compose_materials", lambda: [])
+    monkeypatch.setattr(library_router, "_ebook_materials", lambda: [])
+
+    assert len(library_router.collect_materials()) == 1
+    assert len(library_router.collect_materials()) == 1
+    assert calls["base"] == 1
+
+    library_router.invalidate_materials_cache()
+    assert len(library_router.collect_materials()) == 1
+    assert calls["base"] == 2
+
+
+def test_matches_duration_size_broken_and_extended_keyword(library_env):
+    base_filters = {
+        "source": "all",
+        "platform": "all",
+        "type": "all",
+        "local": "all",
+        "favorited": "all",
+        "batch": "all",
+        "author": "all",
+        "hidden": "hide",
+        "hidden_ids": set(),
+        "keyword": "",
+        "broken": "all",
+        "min_duration": None,
+        "max_duration": None,
+        "min_size": None,
+        "max_size": None,
+    }
+    mat = {
+        "id": "social:x1",
+        "source": "social",
+        "platform": "dy",
+        "type": "video",
+        "local": True,
+        "local_path": "downloads/missing_file_xyz.mp4",
+        "batch_id": "",
+        "title": "标题A",
+        "author": "作者B",
+        "excerpt": "包含深度学习字幕内容",
+        "duration": 120,
+        "size": 25 * 1024 * 1024,
+        "collected_at": 1700000000,
+    }
+    assert library_router._matches(mat, {**base_filters, "keyword": "深度学习"}) is True
+    assert library_router._matches(mat, {**base_filters, "min_duration": 60, "max_duration": 300}) is True
+    assert library_router._matches(mat, {**base_filters, "max_duration": 60}) is False
+    assert library_router._matches(mat, {**base_filters, "min_size": 10 * 1024 * 1024}) is True
+    assert library_router._matches(mat, {**base_filters, "max_size": 10 * 1024 * 1024}) is False
+    assert library_router._matches(mat, {**base_filters, "broken": "yes"}) is True

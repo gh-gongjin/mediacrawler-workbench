@@ -81,6 +81,49 @@ export interface VideoSiteEpisodesResult {
   episodes: VideoSiteEpisode[]
   total: number
   notice: string
+  downloaded_indexes?: number[]
+}
+
+export type VideoSiteQualityId = 'best' | '1080p' | '720p' | '480p'
+
+export interface VideoSitePlatformSearchResult {
+  platform: string
+  platform_name: string
+  items: VideoSiteItem[]
+  total: number
+  notice: string
+  error: string
+}
+
+export interface VideoSiteSearchAllResult {
+  keyword: string
+  page: number
+  results: VideoSitePlatformSearchResult[]
+}
+
+export interface VideoSiteWatchlistItem {
+  id: string
+  platform: string
+  platform_name: string
+  item_id: string
+  title: string
+  cover: string
+  quality: VideoSiteQualityId
+  auto_download: boolean
+  last_episode_index: number
+  last_episode_total: number
+  updated_at: string
+}
+
+export interface VideoSiteWatchlistResponse {
+  items: VideoSiteWatchlistItem[]
+}
+
+export interface VideoSiteWatchlistCheckResponse {
+  checked: number
+  updated: number
+  enqueued_tasks: string[]
+  items: VideoSiteWatchlistItem[]
 }
 
 export type VideoSiteItemStatus =
@@ -124,6 +167,8 @@ export interface VideoSiteDownloadTask {
   finished_at: string
   elapsed: number
   notice: string
+  quality?: string
+  concurrency?: number
 }
 
 export interface VideoSiteDownloadsResult {

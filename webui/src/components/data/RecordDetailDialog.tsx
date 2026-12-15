@@ -33,6 +33,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { VideoStage } from '@/components/ui/video-stage'
 import { VideoProgressBar } from '@/components/ui/video-progress-bar'
+import { VideoToolbar } from '@/components/ui/video-toolbar'
+import { useVideoTools } from '@/hooks/useVideoTools'
 import { ImageViewer } from '@/components/library/ImageViewer'
 import { MediaOutputsAction } from '@/components/library/mediaOutputs/MediaOutputsAction'
 import { SummaryPanel } from '@/components/summary/SummaryDialog'
@@ -632,6 +634,11 @@ export function NoteDetailDialog({ note, onClose, favorite, actions }: NoteDetai
   const { t: ta } = useTranslation('ai')
   const locale = i18n.language
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const tools = useVideoTools({
+    videoRef,
+    title: note?.title,
+    resetKey: note?.id,
+  })
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const [resumeTime, setResumeTime] = useState(0)
   const [viewerIndex, setViewerIndex] = useState<number | null>(null)
@@ -823,33 +830,55 @@ export function NoteDetailDialog({ note, onClose, favorite, actions }: NoteDetai
                       </Button>
                     </div>
                   </div>
-                  <video
-                    ref={videoRef}
-                    key={note.id}
-                    controls
-                    playsInline
-                    preload="auto"
-                    poster={note.local_media.cover?.url}
-                    src={note.local_media.video.url}
-                    className="mt-2 max-h-[360px] w-full rounded-lg border border-line bg-black object-contain"
-                    onDoubleClick={handleFullscreen}
-                    onLoadedData={(event) => {
-                      if (hasBakedLetterbox(event.currentTarget)) {
-                        event.currentTarget.style.objectFit = 'cover'
+                  <div className="relative mt-2">
+                    <video
+                      ref={videoRef}
+                      key={note.id}
+                      controls
+                      controlsList="nofullscreen"
+                      playsInline
+                      preload="auto"
+                      poster={note.local_media.cover?.url}
+                      src={note.local_media.video.url}
+                      className={
+                        'max-h-[360px] w-full rounded-lg border border-line bg-black object-contain ' +
+                        (tools.mirrored ? 'scale-x-[-1]' : '')
                       }
-                    }}
-                  >
-                    {subtitles.tracks.map((track) => (
-                      <track
-                        key={track.key}
-                        kind="subtitles"
-                        src={track.src}
-                        srcLang={track.lang}
-                        label={track.label}
-                        default={track.default}
+                      onDoubleClick={handleFullscreen}
+                      onLoadedData={(event) => {
+                        if (hasBakedLetterbox(event.currentTarget)) {
+                          event.currentTarget.style.objectFit = 'cover'
+                        }
+                      }}
+                    >
+                      {subtitles.tracks.map((track) => (
+                        <track
+                          key={track.key}
+                          kind="subtitles"
+                          src={track.src}
+                          srcLang={track.lang}
+                          label={track.label}
+                          default={track.default}
+                        />
+                      ))}
+                    </video>
+                    <div className="absolute right-2.5 top-2.5 z-10">
+                      <VideoToolbar
+                        mirrored={tools.mirrored}
+                        playbackRate={tools.playbackRate}
+                        isRecording={tools.isRecording}
+                        recordSeconds={tools.recordSeconds}
+                        pipActive={tools.pipActive}
+                        onScreenshot={tools.takeScreenshot}
+                        onToggleRecord={tools.toggleRecording}
+                        onCycleRate={tools.cycleRate}
+                        onToggleMirror={tools.toggleMirror}
+                        onTogglePip={() => void tools.togglePip()}
+                        onToggleFullscreen={handleFullscreen}
+                        allowRate
                       />
-                    ))}
-                  </video>
+                    </div>
+                  </div>
                   <VideoProgressBar videoRef={videoRef} srcKey={note.id} className="mt-2" />
                   <div className="num mt-1 text-[10.5px] text-ink-faint">
                     {formatBytes(note.local_media.video.size)}

@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { companionApi, subtitleApi } from '@/lib/api'
+import { companionApi, modelSettingsApi, subtitleApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { cuesToSrt, mergeBilingual, parseSrt } from '@/lib/subtitles'
 import {
@@ -42,7 +42,7 @@ interface SubtitleDialogProps {
   audio?: boolean
 }
 
-const TARGETS: SubtitleTarget[] = ['en', 'ko', 'ja']
+const TARGETS: SubtitleTarget[] = ['zh', 'en', 'ko', 'ja']
 const LANGS: SubtitleLang[] = ['zh', 'en', 'ko', 'ja']
 const MODEL_SIZES: SubtitleModelSize[] = ['small', 'medium', 'large-v3']
 const STAGES = [
@@ -69,6 +69,8 @@ export function SubtitleDialog({ path, title, open, onOpenChange, onGenerated, a
   const queryClient = useQueryClient()
   const [target, setTarget] = useState<SubtitleTarget>('en')
   const [keepSource, setKeepSource] = useState(false)
+  // 默认离线（本地 M2M100）；勾上才把字幕分批发给设置页配置的大模型
+  const [highQuality, setHighQuality] = useState(false)
   const [modelSize, setModelSize] = useState<SubtitleModelSize>('small')
   const [task, setTask] = useState<SubtitleTask | null>(null)
   const [bilingualPending, setBilingualPending] = useState<string | null>(null)
@@ -102,12 +104,23 @@ export function SubtitleDialog({ path, title, open, onOpenChange, onGenerated, a
   const senseVoiceRuntimeMissing = senseVoiceFiles && !senseVoiceReady
   // 英文轨要靠 Whisper 做翻译，其余语种只需要识别 + 翻译模型
   const needsWhisper = target === 'en'
+  // 高质量模式把翻译交给大模型，本地翻译权重就不是前提了
+  const useLlm = highQuality && target !== 'en'
+  const settingsQuery = useQuery({
+    queryKey: ['modelSettings'],
+    queryFn: async () => (await modelSettingsApi.get()).data,
+    enabled: open && useLlm,
+    staleTime: 60000,
+  })
+  const llmMissing = useLlm && settingsQuery.data != null && !settingsQuery.data.configured
   const missingModels: ('sense_voice' | 'whisper' | 'translate')[] = []
   if (models && !senseVoiceFiles && !(needsWhisper && whisperReady)) {
     missingModels.push('sense_voice')
   }
   if (models && needsWhisper && !whisperReady) missingModels.push('whisper')
-  if (models && target !== 'en' && !models.translate.ready) missingModels.push('translate')
+  if (models && target !== 'en' && !useLlm && !models.translate.ready) {
+    missingModels.push('translate')
+  }
   const modelsMissing = missingModels.length > 0
 
   useEffect(() => {
@@ -149,7 +162,17 @@ export function SubtitleDialog({ path, title, open, onOpenChange, onGenerated, a
   }, [taskQuery.data, onGenerated, path, queryClient, t, audio])
 
   const startMutation = useMutation({
-    mutationFn: async () => (await subtitleApi.generate(path, target, keepSource, modelSize)).data,
+    mutationFn: async () =>
+      (
+        await subtitleApi.generate(
+          path,
+          target,
+          keepSource,
+          modelSize,
+          false,
+          highQuality && target !== 'en',
+        )
+      ).data,
     onSuccess: (data) => {
       setTask(data)
       // 识别要跑很久，别把人锁在弹窗里：任务转后台，进度去任务页看
@@ -213,7 +236,11 @@ export function SubtitleDialog({ path, title, open, onOpenChange, onGenerated, a
   const present = LANGS.filter((lang) => flags[lang])
   const hasExisting = present.length > 0
   const bilingualPairs = TARGETS.filter((lang) => flags[lang]).flatMap((lang) => {
-    const source = flags.zh ? 'zh' : LANGS.find((item) => item !== lang && flags[item])
+    // 源轨优先中文；目标本身就是中文时，退到另一种已有语种当源（英文原轨 + 中文译文）
+    const source =
+      flags.zh && lang !== 'zh'
+        ? 'zh'
+        : LANGS.find((item) => item !== lang && flags[item])
     return source ? [{ source, target: lang }] : []
   })
   const fileStem = path.split('/').pop()?.replace(/\.[^.]+$/, '') || 'subtitles'
@@ -359,6 +386,30 @@ export function SubtitleDialog({ path, title, open, onOpenChange, onGenerated, a
                     </p>
                   </div>
                   <SubtitlePositionSelect />
+                </div>
+              )}
+              {target !== 'en' && (
+                <div className="rounded-lg border border-line px-3 py-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-medium text-ink">
+                        {t('subtitle.highQuality')}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-4 text-ink-muted">
+                        {t('subtitle.highQualityDesc')}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={highQuality}
+                      onCheckedChange={setHighQuality}
+                      aria-label={t('subtitle.highQuality')}
+                    />
+                  </div>
+                  {llmMissing && (
+                    <p className="mt-2 text-[10.5px] leading-4 text-warn">
+                      {t('subtitle.highQualityUnconfigured')}
+                    </p>
+                  )}
                 </div>
               )}
               <div className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
@@ -575,6 +626,7 @@ export function SubtitleDialog({ path, title, open, onOpenChange, onGenerated, a
                 statusQuery.isLoading ||
                 modelsQuery.isLoading ||
                 modelsMissing ||
+                llmMissing ||
                 downloading
               }
               onClick={() => startMutation.mutate()}
@@ -582,9 +634,11 @@ export function SubtitleDialog({ path, title, open, onOpenChange, onGenerated, a
               {startMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {modelsMissing
                 ? t('subtitle.downloadFirst')
-                : flags[target]
-                  ? t('subtitle.regenerate')
-                  : t('subtitle.start')}
+                : llmMissing
+                  ? t('subtitle.highQualityNeedSetup')
+                  : flags[target]
+                    ? t('subtitle.regenerate')
+                    : t('subtitle.start')}
             </Button>
           )}
         </DialogFooter>

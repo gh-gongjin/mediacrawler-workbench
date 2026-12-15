@@ -315,6 +315,10 @@ class MusicSettingsResponse(BaseModel):
         False,
         description="下载完成后把歌名 / 歌手 / 专辑 / 歌词 / 封面写进音频文件自身",
     )
+    max_concurrency: int = Field(3, ge=1, le=6, description="最大并发下载数")
+    default_quality: str = Field("auto", description="默认下载音质")
+    auto_fallback_quality: bool = Field(True, description="高音质失败时自动降级音质")
+    filename_template: str = Field("artist_dir", description="文件命名模板")
 
 
 class MusicSettingsUpdateRequest(BaseModel):
@@ -323,3 +327,63 @@ class MusicSettingsUpdateRequest(BaseModel):
     embed_metadata: Optional[bool] = Field(
         None, description="内嵌元数据开关；不传则不修改"
     )
+    max_concurrency: Optional[int] = Field(None, ge=1, le=6, description="最大并发下载数")
+    default_quality: Optional[str] = Field(None, description="默认下载音质")
+    auto_fallback_quality: Optional[bool] = Field(None, description="高音质失败时自动降级")
+    filename_template: Optional[str] = Field(None, description="文件命名模板")
+
+
+class MusicLibraryBatchRequest(BaseModel):
+    paths: List[str] = Field(default_factory=list, max_length=200)
+
+
+class MusicLibraryBatchResponse(BaseModel):
+    updated: int = 0
+    skipped: int = 0
+    failed: List[MusicLibraryDeleteFailure] = Field(default_factory=list)
+
+
+class MusicTranscodeRequest(BaseModel):
+    paths: List[str] = Field(default_factory=list, max_length=100)
+    target_format: str = Field("mp3", pattern="^(mp3|m4a)$")
+    bitrate: str = Field("320k")
+
+
+class MusicTranscodeResponse(BaseModel):
+    converted: int = 0
+    skipped: int = 0
+    failed: List[MusicLibraryDeleteFailure] = Field(default_factory=list)
+
+
+class MusicSubscriptionCreateRequest(BaseModel):
+    platform: str
+    url: str
+    title: str = ""
+    quality: str = "auto"
+    known_ids: List[str] = Field(default_factory=list)
+
+
+class MusicSubscription(BaseModel):
+    id: str
+    platform: str
+    url: str
+    title: str
+    quality: str = "auto"
+    known_count: int = 0
+    last_synced_at: float = 0.0
+    last_added: int = 0
+    created_at: float = 0.0
+
+
+class MusicSubscriptionsResponse(BaseModel):
+    items: List[MusicSubscription] = Field(default_factory=list)
+
+
+class MusicSubscriptionSyncResponse(BaseModel):
+    subscription: MusicSubscription
+    added: int = 0
+    jobs: List[MusicJob] = Field(default_factory=list)
+    max_concurrency: Optional[int] = Field(None, ge=1, le=6, description="最大并发下载数")
+    default_quality: Optional[str] = Field(None, description="默认下载音质")
+    auto_fallback_quality: Optional[bool] = Field(None, description="高音质失败时自动降级")
+    filename_template: Optional[str] = Field(None, description="文件命名模板")

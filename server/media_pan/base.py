@@ -47,6 +47,7 @@ class PanFile:
     token: str = ""
     updated_at: int = 0
     children: List["PanFile"] = field(default_factory=list)
+    children_loaded: bool = True
 
     @property
     def total_size(self) -> int:
@@ -110,6 +111,17 @@ def flat_files(files: List[PanFile], fids: List[str]) -> List[PanFile]:
 
     walk(files)
     return picked
+
+
+def find_node(files: List[PanFile], fid: str) -> Optional[PanFile]:
+    for node in files:
+        if node.fid == fid:
+            return node
+        if node.is_dir:
+            found = find_node(node.children, fid)
+            if found is not None:
+                return found
+    return None
 
 
 def find_file(files: List[PanFile], fid: str) -> Optional[PanFile]:

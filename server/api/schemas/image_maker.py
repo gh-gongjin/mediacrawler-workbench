@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -47,6 +47,19 @@ class ImageMakerInpaintStatus(BaseModel):
     download: ImageMakerDownloadState = Field(default_factory=ImageMakerDownloadState)
 
 
+class ImageMakerMattingModelStatus(BaseModel):
+    ready: bool = False
+    loaded: bool = False
+    model: str = ""
+    bytes: int = 0
+    download: ImageMakerDownloadState = Field(default_factory=ImageMakerDownloadState)
+
+
+class ImageMakerMattingStatus(ImageMakerInpaintStatus):
+    loaded: bool = False
+    models: Dict[str, ImageMakerMattingModelStatus] = Field(default_factory=dict)
+
+
 class ImageMakerStatus(BaseModel):
     ready: bool = False
     runtime: bool = False
@@ -55,6 +68,16 @@ class ImageMakerStatus(BaseModel):
     downloaded_bytes: int = 0
     download: ImageMakerDownloadState = Field(default_factory=ImageMakerDownloadState)
     inpaint: ImageMakerInpaintStatus = Field(default_factory=ImageMakerInpaintStatus)
+    matting: ImageMakerMattingStatus = Field(default_factory=ImageMakerMattingStatus)
+
+
+class ImageMakerMattingRequest(BaseModel):
+    model: Literal["birefnet", "ppmattingv2"] = "birefnet"
+    roi: Optional[List[float]] = None
+    decontaminate: bool = True
+    feather: float = Field(0.0, ge=0.0, le=6.0)
+    erode: float = Field(0.0, ge=0.0, le=4.0)
+    force: bool = False
 
 
 class ImageMakerLine(BaseModel):
@@ -64,6 +87,7 @@ class ImageMakerLine(BaseModel):
     cy: int = 0
     size: int = 16
     vertical: bool = False
+    angle: float = 0.0
     box: List[List[int]] = Field(default_factory=list)
     # 原文字采样色；取不出时为空，由工作项回落默认色
     color: Optional[str] = None
@@ -104,7 +128,10 @@ class ImageMakerItemLine(BaseModel):
     color2: Optional[str] = None
     weight: int = 600
     vertical: bool = False
-    # 字体键：song / kai / xingkai / lishu / hei
+    angle: float = 0.0
+    align: str = "center"
+    letter_spacing: float = 0.0
+    # 字体键：song / kai / xingkai / lishu / hei，或自定义 font...
     font: str = "song"
     # 金属字描边
     stroke: bool = False
@@ -131,11 +158,26 @@ class ImageMakerItem(BaseModel):
     height: int = 0
     prepared: bool = False
     erased: bool = False
+    matted: bool = False
     lines: List[ImageMakerItemLine] = Field(default_factory=list)
     created_at: str = ""
     updated_at: str = ""
     image_stamp: str = ""
+    matte_stamp: str = ""
+    matte_model: Optional[str] = None
+    matte_roi: Optional[List[int]] = None
 
 
 class ImageMakerItemsResponse(BaseModel):
     items: List[ImageMakerItem] = Field(default_factory=list)
+
+
+class ImageMakerFromSourceRequest(BaseModel):
+    source_kind: str = Field(default="download", pattern="^(download|material)$")
+    source_ref: str = Field(..., min_length=1, max_length=1024)
+
+
+class ImageMakerSaveOutputResponse(BaseModel):
+    job_id: str = ""
+    filename: str = ""
+    path: str = ""

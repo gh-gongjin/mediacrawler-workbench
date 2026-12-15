@@ -1,0 +1,24 @@
+{
+  "platform": "missevan",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.bilivideo.com（d1-missevan04 与 d1-missevan104，FLV 与 HLS 是同一路流，URL 带 expires 签名）",
+  "resolution": {
+    "entry": "chatroom/open/list 找在播房间 → api/v2/live/<id> 一次拿状态与 channel 的拉流地址",
+    "fields": ["info.room.room_id", "info.room.status.open", "info.room.status.open_time", "info.room.name", "info.room.creator_username", "info.room.channel.flv_pull_url", "info.room.channel.hls_pull_url"],
+    "join_rule": "status.open=1 在播、=0 关播、缺字段或其它值一律 unknown；code 500030004 明确「没有这个房间」，其余非 0 是结构改版；只有 *.bilivideo.com 且路径后缀匹配的地址才算线路",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 20,
+    "play_lines": 2,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

@@ -1,0 +1,177 @@
+{
+  "page": {
+    "title": "プラットフォーム設定",
+    "description": "各プラットフォームのログイン状態を一元管理し、収集時にそのまま再利用できます（都度スキャン不要）。",
+    "loading": "プラットフォームのログイン状態を読み込み中…",
+    "empty": "設定可能なプラットフォームがありません",
+    "localOnly": "ログイン状態はローカルにのみ保存され、外部サーバーへ送信されることはありません。"
+  },
+  "summary": {
+    "configured": "{{count}} 件設定済み",
+    "incomplete": "{{count}} 件未完了"
+  },
+  "action": {
+    "checkAll": "すべて再検証",
+    "checking": "検証中…",
+    "check": "再検証",
+    "delete": "ログイン状態を削除",
+    "saveCookie": "Cookie を保存",
+    "clear": "クリア",
+    "cancel": "キャンセル",
+    "save": "保存"
+  },
+  "state": {
+    "saved": "設定済み",
+    "incomplete": "未完了",
+    "expired": "期限切れ",
+    "missing": "未設定",
+    "scanning": "ログイン中",
+    "savedApiBlocked": "ログイン済み · API 異常",
+    "savedBrowser": "ログイン済み",
+    "notRequired": "ログイン不要"
+  },
+  "group": {
+    "domestic": "SNS 収集 · 国内",
+    "foreign": "SNS 収集 · 海外",
+    "video_site": "動画サイト"
+  },
+  "rail": {
+    "total": "全 {{count}} プラットフォーム"
+  },
+  "card": {
+    "loginMethod": "ログイン方法",
+    "account": "アカウント",
+    "savedAt": "保存日時",
+    "lastChecked": "最終検証",
+    "profileState": "収集ブラウザのログイン状態",
+    "storage": "保存先",
+    "storageBrowser": "ローカルのブラウザプロファイルと設定ファイル",
+    "storageLocal": "ローカル設定ファイル",
+    "methodCookie": "Cookie を貼り付け",
+    "methodBrowser": "ブラウザでログイン",
+    "browserTitle": "ブラウザでログイン",
+    "browserHint": "開くとプラットフォームのログインページが表示されます。ログイン（有料会員アカウント含む）するとセッションがローカルのブラウザプロファイルに保存され、収集時に自動で再利用されます。",
+    "browserNotRequired": "このプラットフォームはゲストモードで収集するため、ログインは不要です。",
+    "browserOpen": "ブラウザを開いてログイン",
+    "browserOpening": "ブラウザを起動中…",
+    "browserOpened": "ブラウザを開きました。ログイン後にこのページへ戻ると自動で検証されます",
+    "browserOpenFailed": "ブラウザの起動に失敗しました：{{message}}",
+    "browserStatusTitle": "ログイン状態",
+    "browserStatusHint": "ログイン状態はローカルのブラウザプロファイルに保存されます。期限切れになると未ログインと表示され、「再検証」からいつでもローカルの Cookie を再確認できます。",
+    "waysTitle": "設定方法",
+    "scanTitle": "QR コードログイン",
+    "scanBadge": "推奨",
+    "scanVideoSite": "動画サイトはダウンロードページのブラウザ内でログインします（セッションはそのブラウザに保持されるため、ここでの個別設定は不要です）。",
+    "scanNoBrowser": "このプラットフォームは収集時にブラウザを起動しないため、Cookie を貼り付けて設定してください。",
+    "scanCookieOnly": "現在このプラットフォームは QR コードログインに非対応です。Cookie を貼り付けると収集時に自動適用されます（収集時のブラウザウィンドウで手動ログインも可能です）。",
+    "scanPlanned": "開くとブラウザが自動で起動し、QR コードをスキャンするだけで保存されます。次回以降の収集では再スキャン不要です。",
+    "scanOpen": "QR コードログインを開く",
+    "scanBrowserTitle": "ブラウザでログイン",
+    "scanBrowserHint": "開くとログインページが表示されます。ウィンドウ内でアカウントにログインすると、ログイン状態が自動で検出・保存されます（Cookie の手動コピー不要）。",
+    "scanBrowserOpen": "ログインウィンドウを開く",
+    "scanWorking": "ブラウザを起動中…",
+    "cookieTitle": "Cookie を貼り付け",
+    "cookieHint": "ログイン済みのブラウザから Cookie 文字列全体をコピーして貼り付けると、保存後の収集時に自動で適用されます。",
+    "cookiePlaceholder": "Cookie 文字列全体を貼り付け…",
+    "accountPlaceholder": "アカウントメモ（任意・識別用）",
+    "cookieMeta": "{{length}} 文字 · 最終保存 {{time}}",
+    "cookieEmpty": "Cookie はまだ保存されていません",
+    "maskedHint": "入力欄は保存済み Cookie のマスク表示です。新しい Cookie を貼り付けると上書きされます。",
+    "cookieUnsupported": "このプラットフォームはブラウザログイン専用のため、Cookie の貼り付けには非対応です。",
+    "usageTitle": "収集時の適用ルール",
+    "neverChecked": "未検証"
+  },
+  "profile": {
+    "notApplicable": "ブラウザログイン不要",
+    "unknown": "未確認",
+    "valid": "ログイン済み",
+    "missing": "未ログイン"
+  },
+  "check": {
+    "cookieOk": "認証情報あり",
+    "cookieIncomplete": "認証情報不足",
+    "cookieExpired": "ログイン期限切れ",
+    "cookieUnknown": "オフライン判定不可",
+    "apiOk": "API 正常",
+    "apiBlocked": "API 利用不可",
+    "apiUnknown": "API 未確認"
+  },
+  "options": {
+    "hint": "このプラットフォームでの収集時におけるブラウザウィンドウ、開始ページ、保存形式を一括設定します。収集開始時に設定センターから直接読み込まれます。"
+  },
+  "usage": {
+    "source": "ログイン方法",
+    "sourceValue": "デフォルトでここに保存されたログイン状態を使用",
+    "manual": "収集ページで手動入力した Cookie",
+    "manualValue": "ここでの設定より優先",
+    "expired": "保存済みログイン状態の期限切れ時",
+    "expiredValue": "収集ページに「プラットフォーム設定で再ログイン」と案内",
+    "auto": "自動巡回 / スケジュール収集",
+    "autoValue": "同様に再利用（追加のポップアップなし）"
+  },
+  "accounts": {
+    "rename": "名前を変更",
+    "renameTitle": "アカウント名を変更",
+    "renameDescription": "{{platform}} のアカウント「{{account}}」に分かりやすい名前を付けます。ログイン状態や収集設定には影響しません。",
+    "title": "アカウント（{{count}}）",
+    "hint": "同じプラットフォームで複数のアカウントを保存でき、収集時に自動でローテーションされます（収集ページで特定のアカウントに固定することも可能）。各アカウントは独立したブラウザプロファイルを使用します。",
+    "add": "アカウントを追加",
+    "addTitle": "アカウントを追加",
+    "addDescription": "{{platform}} のアカウント枠を追加します。今すぐ Cookie を貼り付けるか、作成後に QR コードログインで設定できます。",
+    "namePlaceholder": "アカウント名（例：メイン / サブ）",
+    "cookiePlaceholder": "このアカウントの Cookie 文字列全体を貼り付け（任意）",
+    "addHint": "保存しても既存のデフォルトアカウントは変更されません（未設定の場合は最初のアカウントがデフォルトになります）。",
+    "create": "アカウントを作成",
+    "empty": "アカウントがまだありません。下の「QR コードログイン」または「Cookie を貼り付け」から最初のアカウントを作成できます。",
+    "defaultTag": "デフォルト",
+    "setDefault": "デフォルトに設定",
+    "check": "検証",
+    "delete": "削除",
+    "deleteTitle": "アカウントを削除",
+    "deleteDescription": "削除すると、{{platform}} のアカウント「{{account}}」と保存されたログイン状態が削除されます。他のアカウントには影響しません。"
+  },
+  "delete": {
+    "title": "ログイン状態を削除",
+    "description": "削除すると、{{platform}} の収集時はブラウザを開いて QR コードでログインする方式に戻り、保存済みの Cookie もローカル設定から削除されます。"
+  },
+  "scan": {
+    "title": "{{platform}} · QR コードログイン",
+    "browserTitle": "{{platform}} · ブラウザログイン",
+    "description": "ブラウザで {{platform}} のログインページを開きました。QR コードをスキャンするとログイン状態を自動検出して保存し、ウィンドウは自動で閉じます。",
+    "browserDescription": "{{platform}} のログインページを開きました。ウィンドウ内でアカウントにログインすると、ログイン状態を自動検出して保存し、ウィンドウは自動で閉じます。",
+    "qrAlt": "{{platform}} ログイン QR コード",
+    "qrPlaceholder": "QR コードを取得中…",
+    "keepWindow": "ブラウザウィンドウはバックグラウンドで起動中です（閉じないでください）",
+    "confirm": "スキャン完了・ログイン状態を保存",
+    "browserConfirm": "ログイン完了・ログイン状態を保存",
+    "confirming": "確認中…",
+    "notReady": "認証情報がまだ検出されていません。スキャン完了を確認してからもう一度クリックしてください",
+    "expired": "QR コードログインのセッションが期限切れになりました。もう一度開き直してください",
+    "status": {
+      "starting": "ブラウザを起動中",
+      "waiting": "スキャン待機中",
+      "saved": "ログイン状態を保存しました",
+      "failed": "QR コードログインに失敗しました",
+      "cancelled": "キャンセルしました"
+    }
+  },
+  "toast": {
+    "saved": "Cookie を保存しました",
+    "saveFailed": "保存に失敗しました：{{message}}",
+    "deleted": "ログイン状態を削除しました",
+    "deleteFailed": "削除に失敗しました：{{message}}",
+    "checked": "検証が完了しました",
+    "checkedAll": "すべてのプラットフォームの検証が完了しました",
+    "checkFailed": "検証に失敗しました：{{message}}",
+    "scanSaved": "{{platform}} のログイン状態を保存しました",
+    "scanFailed": "QR コードログインに失敗しました：{{message}}",
+    "accountCreated": "アカウントを作成しました",
+    "accountCreateFailed": "アカウントの作成に失敗しました：{{message}}",
+    "accountUpdated": "アカウントを更新しました",
+    "accountUpdateFailed": "アカウントの更新に失敗しました：{{message}}",
+    "accountDeleted": "アカウントを削除しました",
+    "accountDeleteFailed": "アカウントの削除に失敗しました：{{message}}",
+    "defaultAccountSet": "デフォルトアカウントに設定しました",
+    "defaultAccountFailed": "デフォルトアカウントの設定に失敗しました：{{message}}"
+  }
+}

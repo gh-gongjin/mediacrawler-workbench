@@ -21,7 +21,8 @@
 - **无对白的动作段单独补候选**（``build_action_segments``）：短剧常有整场打斗
   一句台词都没有，只按对白分段时这段根本不存在，成品还会在打斗中间截断；
   用「电平连续偏高 + 无对白 + 有声音事件」补成 ``kind=action`` 的段，没有文本
-  四维分，只按声音强度折算总分。
+  四维分，只按声音强度折算总分。P1.0 再加上 2fps 帧差运动与镜头切换密度，
+  避免纯爆炸声把静态烟雾选成动作高光。
 
 结果落盘：``.runtime/highlights/index.json``（左栏打标用）+ ``{hash}.json``（完整结果）。
 """
@@ -45,7 +46,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import paths
 from media_downloader.ffmpeg import ffmpeg_path
 
-from . import audio_scene, model_settings
+from . import audio_scene, model_settings, visual_action
 from ._background import BackgroundTaskMixin
 from .subtitle import SubtitleError, subtitle_manager
 
@@ -74,6 +75,14 @@ DEV_PENALTY = 0.35
 # 停顿时长信号会把它误判成强边界，这里反向扣回来。
 W_FILLER = 0.8
 LEADING_FILLERS = ("呃", "啊", "嗯", "额", "哦", "诶", "唉")
+# 短视频平台（竖屏）自动出片的硬门槛。候选池仍保留低分/高信息量段给合集，
+# 但自动发 Shorts 时不能把“脱离上下文听不懂”的段硬推出去。
+SHORTS_MIN_SCORE = 5.5
+SHORTS_MIN_HOOK = 4.0
+SHORTS_MIN_STANDALONE = 4.0
+# 段首如果是这些承接词，说明上一刀切在句子中间：能往后推就往后推，
+# 推不动也至少把 risky 标出来，不能当完整开头直接发布。
+MID_SENTENCE_STARTS = ("然后", "所以", "但是", "不过", "而且", "接着", "于是")
 # 只在边界分数的局部峰值处切：宁可段长一点，也不切在语义半截
 PEAK_WINDOW = 2
 PEAK_MIN_SCORE = 0.6
@@ -103,8 +112,14 @@ ACTION_LOUD_RATIO = 0.5
 ACTION_LOUD_FLOOR = 0.015
 # 动作段最短时长：几秒钟的碰撞声只是转场
 ACTION_MIN_SECONDS = 6.0
-# 上限和「每段时长」默认档对齐，再长就只留电平最高的窗口
-ACTION_MAX_SECONDS = 60.0
+# 上限按 Shorts 的完播窗口收紧：超过 45 秒只留视觉/声音联合得分最高的窗口。
+ACTION_MAX_SECONDS = 45.0
+# 长动作段裁剪后的目标长度：取原段 70%，落在 20–45 秒之间。
+ACTION_TRIM_RATIO = 0.70
+# 视觉动作分下限；低于它且声音事件也不强时，不硬算动作段。
+ACTION_VISUAL_FLOOR = 0.10
+# 声音事件 90 分位达到这个值，视为爆炸/撞击足够强，允许无画面运动的段保留。
+ACTION_EVENT_STRONG = 0.45
 # 两段高能之间安静不到这个秒数就并成同一次动作
 ACTION_GAP_SECONDS = 3.0
 # 与对白段留的缝：切在话音中间会很突兀
@@ -550,6 +565,23 @@ def _cosine(left: set, right: set) -> float:
     return inter / math.sqrt(len(left) * len(right))
 
 
+def _starts_mid_sentence(text: str) -> bool:
+    """段首是不是上一句的尾巴。
+
+    只认强信号：以“了/的”开头且后面紧跟标点（“了，还好……”），或者以
+    “然后/所以/但是/不过/而且”这类承接词开头。不要把所有“这/那”都判死，
+    “这个世界是可以作弊的”本身是完整钩子。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return True
+    if body.startswith(("了", "的")) and (
+        len(body) == 1 or body[1] in "，,、。；;：:"
+    ):
+        return True
+    return body.startswith(MID_SENTENCE_STARTS)
+
+
 def _is_fragment(text: str) -> bool:
     """依附句判定。
 
@@ -565,6 +597,28 @@ def _is_fragment(text: str) -> bool:
     if len(plain) <= 2:
         return True
     return len(body) <= FRAGMENT_MAX_CHARS and not body.endswith(SENTENCE_END)
+
+
+def shorts_quality(segment: Dict[str, Any]) -> bool:
+    """Shorts 自动出片的硬门槛，不用于合集候选。
+
+    - 动作段没有文本，只看 ``shorts`` 分数；
+    - 对白段必须同时满足钩子、独立性和总分，避免把“了，还好……”发出去。
+    """
+    try:
+        score = float(segment.get("shorts") or 0)
+    except (TypeError, ValueError):
+        return False
+    if score < SHORTS_MIN_SCORE:
+        return False
+    if str(segment.get("kind") or "") == "action":
+        return True
+    try:
+        hook = float(segment.get("hook") or 0)
+        standalone = float(segment.get("standalone") or 0)
+    except (TypeError, ValueError):
+        return False
+    return hook >= SHORTS_MIN_HOOK and standalone >= SHORTS_MIN_STANDALONE
 
 
 def boundary_scores(cues: Sequence[Tuple[float, float, str]]) -> List[float]:
@@ -937,7 +991,7 @@ def settle_segments(
         steps = 0
         while skip < end - start - 1 and steps < TRIM_MAX_STEPS:
             head = cues[start + skip][2]
-            if not _is_fragment(head):
+            if not (_is_fragment(head) or _starts_mid_sentence(head)):
                 break
             # 推掉之后剩下的时长不能低于段长的 70%，否则宁可保留碎片句
             remain = float(cues[end - 1][1]) - float(cues[start + skip + 1][0])
@@ -982,6 +1036,14 @@ def settle_segments(
                 "why": str(item.get("why") or ""),
                 "trim": skip + 1,
                 "risky": standalone <= STANDALONE_RISK,
+                "shorts_ready": shorts_quality(
+                    {
+                        "shorts": shorts,
+                        "hook": hook,
+                        "standalone": standalone,
+                        "kind": str(item.get("kind") or "story"),
+                    }
+                ),
                 "thumb": f"seg{len(settled) + 1:02d}.jpg",
             }
         )
@@ -998,6 +1060,78 @@ def _best_score(segment: Dict[str, Any]) -> float:
     认可就值得留在候选里。只看 shorts 会把「适合进合集」的段全砍掉。
     """
     return max(float(segment.get("shorts") or 0), float(segment.get("comp") or 0))
+
+
+def load_danmaku_offsets(video_path: Path) -> List[float]:
+    """读取与直播录播同目录的 ``.danmaku.jsonl``，返回相对开播秒数列表。"""
+    danmaku_path = video_path.with_suffix(".danmaku.jsonl")
+    if not danmaku_path.is_file():
+        return []
+    offsets: List[float] = []
+    first_ts: Optional[float] = None
+    try:
+        with danmaku_path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if "offset_sec" in row and row["offset_sec"] is not None:
+                    try:
+                        offsets.append(max(0.0, float(row["offset_sec"])))
+                        continue
+                    except (TypeError, ValueError):
+                        pass
+                ts_val = row.get("ts") or row.get("timestamp")
+                if ts_val is not None:
+                    try:
+                        ts = float(ts_val)
+                        if first_ts is None:
+                            first_ts = ts
+                        offsets.append(max(0.0, ts - first_ts))
+                    except (TypeError, ValueError):
+                        continue
+    except OSError:
+        return []
+    return sorted(offsets)
+
+
+def apply_danmaku_boost(
+    segments: Sequence[Dict[str, Any]], offsets: Sequence[float]
+) -> List[Dict[str, Any]]:
+    """按分段内的弹幕密度（相对整场均值）为高光候选段加权。"""
+    items = [dict(seg) for seg in segments]
+    if not items or not offsets:
+        return items
+    rates: List[float] = []
+    counts: List[int] = []
+    for seg in items:
+        s = float(seg.get("start") or 0.0)
+        e = float(seg.get("end") or s)
+        dur = max(1.0, e - s)
+        cnt = sum(1 for off in offsets if s <= off <= e)
+        counts.append(cnt)
+        rates.append(cnt / dur)
+    non_zero = [r for r in rates if r > 0]
+    if not non_zero:
+        return items
+    avg_rate = sum(non_zero) / len(non_zero)
+    for seg, cnt, rate in zip(items, counts, rates):
+        seg["danmaku_count"] = cnt
+        if cnt < 3 or avg_rate <= 0:
+            continue
+        ratio = rate / avg_rate
+        if ratio < 1.3:
+            continue
+        bonus = round(min(1.5, max(0.3, (ratio - 1.0) * 0.6)), 2)
+        seg["danmaku_boost"] = bonus
+        seg["shorts"] = round(min(10.0, float(seg.get("shorts") or 0) + bonus), 2)
+        seg["comp"] = round(min(10.0, float(seg.get("comp") or 0) + bonus), 2)
+        seg["shorts_ready"] = seg["shorts"] >= SHORTS_MIN_SCORE
+    return items
 
 
 def select_highlights(
@@ -1148,16 +1282,68 @@ def _loudest_window(
     return best_start
 
 
+def _best_action_window(
+    levels: Sequence[Tuple[float, float]],
+    motion: Sequence[Tuple[float, float]],
+    cuts: Sequence[float],
+    start: float,
+    end: float,
+    length: float,
+) -> float:
+    """在长动作段里找「声音 + 画面」综合分最高的定长窗口。
+
+    视觉信号不可用时回退到原来的最响窗口，保证旧素材行为不突变。
+    """
+    if end - start <= length:
+        return start
+    if not motion:
+        return _loudest_window(levels, start, end, length)
+    latest = end - length
+    candidates: List[float] = []
+    cursor = start
+    while cursor <= latest + 1e-6:
+        candidates.append(cursor)
+        cursor += 1.0
+    for cut in cuts:
+        value = float(cut)
+        if start <= value <= latest:
+            candidates.append(value)
+    if not candidates:
+        return start
+    audio_values: List[float] = []
+    for candidate in candidates:
+        inside = [
+            value
+            for second, value in levels
+            if candidate <= second <= candidate + length
+        ]
+        audio_values.append(sum(inside) / len(inside) if inside else 0.0)
+    max_audio = max(audio_values) if audio_values else 0.0
+    best_start, best_score = start, -1.0
+    for candidate, audio in zip(candidates, audio_values):
+        audio_score = audio / max_audio if max_audio > 0 else 0.0
+        visual = visual_action.window_features(
+            motion, cuts, candidate, candidate + length
+        )["score"]
+        score = 0.45 * audio_score + 0.55 * visual
+        if score > best_score:
+            best_start, best_score = candidate, score
+    return best_start
+
+
 def plan_action_spans(
     levels: Sequence[Tuple[float, float]],
     events: Sequence[Tuple[float, float]],
     speech: Sequence[Tuple[float, float]],
     duration: float,
+    motion: Sequence[Tuple[float, float]] = (),
+    cuts: Sequence[float] = (),
 ) -> List[Tuple[float, float]]:
     """找「无对白 + 电平持续偏高 + 确实有声音事件」的区间。
 
     电平闸门按全片中位电平取（片子之间响度差太多，绝对阈值不可比）；事件闸门
-    再确认一次，BGM 间奏电平也高但并不存在喊叫/撞击。
+    再确认一次，BGM 间奏电平也高但并不存在喊叫/撞击。P1.0 再加视觉动作分：
+    长段按声音+画面综合分裁到 20–45 秒，优先保留真的在打斗的窗口。
     """
     if not levels or not events:
         return []
@@ -1178,7 +1364,7 @@ def plan_action_spans(
             runs.append([second, second + audio_scene.FRAME_SECONDS])
 
     covered = _merge_ranges(speech)
-    found: List[Tuple[float, float, float]] = []
+    found: List[Dict[str, Any]] = []
     for run_start, run_end in runs:
         if limit:
             run_end = min(run_end, limit)
@@ -1186,16 +1372,51 @@ def plan_action_spans(
             if finish - begin < ACTION_MIN_SECONDS:
                 continue
             if finish - begin > ACTION_MAX_SECONDS:
-                begin = _loudest_window(levels, begin, finish, ACTION_MAX_SECONDS)
-                finish = begin + ACTION_MAX_SECONDS
+                length = min(
+                    ACTION_MAX_SECONDS,
+                    max(20.0, (finish - begin) * ACTION_TRIM_RATIO),
+                )
+                begin = _best_action_window(
+                    levels, motion, cuts, begin, finish, length
+                )
+                finish = begin + length
             inside = [value for second, value in events if begin <= second <= finish]
-            if not inside or _percentile(inside, 0.9) < ACTION_EVENT_MIN:
+            if not inside:
                 continue
-            energy = sum(value for second, value in levels if begin <= second <= finish)
-            found.append((-energy, begin, finish))
+            event_score = _percentile(inside, 0.9)
+            if event_score < ACTION_EVENT_MIN:
+                continue
+            visual = visual_action.window_features(motion, cuts, begin, finish)
+            if (
+                motion
+                and visual["score"] < ACTION_VISUAL_FLOOR
+                and event_score < ACTION_EVENT_STRONG
+            ):
+                continue
+            energy = sum(
+                value for second, value in levels if begin <= second <= finish
+            )
+            found.append(
+                {
+                    "begin": begin,
+                    "finish": finish,
+                    "energy": energy,
+                    "visual": visual["score"],
+                }
+            )
 
-    found.sort()
-    return sorted((begin, finish) for _energy, begin, finish in found[:ACTION_MAX_COUNT])
+    if not found:
+        return []
+    max_energy = max(item["energy"] for item in found) or 1.0
+    found.sort(
+        key=lambda item: -(
+            0.55 * (item["energy"] / max_energy) + 0.45 * item["visual"]
+        )
+    )
+    return sorted(
+        (item["begin"], item["finish"])
+        for item in found[:ACTION_MAX_COUNT]
+    )
 
 
 def build_action_segments(
@@ -1204,17 +1425,19 @@ def build_action_segments(
     cues: Sequence[Tuple[float, float, str]],
     settled: Sequence[Dict[str, Any]],
     duration: float,
+    motion: Sequence[Tuple[float, float]] = (),
+    cuts: Sequence[float] = (),
 ) -> List[Dict[str, Any]]:
     """无对白动作段 → 候选段。
 
-    没有台词就没有四维文本分，总分只按声音强度折算（2 分底、10 分封顶到 7 分），
-    免得纯音效把有信息的对白段全压下去；``first``/``text`` 留空，界面按
-    ``kind=action`` 显示「动作」，发布文案用素材名兜底。
+    没有台词就没有四维文本分，总分按声音强度和视觉动作分折算：有视觉信号时
+    声音/画面对半，没有时退回原来的纯声音口径，避免旧素材分数整体漂移。
+    ``first``/``text`` 留空，界面按 ``kind=action`` 显示「动作」。
     """
     if not settled or not levels or not events:
         return []
     speech = [(float(cue[0]), float(cue[1])) for cue in cues]
-    spans = plan_action_spans(levels, events, speech, duration)
+    spans = plan_action_spans(levels, events, speech, duration, motion, cuts)
     if not spans:
         return []
     ranges = [(float(item["start"]), float(item["end"])) for item in settled] + spans
@@ -1223,7 +1446,17 @@ def build_action_segments(
     for (begin, finish), sound in zip(spans, sounds[len(settled) :]):
         if sound is None:
             continue
-        score = round(min(10.0, 2.0 + 0.5 * float(sound)), 1)
+        visual = visual_action.window_features(motion, cuts, begin, finish)
+        if motion:
+            score = round(
+                min(10.0, 0.50 * float(sound) + 0.50 * (2.0 + 8.0 * visual["score"])),
+                1,
+            )
+        else:
+            score = round(min(10.0, 2.0 + 0.5 * float(sound)), 1)
+        why = "无对白动作段：喊叫与撞击声密集"
+        if visual["score"] > 0:
+            why += "，画面运动/切镜密集"
         rows.append(
             {
                 "i": 0,
@@ -1239,10 +1472,12 @@ def build_action_segments(
                 "shorts": score,
                 "comp": score,
                 "sound": round(float(sound), 1),
+                "visual": round(float(visual["score"]), 2),
                 "kind": "action",
-                "why": "无对白动作段：喊叫与撞击声密集",
+                "why": why,
                 "trim": 1,
                 "risky": False,
+                "shorts_ready": score >= SHORTS_MIN_SCORE,
                 "thumb": "",
             }
         )
@@ -1545,6 +1780,12 @@ class HighlightsManager(BackgroundTaskMixin):
                     loudness = await asyncio.to_thread(audio_scene.frame_loudness, wav) or []
             finally:
                 await asyncio.to_thread(_delete_quietly, wav)
+            # 视觉动作扫描失败不阻断分析：退回原来的纯声音动作口径
+            visual: Dict[str, Any] = {}
+            try:
+                visual = await asyncio.to_thread(visual_action.scan, path, duration)
+            except Exception:
+                visual = {}
             sounds = score_sound(sound_frames, cues, spans)
             if task.get("_cancel"):
                 raise _Canceled()
@@ -1599,9 +1840,16 @@ class HighlightsManager(BackgroundTaskMixin):
                 cues,
                 settled,
                 duration,
+                visual.get("motion") or (),
+                visual.get("cuts") or (),
             )
             if action:
                 settled = list(settled) + action
+            danmaku_offsets = await asyncio.to_thread(load_danmaku_offsets, path)
+            if danmaku_offsets:
+                settled = await asyncio.to_thread(
+                    apply_danmaku_boost, settled, danmaku_offsets
+                )
             # 分段覆盖全片只为给高光提供参照系；落盘只留够格的几段
             segments, timeline, selection = await asyncio.to_thread(select_highlights, settled)
 
@@ -1633,6 +1881,10 @@ class HighlightsManager(BackgroundTaskMixin):
                 # 全片切分结果：只有时间与分数，概览条用它画高光分布
                 "timeline": timeline,
                 "selection": selection,
+                "visual_action": {
+                    "sample_fps": float(visual.get("sample_fps") or 0),
+                    "cut_count": len(visual.get("cuts") or []),
+                },
             }
             await asyncio.to_thread(_write_json, _record_path(material_id), record, 1)
 

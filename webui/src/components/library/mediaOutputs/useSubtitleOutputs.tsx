@@ -24,7 +24,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { SubtitlePositionSelect } from '@/components/ui/subtitle-position-select'
 import { VideoStage } from '@/components/ui/video-stage'
-import { companionApi, libraryApi, subtitleApi } from '@/lib/api'
+import { companionApi, libraryApi, modelSettingsApi, subtitleApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { cuesToSrt, mergeBilingual, parseSrt } from '@/lib/subtitles'
 import { useSubtitleLine } from '@/lib/subtitlePrefs'
@@ -57,7 +57,7 @@ import {
 } from './PanelBits'
 import type { PanelView } from './types'
 
-const TARGETS: SubtitleTarget[] = ['en', 'ko', 'ja']
+const TARGETS: SubtitleTarget[] = ['zh', 'en', 'ko', 'ja']
 const LANGS: SubtitleLang[] = ['zh', 'en', 'ko', 'ja']
 const MODEL_SIZES: SubtitleModelSize[] = ['small', 'medium', 'large-v3']
 
@@ -104,6 +104,8 @@ export function useSubtitleOutputs({
   const [target, setTarget] = useState<SubtitleTarget>('en')
   const [keepSource, setKeepSource] = useState(false)
   const [fastMode, setFastMode] = useState(false)
+  // 默认离线（本地 M2M100）；勾上才把字幕分批发给设置页配置的大模型
+  const [highQuality, setHighQuality] = useState(false)
   const [modelSize, setModelSize] = useState<SubtitleModelSize>('small')
   const [advanced, setAdvanced] = useState(false)
   const [task, setTask] = useState<SubtitleTask | null>(null)
@@ -146,12 +148,23 @@ export function useSubtitleOutputs({
   const senseVoiceRuntimeMissing = senseVoiceFiles && !senseVoiceReady
   // 英文轨要靠 Whisper 做翻译，其余语种只需要识别 + 翻译模型
   const needsWhisper = target === 'en'
+  // 高质量模式把翻译交给大模型，本地翻译权重就不是前提了
+  const useLlm = highQuality && target !== 'en'
+  const settingsQuery = useQuery({
+    queryKey: ['modelSettings'],
+    queryFn: async () => (await modelSettingsApi.get()).data,
+    enabled: open && useLlm,
+    staleTime: 60000,
+  })
+  const llmMissing = useLlm && settingsQuery.data != null && !settingsQuery.data.configured
   const missingModels: ('sense_voice' | 'whisper' | 'translate')[] = []
   if (models && !senseVoiceFiles && !(needsWhisper && whisperReady)) {
     missingModels.push('sense_voice')
   }
   if (models && needsWhisper && !whisperReady) missingModels.push('whisper')
-  if (models && target !== 'en' && !models.translate.ready) missingModels.push('translate')
+  if (models && target !== 'en' && !useLlm && !models.translate.ready) {
+    missingModels.push('translate')
+  }
   const modelsMissing = missingModels.length > 0
 
   useEffect(() => {
@@ -242,7 +255,16 @@ export function useSubtitleOutputs({
 
   const startMutation = useMutation({
     mutationFn: async () =>
-      (await subtitleApi.generate(path, target, keepSource, modelSize, fastMode)).data,
+      (
+        await subtitleApi.generate(
+          path,
+          target,
+          keepSource,
+          modelSize,
+          fastMode,
+          highQuality && target !== 'en',
+        )
+      ).data,
     onSuccess: (data) => setTask(data),
   })
   const cancelMutation = useMutation({
@@ -317,7 +339,11 @@ export function useSubtitleOutputs({
     burnOptions[0]
   const burnOutputs = status?.burns ?? []
   const bilingualPairs = TARGETS.filter((lang) => flags[lang]).flatMap((lang) => {
-    const source = flags.zh ? 'zh' : LANGS.find((item) => item !== lang && flags[item])
+    // 源轨优先中文；目标本身就是中文时，退到另一种已有语种当源（英文原轨 + 中文译文）
+    const source =
+      flags.zh && lang !== 'zh'
+        ? 'zh'
+        : LANGS.find((item) => item !== lang && flags[item])
     return source ? [{ source, target: lang }] : []
   })
   const fileStem = path.split('/').pop()?.replace(/\.[^.]+$/, '') || 'subtitles'
@@ -561,6 +587,30 @@ export function useSubtitleOutputs({
                 }}
                 aria-label={t('subtitle.fastMode')}
               />
+            </div>
+          )}
+          {target !== 'en' && (
+            <div className="rounded-[10px] border border-line bg-app-surface px-2.5 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block text-[11.5px] font-medium text-ink-secondary">
+                    {t('subtitle.highQuality')}
+                  </span>
+                  <span className="mt-0.5 block text-[10px] leading-4 text-ink-muted">
+                    {t('subtitle.highQualityDesc')}
+                  </span>
+                </span>
+                <Switch
+                  checked={highQuality}
+                  onCheckedChange={setHighQuality}
+                  aria-label={t('subtitle.highQuality')}
+                />
+              </div>
+              {llmMissing && (
+                <p className="mt-1.5 text-[10px] leading-4 text-warn">
+                  {t('subtitle.highQualityUnconfigured')}
+                </p>
+              )}
             </div>
           )}
         </Sect>
@@ -1008,7 +1058,7 @@ export function useSubtitleOutputs({
           variant="outline"
           size="sm"
           className="h-8 gap-1.5 px-3 text-[12px]"
-          disabled={startMutation.isPending || modelsMissing || downloading}
+          disabled={startMutation.isPending || modelsMissing || downloading || llmMissing}
           onClick={() => startMutation.mutate()}
         >
           {startMutation.isPending ? (
@@ -1033,7 +1083,7 @@ export function useSubtitleOutputs({
         <Button
           size="sm"
           className="h-8 gap-1.5 px-3 text-[12px]"
-          disabled={!path || startMutation.isPending || statusQuery.isLoading || modelsQuery.isLoading || modelsMissing || downloading}
+          disabled={!path || startMutation.isPending || statusQuery.isLoading || modelsQuery.isLoading || modelsMissing || downloading || llmMissing}
           onClick={() => startMutation.mutate()}
         >
           {startMutation.isPending ? (
@@ -1041,7 +1091,11 @@ export function useSubtitleOutputs({
           ) : (
             <Captions className="h-3.5 w-3.5" />
           )}
-          {modelsMissing ? t('subtitle.downloadFirst') : t('mediaOutputs.startSubtitle')}
+          {modelsMissing
+            ? t('subtitle.downloadFirst')
+            : llmMissing
+              ? t('subtitle.highQualityNeedSetup')
+              : t('mediaOutputs.startSubtitle')}
         </Button>
       </>
     )

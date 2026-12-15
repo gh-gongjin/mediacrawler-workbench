@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
   AlertCircle,
+  Archive,
+  BookOpen,
   CheckSquare,
   ChevronDown,
   Clapperboard,
@@ -11,17 +13,24 @@ import {
   FileText,
   Film,
   FolderOpen,
+  FolderPlus,
   Globe,
+  HardDrive,
   Images,
   LayoutGrid,
   List,
   Loader2,
   Music2,
   Play,
+  Plus,
+  Radio,
   RefreshCw,
   Search,
+  Sparkles,
   Star,
+  Tag,
   Trash2,
+  Type,
   X,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -46,7 +55,16 @@ import {
 import { useDebouncedValue } from '@/hooks/useCrawler'
 import { useLibraryActions, useMaterials } from '@/hooks/useLibrary'
 import { summaryItemOf, useSummaryLookup } from '@/hooks/useSummary'
-import { contentFavoriteApi, creatorApi, libraryApi, videoComposeApi } from '@/lib/api'
+import {
+  audioExtractApi,
+  contentFavoriteApi,
+  creatorApi,
+  ebooksApi,
+  libraryApi,
+  summaryApi,
+  textExtractApi,
+  videoComposeApi,
+} from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -55,9 +73,12 @@ import { useMusicPlayerStore } from '@/store/musicPlayerStore'
 import { usePublishStore } from '@/store/publishStore'
 import type { Material, MaterialQuery, MaterialSort } from '@/types/library'
 import { MaterialCard, MaterialDetailPanel, MaterialRow } from './MaterialViews'
+import { DuplicatesDialog, LocalImportDialog } from './LibraryExtensionDialogs'
 import { WatermarkDrawer } from '@/components/download/WatermarkDrawer'
 import { SearchableSelect } from '@/components/ui/searchable-select'
 import type { WatermarkTarget } from '@/types/download'
+import type { EbookItem } from '@/types/ebook'
+import { EbookReaderModal } from '@/components/ebooks/EbookReaderModal'
 
 const PAGE_SIZE = 48
 
@@ -77,7 +98,9 @@ const SOURCE_ICON: Record<string, ComponentType<{ className?: string }>> = {
   video: Film,
   web: Globe,
   music: Music2,
+  live: Radio,
   compose: Clapperboard,
+  ebooks: BookOpen,
 }
 
 interface TreeNodeProps {
@@ -172,10 +195,12 @@ export function LibraryPage({
   focusTarget,
   onConsumeFocusTarget,
   onGoPublish,
+  onGoVoices,
 }: {
   focusTarget?: string | null
   onConsumeFocusTarget?: () => void
   onGoPublish?: () => void
+  onGoVoices?: () => void
 } = {}) {
   const { t, i18n } = useTranslation('library')
   const { t: tc } = useTranslation('common')
@@ -189,7 +214,17 @@ export function LibraryPage({
   const [author, setAuthor] = useState('all')
   const [batch, setBatch] = useState('all')
   const [local, setLocal] = useState('all')
-  const favoritedFilter = 'all' as const
+  const [favoritedFilter, setFavoritedFilter] = useState<'all' | 'yes'>('all')
+  const [hiddenFilter, setHiddenFilter] = useState<'hide' | 'show'>('hide')
+  const [brokenOnly, setBrokenOnly] = useState(false)
+  const [durationFilter, setDurationFilter] = useState<'all' | 'short' | 'medium' | 'long'>('all')
+  const [sizeFilter, setSizeFilter] = useState<'all' | 'small' | 'medium' | 'large'>('all')
+  const [collectionFilter, setCollectionFilter] = useState<string>('all')
+  const [tagFilter, setTagFilter] = useState<string>('all')
+  const [dupOpen, setDupOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [newColName, setNewColName] = useState('')
+  const [creatingCol, setCreatingCol] = useState(false)
   const [range, setRange] = useState<RangeKey>('all')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
@@ -205,10 +240,12 @@ export function LibraryPage({
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [failedCovers, setFailedCovers] = useState<string[]>([])
   const [deleteTarget, setDeleteTarget] = useState<string[] | null>(null)
+  const [batchToolBusy, setBatchToolBusy] = useState<'' | 'audio' | 'text' | 'summary'>('')
   const [watermarkTarget, setWatermarkTarget] = useState<WatermarkTarget | null>(null)
   const [watermarkOpen, setWatermarkOpen] = useState(false)
   const selectByItemId = useInspectorStore((s) => s.selectByItemId)
   const selectByNoteId = useInspectorStore((s) => s.selectByNoteId)
+  const [readingEbook, setReadingEbook] = useState<EbookItem | null>(null)
 
   const openMaterialDetail = (item: Material) => {
     setDetail(item)
@@ -248,6 +285,21 @@ export function LibraryPage({
     return { since: undefined, until: undefined }
   }, [range, customFrom, customTo])
 
+  const durationBounds = useMemo(() => {
+    if (durationFilter === 'short') return { max_duration: 60 }
+    if (durationFilter === 'medium') return { min_duration: 60, max_duration: 300 }
+    if (durationFilter === 'long') return { min_duration: 300 }
+    return {}
+  }, [durationFilter])
+
+  const sizeBounds = useMemo(() => {
+    const MB = 1024 * 1024
+    if (sizeFilter === 'small') return { max_size: 10 * MB }
+    if (sizeFilter === 'medium') return { min_size: 10 * MB, max_size: 100 * MB }
+    if (sizeFilter === 'large') return { min_size: 100 * MB }
+    return {}
+  }, [sizeFilter])
+
   const params = useMemo<MaterialQuery>(
     () => ({
       source,
@@ -255,6 +307,12 @@ export function LibraryPage({
       type,
       local,
       favorited: favoritedFilter,
+      hidden: hiddenFilter,
+      broken: brokenOnly ? 'yes' : 'all',
+      ...durationBounds,
+      ...sizeBounds,
+      collection: collectionFilter,
+      tag: tagFilter,
       batch,
       author,
       q: debouncedSearch.trim() || undefined,
@@ -264,12 +322,38 @@ export function LibraryPage({
       page,
       page_size: PAGE_SIZE,
     }),
-    [source, platform, type, local, favoritedFilter, batch, author, debouncedSearch, since, until, sort, page],
+    [
+      source,
+      platform,
+      type,
+      local,
+      favoritedFilter,
+      hiddenFilter,
+      brokenOnly,
+      durationBounds,
+      sizeBounds,
+      collectionFilter,
+      tagFilter,
+      batch,
+      author,
+      debouncedSearch,
+      since,
+      until,
+      sort,
+      page,
+    ],
   )
 
   const query = useMaterials(params)
   const data = query.data
   const rawItems = useMemo(() => data?.items ?? [], [data])
+
+  const collectionsQuery = useQuery({
+    queryKey: ['libraryCollections'],
+    queryFn: async () => (await libraryApi.collections()).data,
+    staleTime: 30_000,
+  })
+  const collections = collectionsQuery.data?.collections ?? []
 
   useEffect(() => {
     if (!focusTarget) return
@@ -352,7 +436,7 @@ export function LibraryPage({
 
       // 带来源前缀的目标（如 music:）直接按来源拉取，避免素材量大时目标
       // 落在前 200 条之外导致定位失败。
-      const sourcePrefix = /^(social|video|web|music):/.exec(target)?.[1] ?? 'all'
+      const sourcePrefix = /^(social|video|web|music|live|ebooks):/.exec(target)?.[1] ?? 'all'
       try {
         const { data: res } = await libraryApi.getItems({
           source: sourcePrefix,
@@ -492,6 +576,61 @@ export function LibraryPage({
     })
   }
 
+  const runBatchTool = async (kind: 'audio' | 'text' | 'summary') => {
+    if (batchToolBusy) return
+    const candidates = pickedLocal.filter((item) => {
+      if (!item.local_path) return false
+      if (kind === 'text') return item.type === 'video' || item.type === 'audio'
+      return item.type === 'video'
+    })
+    if (candidates.length === 0) {
+      toast.info('所选本地素材中没有可处理的音视频条目')
+      return
+    }
+    setBatchToolBusy(kind)
+    let ok = 0
+    let failed = 0
+    try {
+      for (const item of candidates) {
+        try {
+          if (kind === 'audio') {
+            await audioExtractApi.start({
+              source_kind: 'material',
+              source_ref: item.local_path,
+              format: 'mp3',
+            })
+          } else if (kind === 'text') {
+            await textExtractApi.start({
+              source_kind: 'material',
+              source_ref: item.local_path,
+            })
+          } else {
+            await summaryApi.generate(item.local_path, false, item.title)
+          }
+          ok += 1
+        } catch {
+          failed += 1
+        }
+      }
+      if (kind === 'audio') void queryClient.invalidateQueries({ queryKey: ['audioExtract'] })
+      if (kind === 'text') void queryClient.invalidateQueries({ queryKey: ['textExtract'] })
+      if (kind === 'summary') void queryClient.invalidateQueries({ queryKey: ['summary'] })
+      const label =
+        kind === 'audio' ? '提取音频' : kind === 'text' ? '提取文字' : 'AI 摘要'
+      if (ok > 0) {
+        toast.success(
+          failed > 0
+            ? `已提交 ${ok} 条「${label}」任务（${failed} 条失败）`
+            : `已批量提交 ${ok} 条「${label}」任务`,
+        )
+      } else {
+        toast.error(`批量${label}提交失败`)
+      }
+    } finally {
+      setBatchToolBusy('')
+    }
+  }
+
   const { reveal, remove, queue } = useLibraryActions()
 
   const togglePick = (material: Material, next: boolean) => {
@@ -516,6 +655,13 @@ export function LibraryPage({
     setAuthor('all')
     setBatch('all')
     setLocal('all')
+    setFavoritedFilter('all')
+    setHiddenFilter('hide')
+    setBrokenOnly(false)
+    setDurationFilter('all')
+    setSizeFilter('all')
+    setCollectionFilter('all')
+    setTagFilter('all')
     setRange('all')
     setSearch('')
     setPage(1)
@@ -526,6 +672,13 @@ export function LibraryPage({
     platform !== 'all' ||
     type !== 'all' ||
     local !== 'all' ||
+    favoritedFilter !== 'all' ||
+    hiddenFilter !== 'hide' ||
+    brokenOnly ||
+    durationFilter !== 'all' ||
+    sizeFilter !== 'all' ||
+    collectionFilter !== 'all' ||
+    tagFilter !== 'all' ||
     author !== 'all' ||
     batch !== 'all' ||
     range !== 'all' ||
@@ -796,7 +949,7 @@ export function LibraryPage({
           collapsed={collapsed.includes('source')}
           onToggle={() => toggleGroup('source')}
         >
-          {(['social', 'video', 'web', 'music', 'compose'] as const).map((key) => (
+          {(['social', 'video', 'web', 'music', 'ebooks', 'compose'] as const).map((key) => (
             <TreeNode
               key={key}
               indent
@@ -869,6 +1022,125 @@ export function LibraryPage({
           count={facets?.local.no ?? 0}
           onClick={() => setLocal(local === 'no' ? 'all' : 'no')}
         />
+        <div className="my-1.5 h-px bg-line" />
+        <TreeNode
+          active={favoritedFilter === 'yes'}
+          icon={Sparkles}
+          label="仅看已收藏"
+          count={0}
+          onClick={() => {
+            setFavoritedFilter((prev) => (prev === 'yes' ? 'all' : 'yes'))
+            setPage(1)
+          }}
+        />
+        <TreeNode
+          active={brokenOnly}
+          icon={AlertCircle}
+          label="仅看缺失文件"
+          count={0}
+          onClick={() => {
+            setBrokenOnly((prev) => !prev)
+            setPage(1)
+          }}
+        />
+        <TreeNode
+          active={hiddenFilter === 'show'}
+          icon={Trash2}
+          label="已隐藏素材"
+          count={data?.hidden_total ?? 0}
+          onClick={() => {
+            setHiddenFilter((prev) => (prev === 'show' ? 'hide' : 'show'))
+            setPage(1)
+          }}
+        />
+        <div className="my-1.5 h-px bg-line" />
+        <div className="px-3 py-1">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-ink-muted">
+            <span>自定义合集</span>
+          </div>
+          <div className="mb-1.5 flex items-center gap-1">
+            <input
+              value={newColName}
+              onChange={(e) => setNewColName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newColName.trim() && !creatingCol) {
+                  e.preventDefault()
+                  void (async () => {
+                    setCreatingCol(true)
+                    try {
+                      await libraryApi.createCollection(newColName.trim())
+                      setNewColName('')
+                      void queryClient.invalidateQueries({ queryKey: ['libraryCollections'] })
+                    } catch {
+                      toast.error('新建合集失败')
+                    } finally {
+                      setCreatingCol(false)
+                    }
+                  })()
+                }
+              }}
+              placeholder="新建合集名…"
+              className="h-6 min-w-0 flex-1 rounded border border-line bg-app-surface-2 px-1.5 text-[11px] text-ink outline-none placeholder:text-ink-faint"
+            />
+            <button
+              type="button"
+              disabled={!newColName.trim() || creatingCol}
+              onClick={async () => {
+                if (!newColName.trim()) return
+                setCreatingCol(true)
+                try {
+                  await libraryApi.createCollection(newColName.trim())
+                  setNewColName('')
+                  void queryClient.invalidateQueries({ queryKey: ['libraryCollections'] })
+                } catch {
+                  toast.error('新建合集失败')
+                } finally {
+                  setCreatingCol(false)
+                }
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded border border-line bg-app-surface-2 text-ink-muted hover:text-ink disabled:opacity-40"
+              title="新建合集"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+          {collections.map((col) => (
+            <div key={col.id} className="group flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCollectionFilter((prev) => (prev === col.id ? 'all' : col.id))
+                  setPage(1)
+                }}
+                className={cn(
+                  'flex min-w-0 flex-1 items-center justify-between rounded px-2 py-1 text-left text-[11.5px] transition-colors',
+                  collectionFilter === col.id
+                    ? 'bg-app-surface-3 font-medium text-ink'
+                    : 'text-ink-secondary hover:bg-app-surface-2 hover:text-ink',
+                )}
+              >
+                <span className="truncate">{col.name}</span>
+                <span className="num text-[10.5px] text-ink-faint">{col.item_ids.length}</span>
+              </button>
+              <button
+                type="button"
+                title="删除合集"
+                onClick={async () => {
+                  try {
+                    await libraryApi.deleteCollection(col.id)
+                    if (collectionFilter === col.id) setCollectionFilter('all')
+                    void queryClient.invalidateQueries({ queryKey: ['libraryCollections'] })
+                  } catch {
+                    toast.error('删除合集失败')
+                  }
+                }}
+                className="hidden h-5 w-5 items-center justify-center rounded text-ink-faint hover:text-bad group-hover:flex"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </div>
       </>
     )
   }
@@ -998,7 +1270,23 @@ export function LibraryPage({
         <div>
           <h1 className="text-[17px] font-semibold tracking-tight text-ink">{t('page.title')}</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setImportOpen(true)}
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            纳管本地
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setDupOpen(true)}
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            重复与空间
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -1204,6 +1492,64 @@ export function LibraryPage({
           </Select>
         )}
 
+        <Select
+          value={durationFilter}
+          onValueChange={(value) => {
+            setDurationFilter(value as 'all' | 'short' | 'medium' | 'long')
+            setPage(1)
+          }}
+        >
+          <SelectTrigger className="h-9 w-[118px] text-[12.5px]" aria-label="时长筛选">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部时长</SelectItem>
+            <SelectItem value="short">&lt; 1 分钟</SelectItem>
+            <SelectItem value="medium">1~5 分钟</SelectItem>
+            <SelectItem value="long">&gt; 5 分钟</SelectItem>
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={sizeFilter}
+          onValueChange={(value) => {
+            setSizeFilter(value as 'all' | 'small' | 'medium' | 'large')
+            setPage(1)
+          }}
+        >
+          <SelectTrigger className="h-9 w-[124px] text-[12.5px]" aria-label="大小筛选">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部大小</SelectItem>
+            <SelectItem value="small">&lt; 10 MB</SelectItem>
+            <SelectItem value="medium">10~100 MB</SelectItem>
+            <SelectItem value="large">&gt; 100 MB</SelectItem>
+          </SelectContent>
+        </Select>
+
+        {(facets?.tags?.length ?? 0) > 0 && (
+          <Select
+            value={tagFilter}
+            onValueChange={(value) => {
+              setTagFilter(value)
+              setPage(1)
+            }}
+          >
+            <SelectTrigger className="h-9 w-[124px] text-[12.5px]" aria-label="标签筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部标签</SelectItem>
+              {facets!.tags!.map((tg) => (
+                <SelectItem key={tg.name} value={tg.name}>
+                  #{tg.name} ({tg.count})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+
         <Select value={sort} onValueChange={(value) => setSort(value as MaterialSort)}>
           <SelectTrigger className="h-9 w-[124px] text-[12.5px]" aria-label={t('filter.sort')}>
             <SelectValue />
@@ -1307,19 +1653,181 @@ export function LibraryPage({
                     {allPagePicked ? '取消全选' : '全选'}
                   </Button>
                   {pickedLocal.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 gap-1 px-2.5 text-[11.5px]"
-                      onClick={() => {
-                        const first = pickedLocal[0]
-                        if (first) handleRevealMaterial(first)
-                      }}
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      {t('batch.openFolder')}
-                    </Button>
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={() => {
+                          const first = pickedLocal[0]
+                          if (first) handleRevealMaterial(first)
+                        }}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        {t('batch.openFolder')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={Boolean(batchToolBusy)}
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={() => void runBatchTool('audio')}
+                      >
+                        {batchToolBusy === 'audio' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Music2 className="h-3.5 w-3.5" />
+                        )}
+                        批量提音频
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={Boolean(batchToolBusy)}
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={() => void runBatchTool('text')}
+                      >
+                        {batchToolBusy === 'text' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Type className="h-3.5 w-3.5" />
+                        )}
+                        批量提文字
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={Boolean(batchToolBusy)}
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={() => void runBatchTool('summary')}
+                      >
+                        {batchToolBusy === 'summary' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        批量摘要
+                      </Button>
+                    </>
+                  )}
+                  {pickedList.length > 0 && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={async () => {
+                          try {
+                            const res = await libraryApi.autoTag(pickedList.map((i) => i.id))
+                            void queryClient.invalidateQueries({ queryKey: ['libraryItems'] })
+                            toast.success(`已为 ${res.data.updated} 条素材智能打标`)
+                          } catch {
+                            toast.error('自动打标失败')
+                          }
+                        }}
+                      >
+                        <Tag className="h-3.5 w-3.5" />
+                        智能打标
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={async () => {
+                          try {
+                            const res = await libraryApi.exportZip(pickedList.map((i) => i.id))
+                            const blobUrl = URL.createObjectURL(res.data)
+                            const a = document.createElement('a')
+                            a.href = blobUrl
+                            a.download = `materials_${Date.now()}.zip`
+                            a.click()
+                            URL.revokeObjectURL(blobUrl)
+                            toast.success('已开始导出打包 ZIP')
+                          } catch {
+                            toast.error('打包导出失败')
+                          }
+                        }}
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        打包 ZIP
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={async () => {
+                          try {
+                            const res = await libraryApi.batchKnowledge(pickedList.map((i) => i.id))
+                            toast.success(`已将 ${res.data.added} 条素材加入知识库选题池`)
+                          } catch {
+                            toast.error('加入知识库失败')
+                          }
+                        }}
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        入知识库
+                      </Button>
+                      {collections.length > 0 && (
+                        <Select
+                          value="all"
+                          onValueChange={async (colId) => {
+                            if (colId === 'all') return
+                            try {
+                              await libraryApi.updateCollectionItems(
+                                colId,
+                                pickedList.map((i) => i.id),
+                                'add',
+                              )
+                              void queryClient.invalidateQueries({ queryKey: ['libraryCollections'] })
+                              toast.success('已加入指定合集')
+                            } catch {
+                              toast.error('加入合集失败')
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-7 w-[108px] text-[11.5px]">
+                            <SelectValue placeholder="加入合集" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">加入合集…</SelectItem>
+                            {collections.map((c) => (
+                              <SelectItem key={c.id} value={c.id}>
+                                {c.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={async () => {
+                          try {
+                            const hideNext = hiddenFilter !== 'show'
+                            await libraryApi.hide(
+                              pickedList.map((item) => item.id),
+                              hideNext,
+                            )
+                            setPicked({})
+                            void queryClient.invalidateQueries({ queryKey: ['libraryItems'] })
+                            toast.success(hideNext ? '已隐藏选中素材' : '已恢复选中素材')
+                          } catch {
+                            toast.error('操作失败')
+                          }
+                        }}
+                      >
+                        {hiddenFilter === 'show' ? '取消隐藏' : '隐藏选中'}
+                      </Button>
+                    </>
                   )}
                   {pickedMissing.length > 0 && (
                     <Button
@@ -1528,6 +2036,18 @@ export function LibraryPage({
             : undefined
         }
         refreshingCover={refreshingCover}
+        onReadEbook={
+          detail && detail.source === 'ebooks' && detail.ref?.kind === 'ebooks' && detail.ref.id
+            ? () => {
+                const ebookId = detail.ref!.id
+                setDetail(null)
+                void ebooksApi
+                  .get(ebookId)
+                  .then((res) => setReadingEbook(res.data.book))
+                  .catch((error) => toast.error(getApiErrorMessage(error)))
+              }
+            : undefined
+        }
       />
 
       {watermarkTarget && (
@@ -1568,6 +2088,20 @@ export function LibraryPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {readingEbook && (
+        <EbookReaderModal
+          book={readingEbook}
+          onGoVoices={onGoVoices}
+          onClose={() => {
+            setReadingEbook(null)
+            void queryClient.invalidateQueries({ queryKey: ['libraryItems'] })
+            void queryClient.invalidateQueries({ queryKey: ['ebooks'] })
+          }}
+        />
+      )}
+      <DuplicatesDialog open={dupOpen} onOpenChange={setDupOpen} />
+      <LocalImportDialog open={importOpen} onOpenChange={setImportOpen} />
     </div>
   )
 }

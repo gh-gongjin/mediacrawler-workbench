@@ -1,0 +1,27 @@
+{
+  "platform": "bilibili",
+  "batch": "A",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.bilivideo.com",
+  "resolution": {
+    "entry": "api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo",
+    "fields": [
+      "data.playurl_info.playurl.stream[].format[].codec[].base_url",
+      "codec.url_info[].host",
+      "codec.url_info[].extra"
+    ],
+    "join_rule": "host + '/' + base_url + extra；base_url 自带 '?' 时不可再补 '?'，否则 CDN 返回 404",
+    "requires_login": false
+  },
+  "evidence": {
+    "play_info_http_status": 200,
+    "candidate_lines": 12,
+    "first_byte_status": 200,
+    "first_byte_read": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-10"
+}

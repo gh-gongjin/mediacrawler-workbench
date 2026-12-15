@@ -464,3 +464,155 @@ def test_localize_media_writes_media_map(tmp_path, monkeypatch):
         f"/api/data/media/web/media/art1/01.jpg",
     ]
     assert result.images_saved == 2
+
+
+def test_extract_page_is_lazy_and_save_article_localizes_media(tmp_path, monkeypatch):
+    """预览阶段不提前下载媒体；点击保存时才执行 _localize_media 且不污染缓存。"""
+    class _Resp:
+        status = 200
+        body = ARTICLE_HTML.encode("utf-8")
+        html_content = ARTICLE_HTML
+
+    monkeypatch.setattr(content_extract.Fetcher, "get", lambda *args, **kwargs: _Resp())
+    monkeypatch.setattr(content_extract, "DATA_DIR", tmp_path)
+    localize_calls = []
+
+    def _fake_localize(res):
+        localize_calls.append(res.url)
+        res.markdown = res.markdown.replace("https://example.com/body.gif", "/api/data/media/local.gif")
+        res.images = ["/api/data/media/local.gif"]
+        res.images_saved = 1
+
+    monkeypatch.setattr(content_extract, "_localize_media", _fake_localize)
+    content_extract._EXTRACT_CACHE.clear()
+
+    preview = content_extract.extract_page("https://example.com/lazy")
+    assert localize_calls == []
+    assert preview.images == ["https://example.com/body.gif"]
+
+    saved = content_extract.save_article("https://example.com/lazy")
+    assert localize_calls == ["https://example.com/lazy"]
+    assert saved["images_saved"] == 1
+    # 缓存里的预览对象仍保持原始远程链接
+    assert preview.images == ["https://example.com/body.gif"]
+
+
+def test_extract_page_falls_back_to_browser_on_spa_shell(monkeypatch):
+    """静态 HTML 为空壳时，render_js='auto' 自动回退到浏览器渲染；'never' 则直接报错。"""
+    spa_html = "<html><head><title>SPA</title></head><body><div id='root'></div></body></html>"
+
+    class _Resp:
+        status = 200
+        body = spa_html.encode("utf-8")
+        html_content = spa_html
+
+    monkeypatch.setattr(content_extract.Fetcher, "get", lambda *args, **kwargs: _Resp())
+    monkeypatch.setattr(content_extract, "_fetch_html_browser", lambda url: ARTICLE_HTML)
+    content_extract._EXTRACT_CACHE.clear()
+
+    try:
+        content_extract.extract_page("https://example.com/spa", render_js="never")
+        assert False, "render_js='never' should raise ContentExtractError"
+    except content_extract.ContentExtractError:
+        pass
+
+    result = content_extract.extract_page("https://example.com/spa", render_js="auto")
+    assert result.rendered_by == "browser"
+    assert BODY_ONE in result.markdown
+    assert "浏览器渲染" in result.notice
+
+
+def test_delete_saved_removes_record_and_media_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(content_extract, "DATA_DIR", tmp_path)
+    rec_path = tmp_path / "web" / "web_content.jsonl"
+    rec_path.parent.mkdir(parents=True, exist_ok=True)
+    rec_path.write_text(
+        json.dumps(SAVED_NEW, ensure_ascii=False) + "\n" + json.dumps(SAVED_OLD, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    media_dir = tmp_path / "web" / "media" / "web-new"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    (media_dir / "cover.png").write_bytes(b"img")
+
+    assert content_extract.delete_saved("web-new") is True
+    assert not media_dir.exists()
+    remaining = content_extract.list_saved(10)
+    assert [item["article_id"] for item in remaining["items"]] == ["web-old"]
+    assert content_extract.delete_saved("web-missing") is False
+
+
+def test_discover_links_filters_and_prioritizes_same_host(monkeypatch):
+    index_html = """<!DOCTYPE html><html><head><title>技术专栏目录</title></head><body>
+      <a href="/posts/article-1">深入理解异步编程</a>
+      <a href="/posts/article-2">前端状态管理实践</a>
+      <a href="/logo.png">Logo</a>
+      <a href="#top">返回顶部</a>
+      <a href="https://other.example.org/about">友情链接</a>
+    </body></html>"""
+
+    class _Resp:
+        status = 200
+        body = index_html.encode("utf-8")
+        html_content = index_html
+
+    monkeypatch.setattr(content_extract.Fetcher, "get", lambda *args, **kwargs: _Resp())
+    data = content_extract.discover_links("https://blog.example.com/posts/", render_js="never")
+
+    assert data["title"] == "技术专栏目录"
+    urls = [item["url"] for item in data["items"]]
+    assert "https://blog.example.com/posts/article-1" in urls
+    assert "https://blog.example.com/posts/article-2" in urls
+    assert all("logo.png" not in u for u in urls)
+    assert data["items"][0]["path_match"] is True
+
+
+def test_batch_save_continues_on_individual_failure(monkeypatch):
+    monkeypatch.setattr(content_extract, "assert_public_url", lambda u: u)
+
+    def _fake_save(u, render_js="auto"):
+        if "bad" in u:
+            raise content_extract.ContentExtractError("抓不到")
+        return {"article_id": "web-ok", "title": "OK", "images_saved": 1, "videos_saved": 0}
+
+    monkeypatch.setattr(content_extract, "save_article", _fake_save)
+    res = content_extract.batch_save(
+        ["https://a.example.com/ok", "https://a.example.com/bad", "https://a.example.com/ok"]
+    )
+    assert res["total"] == 2
+    assert res["succeeded"] == 1
+    assert res["failed"] == 1
+
+
+def test_export_saved_markdown_and_zip(tmp_path, monkeypatch):
+    import zipfile, io
+
+    monkeypatch.setattr(content_extract, "DATA_DIR", tmp_path)
+    art_id = "web-exp1"
+    media_dir = tmp_path / "web" / "media" / art_id
+    media_dir.mkdir(parents=True, exist_ok=True)
+    (media_dir / "cover.jpg").write_bytes(b"jpg-data")
+    rec = {
+        "article_id": art_id,
+        "title": "导出测试文章",
+        "author": "作者",
+        "url": "https://example.com/exp",
+        "content_markdown": f"你好\n\n![图](/api/data/media/web/media/{art_id}/cover.jpg)",
+        "image_list": [f"/api/data/media/web/media/{art_id}/cover.jpg"],
+        "last_modify_ts": 1793100000000,
+    }
+    rec_path = tmp_path / "web" / "web_content.jsonl"
+    rec_path.parent.mkdir(parents=True, exist_ok=True)
+    rec_path.write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    md_name, md_bytes = content_extract.export_saved_markdown(art_id)
+    assert md_name == "导出测试文章.md"
+    assert "# 导出测试文章" in md_bytes.decode("utf-8")
+
+    zip_name, zip_bytes = content_extract.export_saved_zip(art_id)
+    assert zip_name == "导出测试文章.zip"
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        names = set(zf.namelist())
+        assert "导出测试文章.md" in names
+        assert "assets/cover.jpg" in names
+        md_in_zip = zf.read("导出测试文章.md").decode("utf-8")
+        assert "assets/cover.jpg" in md_in_zip

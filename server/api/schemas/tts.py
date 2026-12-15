@@ -77,6 +77,10 @@ class TtsVoice(BaseModel):
     ref_path: str = ""
     source: str = "upload"
     created_at: str = ""
+    tags: List[str] = Field(default_factory=list)
+    default_speed: float = 1.0
+    default_instruct: str = ""
+    has_original: bool = False
     quality: Optional[TtsVoiceQuality] = None
 
 
@@ -85,11 +89,42 @@ class TtsVoiceCreate(BaseModel):
     # 素材库内的相对路径（``data/...``）；由素材音频截取参考片段
     path: str = Field(min_length=1, max_length=1024)
     prompt_text: str = ""
+    start: float = Field(default=0.0, ge=0.0)
+    duration: float = Field(default=10.0, ge=3.0, le=15.0)
+
+
+class TtsVoiceOptimizeRequest(BaseModel):
+    start: Optional[float] = Field(default=None, ge=0.0)
+    end: Optional[float] = Field(default=None, ge=0.5)
+    trim_silence: bool = True
+    normalize: bool = True
+    denoise: bool = False
 
 
 class TtsVoiceUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=40)
     prompt_text: Optional[str] = None
+    tags: Optional[List[str]] = None
+    default_speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
+    default_instruct: Optional[str] = Field(default=None, max_length=200)
+
+
+class TtsVoiceClipSuggestion(BaseModel):
+    start: float
+    duration: float
+    score: int
+    level: Literal["good", "fair", "poor"] = "fair"
+    silence_ratio: float = 0.0
+    snr_db: Optional[float] = None
+
+
+class TtsVoiceSuggestClipsRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+    duration: float = Field(default=8.0, ge=3.0, le=15.0)
+
+
+class TtsVoiceSuggestClipsResponse(BaseModel):
+    clips: List[TtsVoiceClipSuggestion] = Field(default_factory=list)
 
 
 class TtsVoiceTranscribe(BaseModel):
@@ -280,6 +315,19 @@ class TtsGenerateRequest(BaseModel):
     # 从素材生成时带上来源，成品落在源文件旁；纯文本生成落到 data/tts/
     source_kind: Optional[str] = None
     source_ref: Optional[str] = None
+    title: str = ""
+
+
+class TtsDialogueLine(BaseModel):
+    voice_id: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=1000)
+    speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
+    instruct: str = Field(default="", max_length=200)
+
+
+class TtsDialogueRequest(BaseModel):
+    lines: List[TtsDialogueLine] = Field(min_length=1, max_length=100)
+    format: TtsFormat = "wav"
     title: str = ""
 
 

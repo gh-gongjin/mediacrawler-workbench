@@ -3,15 +3,23 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
   AudioLines,
+  BookOpen,
+  Download,
+  GitCompare,
   Loader2,
   Mic,
   Pause,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Scissors,
   Search,
   Sparkles,
   Trash2,
+  Upload,
+  Wand2,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -23,18 +31,29 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { TtsPronunciationDialog } from '@/components/library/tts/TtsPronunciationDialog'
 import { TtsVoiceDialog } from '@/components/library/tts/TtsVoiceDialog'
+import { VoiceCompareDialog } from '@/components/voices/VoiceCompareDialog'
+import { VoiceDubDialog } from '@/components/voices/VoiceDubDialog'
+import { VoiceEngineDialog } from '@/components/voices/VoiceEngineDialog'
 import { VoicePreviewDialog } from '@/components/voices/VoicePreviewDialog'
 import { VoiceWaveform } from '@/components/voices/VoiceWaveform'
 import { ttsApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { cn } from '@/lib/utils'
+import { useVoiceDubHandoffStore } from '@/store/voiceDubHandoffStore'
 import type { TtsVoice } from '@/types/tts'
 
 interface Draft {
   name: string
   prompt: string
+  tags: string[]
+  defaultSpeed: number
+  defaultInstruct: string
 }
+
+const TAG_PRESETS = ['男声', '女声', '口播', '解说', '旁白', '剧情']
+const INSTRUCT_PRESETS = ['自然口播', '开心兴奋', '温柔旁白', '低沉悬疑']
 
 function fmtTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) seconds = 0
@@ -56,27 +75,87 @@ export function VoicesPage() {
     queryFn: async () => (await ttsApi.voices()).data.voices,
     staleTime: 15000,
   })
+  const statusQuery = useQuery({
+    queryKey: ['tts', 'status'],
+    queryFn: async () => (await ttsApi.status()).data,
+    staleTime: 15000,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      const busy =
+        data?.runtime.download.status === 'downloading' ||
+        data?.models.download.status === 'downloading'
+      return busy ? 1500 : false
+    },
+  })
+  const runtimeReady = Boolean(statusQuery.data?.runtime.ready)
+  const modelsReady = Boolean(statusQuery.data?.models.ready)
+  const engineReady = runtimeReady && modelsReady
+  const engineStatusLabel = engineReady
+    ? 'CosyVoice3 已就绪'
+    : !runtimeReady && modelsReady
+      ? '语音引擎未安装（模型已就绪）· 点击安装'
+      : runtimeReady && !modelsReady
+        ? '模型权重未下载 · 点击下载'
+        : '引擎与模型未就绪 · 点击安装'
   const voices = useMemo(() => voicesQuery.data ?? [], [voicesQuery.data])
 
   const [selectedId, setSelectedId] = useState('')
   const [query, setQuery] = useState('')
+  const [qualityFilter, setQualityFilter] = useState<'all' | 'good' | 'improve'>('all')
+  const [tagFilter, setTagFilter] = useState('')
+  const [tagInput, setTagInput] = useState('')
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [createOpen, setCreateOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [dubOpen, setDubOpen] = useState(false)
+  const [dubInitial, setDubInitial] = useState<{ title?: string; text?: string }>({})
+  const [dictOpen, setDictOpen] = useState(false)
+  const [compareOpen, setCompareOpen] = useState(false)
+  const [engineOpen, setEngineOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<TtsVoice | null>(null)
   const [deleteError, setDeleteError] = useState('')
   const [playingId, setPlayingId] = useState('')
   const [playhead, setPlayhead] = useState(0)
   const [audioTotal, setAudioTotal] = useState(0)
+  const [trimOpen, setTrimOpen] = useState(false)
+  const [trimStart, setTrimStart] = useState(0)
+  const [trimEnd, setTrimEnd] = useState(10)
+  const [denoiseOpt, setDenoiseOpt] = useState(false)
+  const [audioStamp, setAudioStamp] = useState(0)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const pendingSeek = useRef<number | null>(null)
+  const selectionEndRef = useRef<number | null>(null)
+  const importInputRef = useRef<HTMLInputElement | null>(null)
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>()
+    for (const voice of voices) {
+      for (const tag of voice.tags ?? []) {
+        if (tag) set.add(tag)
+      }
+    }
+    return Array.from(set)
+  }, [voices])
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
-    if (!keyword) return voices
-    return voices.filter((voice) => voice.name.toLowerCase().includes(keyword))
-  }, [voices, query])
+    return voices.filter((voice) => {
+      if (qualityFilter === 'good' && voice.quality?.level !== 'good') return false
+      if (
+        qualityFilter === 'improve' &&
+        (!voice.quality || voice.quality.level === 'good')
+      ) {
+        return false
+      }
+      if (tagFilter && !(voice.tags ?? []).includes(tagFilter)) return false
+      if (keyword) {
+        const hay = `${voice.name} ${(voice.tags ?? []).join(' ')}`.toLowerCase()
+        if (!hay.includes(keyword)) return false
+      }
+      return true
+    })
+  }, [voices, query, qualityFilter, tagFilter])
 
   useEffect(() => {
     if (voices.length === 0) {
@@ -89,6 +168,15 @@ export function VoicesPage() {
     setSelectedId(filtered[0].id)
   }, [voices, filtered, selectedId])
 
+  useEffect(() => {
+    if (voices.length === 0) return
+    const pending = useVoiceDubHandoffStore.getState().consume()
+    if (!pending) return
+    if (!selectedId) setSelectedId(voices[0].id)
+    setDubInitial({ title: pending.title, text: pending.text })
+    setDubOpen(true)
+  }, [voices, selectedId])
+
   const selected = voices.find((voice) => voice.id === selectedId) ?? null
   const waveformQuery = useQuery({
     queryKey: ['tts', 'waveform', selectedId],
@@ -97,11 +185,34 @@ export function VoicesPage() {
     staleTime: 60000,
   })
   const draft = selected
-    ? drafts[selected.id] ?? { name: selected.name, prompt: selected.prompt_text }
+    ? drafts[selected.id] ?? {
+        name: selected.name,
+        prompt: selected.prompt_text,
+        tags: selected.tags ?? [],
+        defaultSpeed: selected.default_speed ?? 1.0,
+        defaultInstruct: selected.default_instruct ?? '',
+      }
     : null
   const dirty = Boolean(
-    selected && draft && (draft.name !== selected.name || draft.prompt !== selected.prompt_text),
+    selected &&
+      draft &&
+      (draft.name !== selected.name ||
+        draft.prompt !== selected.prompt_text ||
+        draft.tags.join('\u0000') !== (selected.tags ?? []).join('\u0000') ||
+        draft.defaultSpeed !== (selected.default_speed ?? 1.0) ||
+        draft.defaultInstruct !== (selected.default_instruct ?? '')),
   )
+
+  useEffect(() => {
+    const hasDrafts = Object.keys(drafts).length > 0
+    if (!hasDrafts) return
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [drafts])
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['tts', 'voices'] })
@@ -113,6 +224,9 @@ export function VoicesPage() {
       ttsApi.updateVoice(payload.id, {
         name: payload.draft.name.trim(),
         prompt_text: payload.draft.prompt.trim(),
+        tags: payload.draft.tags,
+        default_speed: payload.draft.defaultSpeed,
+        default_instruct: payload.draft.defaultInstruct.trim(),
       }),
     onSuccess: (response, payload) => {
       setDrafts((current) => {
@@ -135,7 +249,13 @@ export function VoicesPage() {
       setDrafts((current) => {
         const voice = voices.find((item) => item.id === voiceId)
         if (!voice) return current
-        const base = current[voiceId] ?? { name: voice.name, prompt: voice.prompt_text }
+        const base = current[voiceId] ?? {
+          name: voice.name,
+          prompt: voice.prompt_text,
+          tags: voice.tags ?? [],
+          defaultSpeed: voice.default_speed ?? 1.0,
+          defaultInstruct: voice.default_instruct ?? '',
+        }
         return { ...current, [voiceId]: { ...base, prompt: text } }
       })
       toast.success(t('transcribeSuccess'))
@@ -157,6 +277,83 @@ export function VoicesPage() {
           level: t(`quality.level.${quality.level}`),
         }),
       )
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error)),
+  })
+
+  const optimizeMutation = useMutation({
+    mutationFn: async (payload: {
+      voiceId: string
+      start?: number
+      end?: number
+      trim_silence?: boolean
+      normalize?: boolean
+      denoise?: boolean
+    }) =>
+      (
+        await ttsApi.optimizeVoice(payload.voiceId, {
+          start: payload.start,
+          end: payload.end,
+          trim_silence: payload.trim_silence ?? true,
+          normalize: payload.normalize ?? true,
+          denoise: payload.denoise ?? false,
+        })
+      ).data,
+    onSuccess: (updated, vars) => {
+      if (playingId === updated.id) stopPlayback()
+      setAudioStamp(Date.now())
+      setTrimOpen(false)
+      queryClient.setQueryData<TtsVoice[]>(['tts', 'voices'], (current) =>
+        current?.map((voice) => (voice.id === updated.id ? updated : voice)),
+      )
+      void queryClient.invalidateQueries({ queryKey: ['tts', 'waveform', updated.id] })
+      invalidate()
+      if (vars.start !== undefined || vars.end !== undefined) {
+        toast.success('参考音频已裁剪，建议点击「重新识别」同步参考文本')
+      } else {
+        toast.success('参考音频已优化并更新质检结果')
+      }
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error)),
+  })
+
+  const restoreMutation = useMutation({
+    mutationFn: async (voiceId: string) => (await ttsApi.restoreVoice(voiceId)).data,
+    onSuccess: (updated) => {
+      if (playingId === updated.id) stopPlayback()
+      setAudioStamp(Date.now())
+      queryClient.setQueryData<TtsVoice[]>(['tts', 'voices'], (current) =>
+        current?.map((voice) => (voice.id === updated.id ? updated : voice)),
+      )
+      void queryClient.invalidateQueries({ queryKey: ['tts', 'waveform', updated.id] })
+      invalidate()
+      toast.success('已还原原始参考音频')
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error)),
+  })
+
+  const importMutation = useMutation({
+    mutationFn: async (file: File) => (await ttsApi.importVoice(file)).data,
+    onSuccess: (voice) => {
+      setQuery('')
+      queryClient.setQueryData<TtsVoice[]>(['tts', 'voices'], (current) => [
+        ...(current ?? []),
+        voice,
+      ])
+      setSelectedId(voice.id)
+      invalidate()
+      toast.success(`已导入音色「${voice.name}」`)
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error)),
+  })
+
+  const restoreBuiltinsMutation = useMutation({
+    mutationFn: async () => (await ttsApi.restoreBuiltins()).data.voices,
+    onSuccess: (list) => {
+      queryClient.setQueryData<TtsVoice[]>(['tts', 'voices'], list)
+      if (!selectedId && list.length > 0) setSelectedId(list[0].id)
+      invalidate()
+      toast.success('已恢复内置风格音色')
     },
     onError: (error) => toast.error(getApiErrorMessage(error)),
   })
@@ -188,6 +385,9 @@ export function VoicesPage() {
       [selected.id]: {
         name: current[selected.id]?.name ?? selected.name,
         prompt: current[selected.id]?.prompt ?? selected.prompt_text,
+        tags: current[selected.id]?.tags ?? (selected.tags ?? []),
+        defaultSpeed: current[selected.id]?.defaultSpeed ?? (selected.default_speed ?? 1.0),
+        defaultInstruct: current[selected.id]?.defaultInstruct ?? (selected.default_instruct ?? ''),
         ...patch,
       },
     }))
@@ -202,19 +402,22 @@ export function VoicesPage() {
   function stopPlayback() {
     audioRef.current?.pause()
     pendingSeek.current = null
+    selectionEndRef.current = null
     setPlayingId('')
     setPlayhead(0)
     setAudioTotal(0)
   }
 
-  const startPlayback = (voice: TtsVoice, ratio = 0) => {
+  const startPlayback = (voice: TtsVoice, ratio = 0, selectionEnd: number | null = null) => {
     const audio = audioRef.current
     if (!audio) return
     setPlayingId(voice.id)
     setPlayhead(ratio)
     setAudioTotal(0)
     pendingSeek.current = ratio
-    audio.src = ttsApi.fileUrl(voice.ref_path)
+    selectionEndRef.current = selectionEnd
+    const baseUrl = ttsApi.fileUrl(voice.ref_path)
+    audio.src = audioStamp ? `${baseUrl}&v=${audioStamp}` : baseUrl
     audio.play().then(
       () => undefined,
       () => {
@@ -247,6 +450,10 @@ export function VoicesPage() {
   const handleTimeUpdate = () => {
     const audio = audioRef.current
     if (!audio) return
+    if (selectionEndRef.current !== null && audio.currentTime >= selectionEndRef.current) {
+      stopPlayback()
+      return
+    }
     const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
     if (!total) return
     setPlayhead(Math.min(1, audio.currentTime / total))
@@ -285,8 +492,11 @@ export function VoicesPage() {
     setPendingDelete(selected)
   }
 
-  const sourceLabel = (voice: TtsVoice) =>
-    voice.source === 'material' ? t('sourceMaterial') : t('sourceUpload')
+  const sourceLabel = (voice: TtsVoice) => {
+    if (voice.source === 'builtin') return '系统内置'
+    if (voice.source === 'import') return '导入'
+    return voice.source === 'material' ? t('sourceMaterial') : t('sourceUpload')
+  }
 
   const qualityTone = (level: 'good' | 'fair' | 'poor') =>
     level === 'good'
@@ -316,6 +526,68 @@ export function VoicesPage() {
             </p>
           </div>
           <div className="flex flex-none items-center gap-2">
+            {statusQuery.data && (
+              <button
+                type="button"
+                onClick={() => setEngineOpen(true)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-opacity hover:opacity-85',
+                  engineReady
+                    ? 'border-good/30 bg-good-soft/40 text-good'
+                    : 'border-warn/30 bg-warn-soft/50 text-warn',
+                )}
+              >
+                <i
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    engineReady ? 'bg-good' : 'bg-warn',
+                  )}
+                />
+                {engineStatusLabel}
+              </button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => setCompareOpen(true)}>
+              <GitCompare />
+              对比试听
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setDictOpen(true)}>
+              <BookOpen />
+              发音词典
+            </Button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".zip,application/zip"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (file) importMutation.mutate(file)
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={restoreBuiltinsMutation.isPending}
+              onClick={() => restoreBuiltinsMutation.mutate()}
+              title="恢复系统内置的常用风格音色"
+            >
+              {restoreBuiltinsMutation.isPending ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <Sparkles />
+              )}
+              恢复内置
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={importMutation.isPending}
+              onClick={() => importInputRef.current?.click()}
+            >
+              {importMutation.isPending ? <Loader2 className="animate-spin" /> : <Upload />}
+              导入音色
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -363,10 +635,25 @@ export function VoicesPage() {
             </span>
             <h2 className="mt-3.5 text-[14px] font-semibold text-ink">{t('emptyTitle')}</h2>
             <p className="mt-1 max-w-[380px] text-[12px] leading-5 text-ink-muted">{t('emptyDesc')}</p>
-            <Button size="sm" className="mt-4" onClick={() => setCreateOpen(true)}>
-              <Plus />
-              {t('createFirst')}
-            </Button>
+            <div className="mt-4 flex items-center gap-2">
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus />
+                {t('createFirst')}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={restoreBuiltinsMutation.isPending}
+                onClick={() => restoreBuiltinsMutation.mutate()}
+              >
+                {restoreBuiltinsMutation.isPending ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <Sparkles />
+                )}
+                恢复内置音色
+              </Button>
+            </div>
           </div>
         )}
 
@@ -386,7 +673,46 @@ export function VoicesPage() {
                 <span className="num flex-none text-[10.5px] text-ink-faint">{filtered.length}</span>
               </div>
 
-              <div className="flex max-h-[calc(100vh-260px)] flex-col gap-0.5 overflow-y-auto p-1.5">
+              <div className="flex flex-wrap gap-1 border-b border-line px-2.5 py-2">
+                {(
+                  [
+                    { key: 'all', label: '全部' },
+                    { key: 'good', label: '优质' },
+                    { key: 'improve', label: '待优化' },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={() => setQualityFilter(chip.key)}
+                    className={cn(
+                      'rounded-full border px-2 py-[1px] text-[10.5px] transition-colors',
+                      qualityFilter === chip.key
+                        ? 'border-ink bg-ink text-app-surface'
+                        : 'border-line bg-app-surface text-ink-secondary hover:border-line-strong',
+                    )}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+                {allTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setTagFilter((prev) => (prev === tag ? '' : tag))}
+                    className={cn(
+                      'rounded-full border px-2 py-[1px] text-[10.5px] transition-colors',
+                      tagFilter === tag
+                        ? 'border-info bg-info/15 text-info'
+                        : 'border-line bg-app-surface-2 text-ink-muted hover:border-line-strong',
+                    )}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex max-h-[calc(100vh-295px)] flex-col gap-0.5 overflow-y-auto p-1.5">
                 {filtered.map((voice) => {
                   const active = voice.id === selectedId
                   const playing = playingId === voice.id
@@ -510,6 +836,15 @@ export function VoicesPage() {
                           progress={playingId === selected.id ? playhead : 0}
                           active={playingId === selected.id}
                           onSeek={(ratio) => handleSeek(selected, ratio)}
+                          selection={trimOpen ? [trimStart, trimEnd] : null}
+                          onSelectionChange={
+                            trimOpen
+                              ? ([s, e]) => {
+                                  setTrimStart(s)
+                                  setTrimEnd(e)
+                                }
+                              : undefined
+                          }
                         />
                         <span className="num flex-none text-[11px] tabular-nums text-ink-muted">
                           {fmtTime(playingId === selected.id ? playhead * totalSeconds : 0)} /{' '}
@@ -569,7 +904,115 @@ export function VoicesPage() {
                               ? t('quality.rechecking')
                               : t('quality.recheck')}
                           </button>
+                          <label className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-ink-secondary">
+                            <input
+                              type="checkbox"
+                              checked={denoiseOpt}
+                              onChange={(e) => setDenoiseOpt(e.target.checked)}
+                              className="h-3 w-3 accent-ink"
+                            />
+                            降噪
+                          </label>
+                          <button
+                            type="button"
+                            disabled={optimizeMutation.isPending}
+                            onClick={() =>
+                              optimizeMutation.mutate({
+                                voiceId: selected.id,
+                                trim_silence: true,
+                                normalize: true,
+                                denoise: denoiseOpt,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[10.5px] text-info transition-colors hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {optimizeMutation.isPending ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Wand2 className="h-3 w-3" />
+                            )}
+                            一键净化
+                          </button>
+                          {selected.has_original && (
+                            <button
+                              type="button"
+                              disabled={restoreMutation.isPending}
+                              onClick={() => restoreMutation.mutate(selected.id)}
+                              className="inline-flex items-center gap-1 text-[10.5px] text-ink-secondary transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              还原原音
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTrimStart(0)
+                              setTrimEnd(Number(selected.duration.toFixed(1)))
+                              setTrimOpen((v) => !v)
+                            }}
+                            className="inline-flex items-center gap-1 text-[10.5px] text-ink-secondary transition-colors hover:text-ink"
+                          >
+                            <Scissors className="h-3 w-3" />
+                            区间裁剪
+                          </button>
                         </div>
+                        {trimOpen && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-line bg-app-surface px-2.5 py-2 text-[11px]">
+                            <span className="text-ink-muted">起止(秒):</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={Math.max(0, selected.duration - 3)}
+                              step={0.1}
+                              value={trimStart}
+                              onChange={(e) => setTrimStart(Math.max(0, Number(e.target.value) || 0))}
+                              className="h-6 w-16 rounded border border-line bg-app-surface-2 px-1.5 text-[11px] text-ink"
+                            />
+                            <span className="text-ink-faint">–</span>
+                            <input
+                              type="number"
+                              min={3}
+                              max={selected.duration}
+                              step={0.1}
+                              value={trimEnd}
+                              onChange={(e) =>
+                                setTrimEnd(Math.min(selected.duration, Number(e.target.value) || selected.duration))
+                              }
+                              className="h-6 w-16 rounded border border-line bg-app-surface-2 px-1.5 text-[11px] text-ink"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="ml-auto h-6 gap-1 px-2 text-[11px]"
+                              disabled={trimEnd - trimStart < 0.5}
+                              onClick={() => {
+                                const total = Math.max(0.1, totalSeconds || selected.duration)
+                                startPlayback(selected, Math.min(1, trimStart / total), trimEnd)
+                              }}
+                            >
+                              <Play className="h-2.5 w-2.5" />
+                              试听选区
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="h-6 px-2.5 text-[11px]"
+                              disabled={optimizeMutation.isPending || trimEnd - trimStart < 3}
+                              onClick={() =>
+                                optimizeMutation.mutate({
+                                  voiceId: selected.id,
+                                  start: trimStart,
+                                  end: trimEnd,
+                                  trim_silence: false,
+                                  normalize: false,
+                                })
+                              }
+                            >
+                              应用裁剪
+                            </Button>
+                          </div>
+                        )}
                         {selected.quality.issues.length > 0 ? (
                           <p className="mt-1.5 text-[11px] leading-5 text-ink-muted">
                             {selected.quality.issues.map(issueText).join(' · ')}
@@ -615,6 +1058,126 @@ export function VoicesPage() {
                       />
                       <span className="text-[11px] leading-5 text-ink-muted">{t('promptHint')}</span>
                     </label>
+
+                    <div className="flex flex-col gap-2 rounded-lg border border-line bg-app-surface-2 px-3.5 py-2.5">
+                      <div className="flex items-center justify-between text-[11.5px] font-semibold text-ink-secondary">
+                        <span>默认合成预设</span>
+                        <span className="text-[10.5px] font-normal text-ink-faint">
+                          试听与配音时自动带入
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="flex-none text-[11px] text-ink-muted">默认语速</span>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2.0}
+                          step={0.1}
+                          value={draft.defaultSpeed}
+                          onChange={(e) => updateDraft({ defaultSpeed: Number(e.target.value) })}
+                          className="h-1 flex-1 accent-ink"
+                        />
+                        <span className="num w-10 text-right font-mono text-[11px] text-ink-muted">
+                          {draft.defaultSpeed.toFixed(1)}×
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          value={draft.defaultInstruct}
+                          maxLength={200}
+                          placeholder="默认语气指令（可选），如：自然口播、温柔旁白"
+                          onChange={(e) => updateDraft({ defaultInstruct: e.target.value })}
+                          className="h-7 min-w-[200px] flex-1 rounded border border-line bg-app-surface px-2 text-[11.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                        />
+                        {INSTRUCT_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              updateDraft({
+                                defaultInstruct: draft.defaultInstruct === preset ? '' : preset,
+                              })
+                            }
+                            className={cn(
+                              'rounded border px-1.5 py-[2px] text-[10px] transition-colors',
+                              draft.defaultInstruct === preset
+                                ? 'border-ink bg-ink text-app-surface'
+                                : 'border-line bg-app-surface text-ink-muted hover:border-line-strong',
+                            )}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between text-[11.5px] font-semibold text-ink-secondary">
+                        <span>音色标签</span>
+                        <div className="flex flex-wrap gap-1 font-normal">
+                          {TAG_PRESETS.map((preset) => {
+                            const has = draft.tags.includes(preset)
+                            return (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() =>
+                                  updateDraft({
+                                    tags: has
+                                      ? draft.tags.filter((x) => x !== preset)
+                                      : [...draft.tags, preset].slice(0, 8),
+                                  })
+                                }
+                                className={cn(
+                                  'rounded border px-1.5 py-[1px] text-[10px] transition-colors',
+                                  has
+                                    ? 'border-ink bg-ink text-app-surface'
+                                    : 'border-line bg-app-surface-2 text-ink-muted hover:border-line-strong',
+                                )}
+                              >
+                                {preset}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {draft.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center gap-1 rounded-md border border-line bg-app-surface-2 px-2 py-0.5 text-[11px] text-ink"
+                          >
+                            #{tag}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDraft({ tags: draft.tags.filter((x) => x !== tag) })
+                              }
+                              className="text-ink-faint hover:text-bad"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </span>
+                        ))}
+                        {draft.tags.length < 8 && (
+                          <input
+                            value={tagInput}
+                            maxLength={16}
+                            placeholder="输入自定义标签后回车"
+                            onChange={(e) => setTagInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key !== 'Enter') return
+                              e.preventDefault()
+                              const clean = tagInput.trim()
+                              if (!clean || draft.tags.includes(clean)) return
+                              updateDraft({ tags: [...draft.tags, clean].slice(0, 8) })
+                              setTagInput('')
+                            }}
+                            className="h-6 w-36 rounded border border-line bg-app-surface px-2 text-[11px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                          />
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-3 rounded-b-xl border-t border-line bg-app-surface-2 px-5 py-2.5">
@@ -625,10 +1188,29 @@ export function VoicesPage() {
                       </span>
                     )}
                     <div className="ml-auto flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setDubInitial({})
+                          setDubOpen(true)
+                        }}
+                      >
+                        <AudioLines />
+                        文本配音
+                      </Button>
                       <Button variant="outline" size="sm" onClick={() => setPreviewOpen(true)}>
                         <Sparkles />
                         {t('previewSample')}
                       </Button>
+                      <a
+                        href={ttsApi.exportVoiceUrl(selected.id)}
+                        download={`${selected.name}.zip`}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-app-surface px-2.5 text-[12px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-app-surface-2"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        导出音色
+                      </a>
                       <Button variant="destructive" size="sm" onClick={openDelete}>
                         <Trash2 />
                         {t('delete')}
@@ -675,6 +1257,30 @@ export function VoicesPage() {
         voice={selected}
         prompt={draft?.prompt ?? ''}
         savedPrompt={selected?.prompt_text ?? ''}
+      />
+
+      <VoiceDubDialog
+        open={dubOpen}
+        onOpenChange={setDubOpen}
+        voice={selected}
+        voices={voices}
+        initialTitle={dubInitial.title}
+        initialText={dubInitial.text}
+      />
+
+      <VoiceCompareDialog
+        open={compareOpen}
+        onOpenChange={setCompareOpen}
+        voices={voices}
+      />
+
+      <VoiceEngineDialog open={engineOpen} onOpenChange={setEngineOpen} />
+
+      <TtsPronunciationDialog
+        open={dictOpen}
+        onOpenChange={setDictOpen}
+        voiceId={selected?.id ?? ''}
+        voiceName={selected?.name ?? ''}
       />
 
       <Dialog

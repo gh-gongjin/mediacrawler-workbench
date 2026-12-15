@@ -249,6 +249,7 @@ export interface HighlightAutoPick {
   start: number
   end: number
   dur: number
+  start_offset?: number
   kind: string
   score: number
   first: string
@@ -262,6 +263,9 @@ export interface HighlightAutoPreview {
   analyzed: boolean
   duration: number
   title: string
+  kind?: 'clips' | 'comp'
+  hook_first?: boolean
+  preset?: HighlightPreset
   picks: HighlightAutoPick[]
   /** 平台码 → 该平台要出的段号；不同平台时长上限不同，选段可能不一样 */
   platform_picks: Record<string, number[]>
@@ -306,6 +310,10 @@ export interface HighlightAutoBundle {
   items?: HighlightAutoClipMeta[]
 }
 
+export type HighlightSubStyle = 'classic' | 'bold_yellow' | 'boxed' | 'safe_top'
+
+export type HighlightPreset = 'general' | 'talk' | 'drama' | 'action'
+
 export interface HighlightAutoJob {
   id: string
   material_id: string
@@ -318,7 +326,11 @@ export interface HighlightAutoJob {
   platforms: string[]
   per: number
   limit: number
+  kind?: 'clips' | 'comp'
+  hook_first?: boolean
+  preset?: HighlightPreset
   subs: boolean
+  sub_style?: HighlightSubStyle
   bundle: boolean
   mix?: 'skip' | 'blur' | 'black'
   picks: HighlightAutoPick[]

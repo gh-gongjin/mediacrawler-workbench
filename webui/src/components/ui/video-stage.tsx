@@ -4,6 +4,8 @@ import { Minimize2 } from 'lucide-react'
 import type { SubtitleTrack } from '@/lib/subtitles'
 import { SubtitlePositionSelect } from '@/components/ui/subtitle-position-select'
 import { VideoProgressBar } from '@/components/ui/video-progress-bar'
+import { VideoToolbar } from '@/components/ui/video-toolbar'
+import { useVideoTools } from '@/hooks/useVideoTools'
 
 interface VideoStageProps {
   src: string
@@ -39,6 +41,7 @@ export function VideoStage({
   onClose,
 }: VideoStageProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const tools = useVideoTools({ videoRef, title, resetKey: src })
 
   return (
     <DialogPrimitive.Root
@@ -65,6 +68,19 @@ export function VideoStage({
               <span className="truncate text-[13.5px] font-semibold">{title}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              <VideoToolbar
+                mirrored={tools.mirrored}
+                playbackRate={tools.playbackRate}
+                isRecording={tools.isRecording}
+                recordSeconds={tools.recordSeconds}
+                pipActive={tools.pipActive}
+                onScreenshot={tools.takeScreenshot}
+                onToggleRecord={tools.toggleRecording}
+                onCycleRate={tools.cycleRate}
+                onToggleMirror={tools.toggleMirror}
+                onTogglePip={() => void tools.togglePip()}
+                allowRate
+              />
               {tracks.length > 0 && <SubtitlePositionSelect compact />}
               <button
                 type="button"
@@ -83,6 +99,7 @@ export function VideoStage({
               src={src}
               poster={poster}
               controls
+              controlsList="nofullscreen"
               autoPlay
               playsInline
               onLoadedMetadata={() => {
@@ -91,7 +108,10 @@ export function VideoStage({
                 }
               }}
               onDoubleClick={onClose}
-              className="h-full w-full bg-black object-contain"
+              className={
+                'h-full w-full bg-black object-contain ' +
+                (tools.mirrored ? 'scale-x-[-1]' : '')
+              }
             >
               {tracks.map((track) => (
                 <track

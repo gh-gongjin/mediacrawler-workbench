@@ -48,6 +48,8 @@ class WatermarkTask(BaseModel):
     filename: str
     quality: WatermarkQuality
     region: WatermarkRegion
+    regions: List[WatermarkRegion] = Field(default_factory=list)
+    method: str = ""
     status: WatermarkStatus
     progress: int = 0
     eta_seconds: Optional[int] = None
@@ -73,7 +75,9 @@ class WatermarkInspectResponse(BaseModel):
     size: int = 0
     preview_url: str = ""
     region: WatermarkRegion
+    regions: List[WatermarkRegion] = Field(default_factory=list)
     region_source: Literal["preset", "default"] = "default"
+    lama_ready: bool = False
     options: List[WatermarkQualityOption] = Field(default_factory=list)
     task: Optional[WatermarkTask] = None
 
@@ -83,6 +87,7 @@ class WatermarkStartRequest(BaseModel):
     source_ref: str = Field(min_length=1, max_length=1024)
     quality: WatermarkQuality = "balanced"
     region: Optional[WatermarkRegion] = None
+    regions: Optional[List[WatermarkRegion]] = None
 
 
 class WatermarkTasksResponse(BaseModel):

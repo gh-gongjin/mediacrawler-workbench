@@ -1,0 +1,26 @@
+{
+ "name": "阳光男声 · 口播",
+ "prompt_text": "大家好，欢迎回到今天的频道！这一期我们用几分钟时间，带大家快速理清核心思路和实战技巧。",
+ "duration": 8.62,
+ "created_at": "2026-12-09T12:00:00",
+ "source": "builtin",
+ "tags": [
+  "男声",
+  "口播",
+  "自然"
+ ],
+ "default_speed": 1.05,
+ "default_instruct": "自然口播",
+ "quality": {
+  "score": 100,
+  "level": "good",
+  "duration": 8.62,
+  "sample_rate": 16000,
+  "channels": 1,
+  "peak_dbfs": -1.5,
+  "clip_ratio": 0.0,
+  "silence_ratio": 0.313,
+  "snr_db": 41.7,
+  "issues": []
+ }
+}

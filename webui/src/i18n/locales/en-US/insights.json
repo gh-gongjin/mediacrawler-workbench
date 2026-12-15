@@ -3,6 +3,7 @@
     "title": "Performance diagnosis",
     "description": "Performance, retention and bottleneck diagnosis for accounts and videos · each platform shows only what its data allows",
     "lastSync": "Last sync",
+    "dataUntil": "Data through",
     "rangeDays": "{{count}}d",
     "sync": "Sync data",
     "syncing": "Syncing…",

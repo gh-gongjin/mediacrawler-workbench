@@ -149,6 +149,16 @@ class ExtensionSubmitResponse(BaseModel):
     jobs: List[LinkDownloadJob] = Field(default_factory=list)
 
 
+class ExtensionParseRequest(BaseModel):
+    page_url: str = Field(min_length=1, max_length=4096)
+    title: str = Field(default="", max_length=255)
+
+
+class ExtensionStartRequest(BaseModel):
+    parse_id: str = Field(min_length=1, max_length=64)
+    option_id: str = Field(min_length=1, max_length=512)
+
+
 class ExtensionInfoResponse(BaseModel):
     ok: bool = True
     app: str = ""

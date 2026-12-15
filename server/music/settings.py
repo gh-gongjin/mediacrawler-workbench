@@ -25,6 +25,14 @@ EMBED_ENV = "MW_MUSIC_EMBED_METADATA"
 DEFAULTS: Dict[str, Any] = {
     # 下载完成后把歌名 / 歌手 / 专辑 / 歌词 / 封面写进音频文件自身
     "embed_metadata": False,
+    # 最大并发下载数（1..6）
+    "max_concurrency": 3,
+    # 默认请求音质（auto / flac / mp3_320 / mp3_128）
+    "default_quality": "auto",
+    # 高音质不可用时自动降级到下一档（320K / 128K）
+    "auto_fallback_quality": True,
+    # 落盘命名模板：artist_dir（平台/歌手/歌名）| flat_dash（平台/歌手 - 歌名）
+    "filename_template": "artist_dir",
 }
 
 
@@ -88,10 +96,44 @@ class MusicSettings:
     def embed_metadata(self) -> bool:
         return bool(self.load()["embed_metadata"])
 
+    @property
+    def max_concurrency(self) -> int:
+        return int(self.load()["max_concurrency"])
+
+    @property
+    def default_quality(self) -> str:
+        return str(self.load()["default_quality"])
+
+    @property
+    def auto_fallback_quality(self) -> bool:
+        return bool(self.load()["auto_fallback_quality"])
+
+    @property
+    def filename_template(self) -> str:
+        return str(self.load()["filename_template"])
+
     def _normalize(self, raw: Dict[str, Any]) -> Dict[str, Any]:
-        fallback = bool(DEFAULTS["embed_metadata"])
+        fallback_embed = bool(DEFAULTS["embed_metadata"])
+        fallback_auto = bool(DEFAULTS["auto_fallback_quality"])
+        try:
+            conc = int(raw.get("max_concurrency", DEFAULTS["max_concurrency"]))
+        except (TypeError, ValueError):
+            conc = int(DEFAULTS["max_concurrency"])
+        conc = max(1, min(6, conc))
+        quality = str(raw.get("default_quality") or DEFAULTS["default_quality"]).strip()
+        if quality not in ("auto", "flac", "mp3_320", "mp3_128"):
+            quality = str(DEFAULTS["default_quality"])
+        tpl = str(raw.get("filename_template") or DEFAULTS["filename_template"]).strip()
+        if tpl not in ("artist_dir", "flat_dash"):
+            tpl = str(DEFAULTS["filename_template"])
         return {
-            "embed_metadata": _as_bool(raw.get("embed_metadata", fallback), fallback)
+            "embed_metadata": _as_bool(raw.get("embed_metadata", fallback_embed), fallback_embed),
+            "max_concurrency": conc,
+            "default_quality": quality,
+            "auto_fallback_quality": _as_bool(
+                raw.get("auto_fallback_quality", fallback_auto), fallback_auto
+            ),
+            "filename_template": tpl,
         }
 
     def _save(self) -> None:

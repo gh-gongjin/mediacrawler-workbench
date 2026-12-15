@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { WatermarkDrawer } from './WatermarkDrawer'
 import { LibrarySearch, matchesQuery } from './LibrarySearch'
+import { pickJobsToMove } from './batchMove'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -34,6 +35,8 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { VideoStage } from '@/components/ui/video-stage'
+import { VideoToolbar } from '@/components/ui/video-toolbar'
+import { useVideoTools } from '@/hooks/useVideoTools'
 import { MediaOutputsAction } from '@/components/library/mediaOutputs/MediaOutputsAction'
 import { TtsAction } from '@/components/library/tts/TtsAction'
 import { SummaryAction } from '@/components/summary/SummaryAction'
@@ -65,6 +68,8 @@ interface DownloadedLibraryProps {
 }
 
 const UNGROUPED_KEY = '__ungrouped__'
+// 批量「移动分组」下拉里代表「移出分组」的哨兵值（真实分组 id 不会长这样）
+const BATCH_MOVE_NONE = '__none__'
 // 和后端 MAX_GROUP_LEVEL 对齐：再多一层界面就缩进不下了
 const MAX_GROUP_LEVEL = 3
 
@@ -342,6 +347,41 @@ export function DownloadedLibrary({
     },
     onError: (error) => {
       toast.error(t('batch.hideFailedWith', { message: getApiErrorMessage(error) }))
+    },
+  })
+
+  // 批量移动分组：后端只有单条 assign 接口，这里逐条调用并汇总失败
+  const batchAssignMutation = useMutation({
+    mutationFn: async ({
+      targets,
+      groupId,
+    }: {
+      targets: LinkDownloadJob[]
+      groupId: string | null
+    }) => {
+      // 已经在目标分组里的直接跳过，避免「全选后移入当前分组」打一串空请求
+      const { todo, skipped } = pickJobsToMove(targets, groupId)
+      const failed: Array<{ id: string; reason: string }> = []
+      for (const job of todo) {
+        try {
+          await downloadApi.assignGroup(job.id, groupId)
+        } catch (error) {
+          failed.push({ id: job.id, reason: getApiErrorMessage(error) })
+        }
+      }
+      return { failed, requested: todo.length, skipped }
+    },
+    onSuccess: async (result) => {
+      // 一个都不用挪（全在当前分组）就什么也别动，选择留着
+      if (result.requested === 0) return
+      clearPicked()
+      await refresh()
+      if (result.failed.length > 0) {
+        toast.error(t('batch.moveFailedWith', { message: result.failed[0].reason }))
+      }
+    },
+    onError: (error) => {
+      toast.error(t('batch.moveFailedWith', { message: getApiErrorMessage(error) }))
     },
   })
 
@@ -825,6 +865,39 @@ export function DownloadedLibrary({
     (deleteNode?.parent_id ? tree.labelByNode.get(deleteNode.parent_id) : undefined) ??
     t('group.ungrouped')
 
+  // 批量「移动分组」：选中项整批挪进某个分组，或整批移出分组。
+  // 列表视图和分组视图各有一条批量工具条，两边共用这一个控件。
+  const renderBatchMove = () => {
+    if (!selectMode || pickedJobs.length === 0) return null
+    return (
+      <select
+        aria-label={t('batch.moveBatchLabel')}
+        data-batch-move=""
+        defaultValue=""
+        disabled={batchAssignMutation.isPending}
+        onChange={(event) => {
+          const value = event.currentTarget.value
+          // 受控没意义：选完立刻复位，同一个目标才能连续点第二次
+          event.currentTarget.value = ''
+          if (!value) return
+          batchAssignMutation.mutate({
+            targets: pickedJobs,
+            groupId: value === BATCH_MOVE_NONE ? null : value,
+          })
+        }}
+        className="h-7 rounded-md border border-line bg-app-surface px-1.5 text-[11.5px] text-ink"
+      >
+        <option value="">{t('batch.moveBatch')}</option>
+        {flatGroups.map((node) => (
+          <option key={node.id} value={node.id}>
+            {`${'　 '.repeat(Math.max(0, node.level - 1))}${node.name}`}
+          </option>
+        ))}
+        <option value={BATCH_MOVE_NONE}>{t('batch.moveNone')}</option>
+      </select>
+    )
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex flex-none flex-wrap items-center justify-between gap-2">
@@ -906,6 +979,7 @@ export function DownloadedLibrary({
                 >
                   {allVisiblePicked ? '取消全选' : t('batch.selectAll')}
                 </Button>
+                {renderBatchMove()}
                 {pickedJobs.length > 0 && (
                   <Button
                     type="button"
@@ -1042,6 +1116,7 @@ export function DownloadedLibrary({
                         >
                           {allVisiblePicked ? '取消全选' : t('batch.selectAll')}
                         </Button>
+                        {renderBatchMove()}
                         {pickedJobs.length > 0 && (
                           <Button
                             type="button"
@@ -1872,6 +1947,11 @@ function JobPlayer({
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const [resumeTime, setResumeTime] = useState(0)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const tools = useVideoTools({
+    videoRef,
+    title: job.filename,
+    resetKey: job.id,
+  })
   const isImage = isImageFile(job.filename)
   const subtitles = useVideoSubtitles(job.path, !isImage && !broken)
 
@@ -1909,11 +1989,15 @@ function JobPlayer({
           <video
             ref={videoRef}
             controls
+            controlsList="nofullscreen"
             playsInline
             preload="metadata"
             poster={coverUrl(job.id)}
             src={mediaUrl(job.id)}
-            className="aspect-video w-full bg-black object-contain"
+            className={
+              'aspect-video w-full bg-black object-contain ' +
+              (tools.mirrored ? 'scale-x-[-1]' : '')
+            }
             onDoubleClick={handleFullscreen}
             onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
             onError={() => setBroken(true)}
@@ -1929,6 +2013,22 @@ function JobPlayer({
               />
             ))}
           </video>
+          <div className="absolute right-2.5 top-2.5 z-10">
+            <VideoToolbar
+              mirrored={tools.mirrored}
+              playbackRate={tools.playbackRate}
+              isRecording={tools.isRecording}
+              recordSeconds={tools.recordSeconds}
+              pipActive={tools.pipActive}
+              onScreenshot={tools.takeScreenshot}
+              onToggleRecord={tools.toggleRecording}
+              onCycleRate={tools.cycleRate}
+              onToggleMirror={tools.toggleMirror}
+              onTogglePip={() => void tools.togglePip()}
+              onToggleFullscreen={handleFullscreen}
+              allowRate
+            />
+          </div>
         </div>
       )}
       {!broken && !isImage && (

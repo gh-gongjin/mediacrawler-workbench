@@ -64,7 +64,33 @@ export interface TtsVoice {
   ref_path: string
   source: string
   created_at: string
+  tags?: string[]
+  default_speed?: number
+  default_instruct?: string
+  has_original?: boolean
   quality?: TtsVoiceQuality | null
+}
+
+export interface TtsVoiceClipSuggestion {
+  start: number
+  duration: number
+  score: number
+  level: 'good' | 'fair' | 'poor'
+  silence_ratio: number
+  snr_db: number | null
+}
+
+export interface TtsDialogueLine {
+  voice_id: string
+  text: string
+  speed?: number
+  instruct?: string
+}
+
+export interface TtsDialoguePayload {
+  lines: TtsDialogueLine[]
+  format?: TtsFormat
+  title?: string
 }
 
 export interface TtsTask {
@@ -124,6 +150,8 @@ export interface TtsVoiceCreatePayload {
   /** 素材库内的相对路径（data/…） */
   path: string
   prompt_text?: string
+  start?: number
+  duration?: number
 }
 
 export interface TtsVoicePreview {

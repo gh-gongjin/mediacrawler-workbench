@@ -1,0 +1,24 @@
+{
+  "platform": "cc",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.cc.netease.com（videourl / bakvideourl 两条）",
+  "resolution": {
+    "entry": "category/live 目录 → activitylives/anchor/lives 取 channel_id → live/channel 取 status → video_play_url 取 videourl",
+    "fields": ["videourl", "bakvideourl", "vbrname_sel", "cdn_sel", "data[0].status", "data[0].startat"],
+    "join_rule": "videourl 与 bakvideourl 常指向同一 CDN（去重后可能只剩一条）；status=1 在播、0 关播，其它状态不下结论",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "catalog_rooms": 10,
+    "play_urls": 2,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

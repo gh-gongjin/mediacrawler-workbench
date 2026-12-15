@@ -20,6 +20,7 @@ from typing import Any, Optional
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import paths
@@ -29,11 +30,16 @@ from ..services import content_favorites, cover_cache, creator_favorites
 from ..services import douyin_resolver
 from ..services.douyin_resolver import ResolverUnavailable, resolver_status_code
 from ..services import crawler_manager
+from ..services import live_session
+from ..services import live_sites
 from ..services.link_download import (
     LinkDownloadError,
     link_download_manager,
     social_platform_of_url,
 )
+from ..services.live_sites import normalize_room_key
+from tools import creator_hash_map
+from tools.user_hash import anonymize_user_id
 from .data import (
     DeleteRecordRequest,
     PLATFORM_ALIASES,
@@ -55,15 +61,19 @@ SOURCE_SOCIAL = "social"
 SOURCE_VIDEO = "video"
 SOURCE_WEB = "web"
 SOURCE_MUSIC = "music"
+SOURCE_LIVE = "live"
 SOURCE_COMPOSE = "compose"
-SOURCES = (SOURCE_SOCIAL, SOURCE_VIDEO, SOURCE_WEB, SOURCE_MUSIC, SOURCE_COMPOSE)
+SOURCE_EBOOKS = "ebooks"
+SOURCES = (SOURCE_SOCIAL, SOURCE_VIDEO, SOURCE_WEB, SOURCE_MUSIC, SOURCE_LIVE, SOURCE_COMPOSE, SOURCE_EBOOKS)
 
 SOURCE_LABELS = {
     SOURCE_SOCIAL: "自媒体整理",
     SOURCE_VIDEO: "视频站整理",
     SOURCE_WEB: "网页整理",
     SOURCE_MUSIC: "音乐采集",
+    SOURCE_LIVE: "直播录制",
     SOURCE_COMPOSE: "视频生成",
+    SOURCE_EBOOKS: "电子书内容",
 }
 
 MEDIA_PREFIX = "/api/data/media/"
@@ -771,6 +781,30 @@ def _download_signature() -> tuple:
     return (jobs, groups)
 
 
+def _live_signature() -> tuple:
+    """录制记录的轻量指纹：新录完一条、定稿路径变了都要让素材缓存失效。
+
+    直播录制不进 ``_base_materials()`` 的缓存体（现算），但如果指纹不含它，
+    缓存命中期间新录的直播不会出现在素材库里。
+    """
+    try:
+        records = live_session.recordings()
+    except Exception:  # noqa: BLE001 - 记录读不了就当没有变化
+        return ()
+    return tuple(
+        sorted(
+            (
+                str(item.get("session_id") or ""),
+                str(item.get("merged_path") or ""),
+                int(item.get("size") or 0),
+                int(float(item.get("duration") or 0)),
+            )
+            for item in records
+            if isinstance(item, dict)
+        )
+    )
+
+
 # 社交记录 + 下载成品是「全量重建」，一次请求要为 1600+ 条素材拼字段、逐个
 # stat 成品文件；把结果按数据签名缓存，命中时只做浅拷贝。音乐成品每次现算
 # （走本地增量索引，毫秒级），不进这份缓存，下载/删除歌曲即时可见。
@@ -778,8 +812,105 @@ _MATERIALS_CACHE: dict[str, Any] = {"key": None, "items": []}
 _MATERIALS_LOCK = threading.Lock()
 
 
+def _live_materials() -> list[dict]:
+    """直播录制 → 素材（docs/10 §7「素材入库」）。
+
+    与 ``_download_materials()`` 同形，但**补上它缺的三样**：``author`` 用主播名、
+    ``published_at`` 用开播时间、``creator_hash`` 用主播 ID 的匿名哈希并登记到
+    ``creator_hash_map``，否则素材库里的作者名解析会断链。
+    """
+    try:
+        records = live_session.recordings()
+    except Exception:  # noqa: BLE001 - 会话记录读不了不能拖垮素材库
+        return []
+
+    materials: list[dict] = []
+    seen_keys: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        session_id = str(record.get("session_id") or "").strip()
+        platform = str(record.get("platform") or "").strip()
+        room_id = str(record.get("room_id") or "").strip()
+        if not session_id or not platform or not room_id:
+            continue
+        started = float(record.get("live_started_at") or 0)
+        dedup = f"live::{platform}::{normalize_room_key(platform, room_id)}::{int(started)}"
+        if dedup in seen_keys:
+            continue
+        seen_keys.add(dedup)
+
+        merged = str(record.get("merged_path") or "")
+        path = Path(merged) if merged else None
+        # 空壳 mp4（concat 失败留下的 8 字节）不算落盘，否则卡片显示「已落盘」但打不开
+        exists = live_session.is_usable_media(path)
+        local_path = ""
+        if exists and path is not None:
+            try:
+                # 与下载成品同形：``data/live/records/xxx.mp4``，相对项目根；
+                # 现读 paths.DATA_DIR，数据目录运行时改过也不会算错前缀
+                local_path = "data/" + path.relative_to(paths.DATA_DIR).as_posix()
+            except ValueError:
+                local_path = str(path)
+
+        anchor_id = str(record.get("anchor_id") or "").strip()
+        creator_hash = anonymize_user_id(anchor_id) if anchor_id else ""
+        if creator_hash and anchor_id:
+            try:
+                creator_hash_map.remember(platform, anchor_id, creator_hash)
+            except Exception:  # noqa: BLE001 - 登记失败不影响素材落库
+                pass
+
+        anchor_name = str(record.get("anchor_name") or "").strip()
+        title = str(record.get("title") or "").strip()
+        platform_label = live_sites.PLATFORM_NAMES.get(platform, platform)
+        duration = float(record.get("duration") or 0)
+        materials.append(
+            {
+                "id": f"live:{session_id}",
+                "source": SOURCE_LIVE,
+                "platform": platform,
+                "platform_label": platform_label,
+                "type": "video",
+                "title": title or f"{platform_label} 直播录制 {session_id[:6]}",
+                "author": anchor_name,
+                "url": "",
+                "published_at": _published_at(started) if started else None,
+                "collected_at": _published_at(started) if started else None,
+                "batch_id": "",
+                "batch_label": SOURCE_LABELS[SOURCE_LIVE],
+                "episode_index": None,
+                "local": exists,
+                "local_path": local_path,
+                "local_dir": _material_dir(local_path),
+                "size": int(record.get("size") or 0) or None,
+                "cover": "",
+                "media_count": 1,
+                "media_paths": [],
+                "stats": {"likes": 0, "collected": 0, "comments": 0, "shares": 0},
+                "ref": {
+                    "kind": "live",
+                    "session_id": session_id,
+                    "room_id": room_id,
+                    "platform": platform,
+                },
+                "creator_hash": creator_hash,
+                "creator_resolvable": bool(creator_hash),
+                "live": {
+                    "room_id": room_id,
+                    "platform": platform,
+                    "session_id": session_id,
+                    "duration": duration,
+                    "segments": int(record.get("segments") or 0),
+                    "protocol": str(record.get("protocol") or ""),
+                },
+            }
+        )
+    return materials
+
+
 def _base_materials() -> list[dict]:
-    key = (_data_signature(), _media_signature(), _download_signature())
+    key = (_data_signature(), _media_signature(), _download_signature(), _live_signature())
     if _MATERIALS_CACHE["key"] == key:
         return _MATERIALS_CACHE["items"]
     with _MATERIALS_LOCK:
@@ -797,12 +928,116 @@ def _base_materials() -> list[dict]:
         return materials
 
 
+def _ebook_materials() -> list[dict]:
+    """电子书书架 → 素材。"""
+    from ..services import ebook_store
+
+    try:
+        books = ebook_store.list_books(page=1, page_size=5000).get("items") or []
+    except Exception:
+        return []
+
+    materials: list[dict] = []
+    for book in books:
+        book_id = str(book.get("id") or "")
+        if not book_id:
+            continue
+        fmt = str(book.get("format") or "epub")
+        rel_path = str(book.get("file_path") or "")
+        display = f"data/ebooks/{rel_path}" if rel_path else ""
+        materials.append(
+            {
+                "id": f"{SOURCE_EBOOKS}:{book_id}",
+                "source": SOURCE_EBOOKS,
+                "platform": fmt,
+                "platform_label": fmt.upper(),
+                "type": "article",
+                "title": str(book.get("title") or "未命名电子书"),
+                "author": str(book.get("author") or ""),
+                "url": str(book.get("source_url") or ""),
+                "published_at": None,
+                "collected_at": _iso_to_epoch(book.get("created_at")),
+                "batch_id": "",
+                "batch_label": SOURCE_LABELS[SOURCE_EBOOKS],
+                "episode_index": None,
+                "local": True,
+                "local_path": display,
+                "local_dir": display.rsplit("/", 1)[0] if "/" in display else "",
+                "size": int(book.get("file_size") or 0) or None,
+                "cover": str(book.get("cover_url") or ""),
+                "media_count": 1,
+                "media_paths": [],
+                "stats": {"likes": 0, "collected": 0, "comments": 0, "shares": 0},
+                "ref": {
+                    "kind": "ebooks",
+                    "id": book_id,
+                    "format": fmt,
+                    "percent": float((book.get("progress") or {}).get("percent") or 0.0),
+                    "file_url": str(book.get("file_url") or ""),
+                    "download_url": str(book.get("download_url") or ""),
+                },
+            }
+        )
+    return materials
+
+
+_COLLECT_CACHE_TTL = 5.0
+_COLLECT_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "items": []}
+
+
+def invalidate_materials_cache() -> None:
+    """素材增删改/隐藏/封面刷新后立即清缓存，避免短 TTL 内看到旧数据。"""
+    _COLLECT_CACHE["key"] = None
+    _COLLECT_CACHE["ts"] = 0.0
+    _COLLECT_CACHE["items"] = []
+
+
 def collect_materials() -> list[dict]:
-    """五类来源的素材汇总。"""
+    """七类来源的素材汇总（带签名校验 + 短 TTL 缓存，翻页与筛选免重复扫盘）。"""
+    import time as _time
+    import paths as _paths
+
+    cache_key = (
+        _data_signature(),
+        _media_signature(),
+        _download_signature(),
+        _live_signature(),
+        str(_paths.DATA_DIR),
+        str(_paths.RUNTIME_DIR),
+        id(_base_materials),
+        id(_social_materials),
+        id(_download_materials),
+        id(_music_materials),
+        id(_live_materials),
+        id(_compose_materials),
+        id(_ebook_materials),
+    )
+    now = _time.monotonic()
+    if (
+        _COLLECT_CACHE["key"] == cache_key
+        and now - float(_COLLECT_CACHE["ts"] or 0.0) <= _COLLECT_CACHE_TTL
+    ):
+        return [dict(item) for item in _COLLECT_CACHE["items"]]  # type: ignore[union-attr]
+
     # 调用方会就地写 hidden / author / local 等字段，返回浅拷贝保护缓存模板
+    from ..services import library_extensions
+
     materials = [dict(item) for item in _base_materials()]
     materials.extend(_music_materials())
+    materials.extend(_live_materials())
     materials.extend(_compose_materials())
+    materials.extend(_ebook_materials())
+    materials.extend(library_extensions.get_local_import_materials())
+    tag_map = library_extensions.load_tags_map()
+    for item in materials:
+        iid = str(item.get("id") or "")
+        if iid and iid in tag_map:
+            item["tags"] = tag_map[iid]
+        elif "tags" not in item:
+            item["tags"] = []
+    _COLLECT_CACHE["key"] = cache_key
+    _COLLECT_CACHE["ts"] = now
+    _COLLECT_CACHE["items"] = [dict(item) for item in materials]
     return materials
 
 
@@ -1000,6 +1235,7 @@ async def refresh_material_cover(payload: CoverRefreshRequest):
     path = f"{dir_rel}/{result['file']}"
     # 版本号进 URL：文件名可能不变，不换 URL 浏览器会继续用缓存里的旧封面
     cover = f"{_thumb_url(MEDIA_PREFIX + quote(path, safe='/'))}?v={result['version']}"
+    invalidate_materials_cache()
     return CoverRefreshResult(
         platform=platform,
         note_id=note_id,
@@ -1021,6 +1257,27 @@ def _is_material_favorited(material: dict, fav_pairs: set[tuple[str, str]], fav_
         return False
     ref_plat = str(ref.get("platform") or material.get("platform") or "").strip()
     return (ref_plat, ref_id) in fav_pairs or ref_id in fav_ids
+
+
+def _material_duration_sec(material: dict) -> Optional[float]:
+    dur = material.get("duration")
+    if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0:
+        return float(dur)
+    dur_ms = material.get("duration_ms")
+    if isinstance(dur_ms, (int, float)) and not isinstance(dur_ms, bool) and dur_ms > 0:
+        return float(dur_ms) / 1000.0
+    return None
+
+
+def _is_broken_local(material: dict) -> bool:
+    """判断标记为本地已落盘的素材，其磁盘文件是否已经丢失。"""
+    if not material.get("local"):
+        return False
+    local_path = str(material.get("local_path") or "").strip()
+    if not local_path:
+        return False
+    resolved = resolve_material_path(local_path)
+    return resolved is None or not resolved.exists()
 
 
 def _matches(
@@ -1060,6 +1317,37 @@ def _matches(
             return False
         if filters["local"] == "no" and material["local"]:
             return False
+    if exclude != "broken" and filters.get("broken") == "yes":
+        if not _is_broken_local(material):
+            return False
+    col_ids = filters.get("collection_ids")
+    if exclude != "collection" and col_ids is not None:
+        if str(material.get("id") or "") not in col_ids:
+            return False
+    tag_val = filters.get("tag") or "all"
+    if exclude != "tag" and tag_val != "all":
+        if tag_val not in (material.get("tags") or []):
+            return False
+    min_dur = filters.get("min_duration")
+    max_dur = filters.get("max_duration")
+    if min_dur is not None or max_dur is not None:
+        dur_sec = _material_duration_sec(material)
+        if dur_sec is None:
+            return False
+        if min_dur is not None and dur_sec < min_dur:
+            return False
+        if max_dur is not None and dur_sec > max_dur:
+            return False
+    min_size = filters.get("min_size")
+    max_size = filters.get("max_size")
+    if min_size is not None or max_size is not None:
+        fsize = material.get("size")
+        if not isinstance(fsize, (int, float)) or isinstance(fsize, bool):
+            return False
+        if min_size is not None and fsize < min_size:
+            return False
+        if max_size is not None and fsize > max_size:
+            return False
     if exclude != "batch" and filters["batch"] != "all" and material["batch_id"] != filters["batch"]:
         return False
     author = filters.get("author") or "all"
@@ -1078,7 +1366,17 @@ def _matches(
     if keyword:
         haystack = " ".join(
             str(material.get(key) or "")
-            for key in ("title", "author", "url", "platform_label", "batch_label")
+            for key in (
+                "title",
+                "author",
+                "url",
+                "platform_label",
+                "batch_label",
+                "desc",
+                "excerpt",
+                "summary",
+                "subtitle_text",
+            )
         ).lower()
         # 空格分隔的多个词要求全部命中，与前端 matchesQuery 的 AND 语义一致
         if not all(word in haystack for word in str(keyword).split()):
@@ -1242,6 +1540,16 @@ def _facets(materials: list[dict], filters: dict) -> dict:
     for item in subset("local"):
         local["yes" if item["local"] else "no"] += 1
 
+    tags_count: dict[str, int] = {}
+    for item in subset("tag"):
+        for tg in item.get("tags") or []:
+            if tg:
+                tags_count[tg] = tags_count.get(tg, 0) + 1
+    tag_facets = [
+        {"name": name, "count": count}
+        for name, count in sorted(tags_count.items(), key=lambda pair: -pair[1])
+    ]
+
     return {
         "sources": sources,
         "platforms": platform_facets,
@@ -1249,6 +1557,7 @@ def _facets(materials: list[dict], filters: dict) -> dict:
         "creators": creator_facets,
         "batches": sorted(batches.values(), key=lambda item: -item["count"]),
         "local": local,
+        "tags": tag_facets,
     }
 
 
@@ -1331,6 +1640,7 @@ async def hide_materials(payload: HideRequest):
             changed += 1
     if changed:
         _save_hidden(mapping)
+        invalidate_materials_cache()
         try:
             from .companion import notify_vault_changed
 
@@ -1492,15 +1802,22 @@ def note_detail(platform: str = Query(...), note_id: str = Query(..., max_length
 
 
 @router.get("/items")
-def list_materials(
-    source: str = Query("all", pattern="^(all|social|video|web|music|compose)$"),
+async def list_materials(
+    source: str = Query("all", pattern="^(all|social|video|web|music|live|compose|ebooks|local)$"),
     platform: str = Query("all"),
     type: str = Query("all", pattern="^(all|video|gallery|article|audio)$"),
     local: str = Query("all", pattern="^(all|yes|no)$"),
     favorited: str = Query("all", pattern="^(all|yes|no)$"),
     batch: str = Query("all"),
     author: str = Query("all"),
+    collection: str = Query("all"),
+    tag: str = Query("all"),
     hidden: str = Query("hide", pattern="^(hide|show|all)$"),
+    broken: str = Query("all", pattern="^(all|yes)$"),
+    min_duration: Optional[int] = Query(None, ge=0),
+    max_duration: Optional[int] = Query(None, ge=0),
+    min_size: Optional[int] = Query(None, ge=0),
+    max_size: Optional[int] = Query(None, ge=0),
     q: Optional[str] = None,
     # 按本地文件精确找素材：任务页从摘要任务跳回所属素材时用
     path: Optional[str] = None,
@@ -1524,6 +1841,13 @@ def list_materials(
         if item.get("note_id")
     }
     fav_ids = {str(item.get("note_id") or "").strip() for item in fav_entries if item.get("note_id")}
+    from ..services import library_extensions
+
+    collection_ids = (
+        library_extensions.collection_item_id_set(collection)
+        if collection and collection != "all"
+        else None
+    )
     filters = {
         "source": source,
         "platform": platform,
@@ -1534,8 +1858,15 @@ def list_materials(
         "fav_ids": fav_ids,
         "batch": batch,
         "author": author,
+        "collection_ids": collection_ids,
+        "tag": tag,
         "hidden": hidden,
         "hidden_ids": hidden_ids,
+        "broken": broken,
+        "min_duration": min_duration,
+        "max_duration": max_duration,
+        "min_size": min_size,
+        "max_size": max_size,
         "keyword": keyword,
         "local_path": str(path or "").strip(),
         "since": _iso_to_epoch(since) if since else None,
@@ -1640,6 +1971,18 @@ async def delete_materials(payload: DeleteRequest):
                 except VideoComposeError as exc:
                     failed.append({"id": material_id, "reason": exc.message})
                     continue
+            elif source == SOURCE_EBOOKS:
+                from ..services import ebook_store
+
+                if not ebook_store.delete_book(remainder):
+                    failed.append({"id": material_id, "reason": "电子书不存在或已删除"})
+                    continue
+            elif material_id.startswith("local_imp:"):
+                from ..services import library_extensions
+
+                if not library_extensions.remove_local_import(material_id):
+                    failed.append({"id": material_id, "reason": "本地纳管记录不存在"})
+                    continue
             else:
                 raise HTTPException(status_code=400, detail="未知的素材类型")
             deleted += 1
@@ -1652,6 +1995,7 @@ async def delete_materials(payload: DeleteRequest):
         except LinkDownloadError as exc:
             failed.append({"id": material_id, "reason": exc.message})
     if deleted > 0:
+        invalidate_materials_cache()
         try:
             from .companion import notify_vault_changed
 
@@ -1687,6 +2031,9 @@ def queue_materials(payload: QueueRequest, background_tasks: BackgroundTasks):
             continue
         if material.get("source") == SOURCE_COMPOSE:
             skipped.append({"id": material_id, "reason": "合成成品请到「视频生成」页重新合成"})
+            continue
+        if material.get("source") == SOURCE_EBOOKS:
+            skipped.append({"id": material_id, "reason": "电子书请到「电子书内容」页重新下载"})
             continue
         url = str(material.get("url") or "")
         if not url:
@@ -1726,3 +2073,132 @@ def _pick_option(parsed: Any) -> Any:
         return options[0]
     sniffed = list(getattr(parsed, "sniffed", None) or [])
     return sniffed[0] if sniffed else None
+
+
+# --------------------------------------------------------------------- 5 项扩展接口
+
+
+class LocalImportRequest(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=50)
+    tags: list[str] = Field(default_factory=list)
+
+
+class CollectionCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class CollectionItemsRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    action: str = Field(default="add", pattern="^(add|remove)$")
+
+
+class AutoTagRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class TagsSetRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    tags: list[str] = Field(default_factory=list)
+
+
+class BatchIdsRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.get("/duplicates")
+async def get_library_duplicates():
+    from ..services import library_extensions
+
+    return library_extensions.scan_duplicates_and_space(collect_materials())
+
+
+@router.post("/local-import")
+async def import_library_local_paths(payload: LocalImportRequest):
+    from ..services import library_extensions
+
+    res = library_extensions.import_local_paths(payload.paths, tags=payload.tags)
+    invalidate_materials_cache()
+    return res
+
+
+@router.get("/collections")
+async def list_library_collections():
+    from ..services import library_extensions
+
+    return {"collections": library_extensions.list_collections()}
+
+
+@router.post("/collections")
+async def create_library_collection(payload: CollectionCreateRequest):
+    from ..services import library_extensions
+
+    try:
+        return library_extensions.create_collection(payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/collections/{col_id}")
+async def delete_library_collection(col_id: str):
+    from ..services import library_extensions
+
+    if not library_extensions.delete_collection(col_id):
+        raise HTTPException(status_code=404, detail="合集不存在")
+    return {"status": "ok", "id": col_id}
+
+
+@router.post("/collections/{col_id}/items")
+async def update_library_collection_items(col_id: str, payload: CollectionItemsRequest):
+    from ..services import library_extensions
+
+    updated = library_extensions.update_collection_items(col_id, payload.ids, action=payload.action)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="合集不存在")
+    return updated
+
+
+@router.post("/auto-tag")
+async def auto_tag_library_items(payload: AutoTagRequest):
+    from ..services import library_extensions
+
+    target_set = set(payload.ids)
+    matched = [m for m in collect_materials() if str(m.get("id") or "") in target_set]
+    updated = library_extensions.auto_tag_materials(matched)
+    invalidate_materials_cache()
+    return {"updated": len(updated), "tags": updated}
+
+
+@router.patch("/tags")
+async def set_library_items_tags(payload: TagsSetRequest):
+    from ..services import library_extensions
+
+    updated = library_extensions.set_item_tags(payload.ids, payload.tags)
+    invalidate_materials_cache()
+    return {"updated": len(updated), "tags": updated}
+
+
+@router.post("/export-zip")
+async def export_library_zip(payload: BatchIdsRequest):
+    from ..services import library_extensions
+
+    target_set = set(payload.ids)
+    matched = [m for m in collect_materials() if str(m.get("id") or "") in target_set]
+    if not matched:
+        raise HTTPException(status_code=404, detail="未找到选中的素材")
+    filename, data = library_extensions.build_export_zip(matched, resolve_material_path)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@router.post("/batch-knowledge")
+async def batch_archive_to_knowledge(payload: BatchIdsRequest):
+    from ..services import library_extensions
+
+    target_set = set(payload.ids)
+    matched = [m for m in collect_materials() if str(m.get("id") or "") in target_set]
+    if not matched:
+        raise HTTPException(status_code=404, detail="未找到选中的素材")
+    return library_extensions.archive_to_knowledge_pool(matched)

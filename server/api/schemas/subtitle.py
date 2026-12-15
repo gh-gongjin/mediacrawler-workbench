@@ -6,9 +6,12 @@
 
 """字幕生成的数据结构。
 
-来源是素材库里的本地音视频（数据目录相对路径）；目标语言可为英语、韩语、
-日语，成品是源文件旁的 ``<stem>.<lang>.srt``；``keep_source`` 为真时额外
-保留一份识别出的原文（通常是 ``<stem>.zh.srt``）。
+来源是素材库里的本地音视频（数据目录相对路径）；目标语言可为简体中文、英语、
+韩语、日语，成品是源文件旁的 ``<stem>.<lang>.srt``；``keep_source`` 为真时额外
+保留一份识别出的原文。
+
+翻译默认走本地 M2M100（离线、免费、质量一般）；``high_quality`` 为真时改走
+设置页配置的大模型服务，质量更好但会消耗调用额度。
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 SubtitleStatus = Literal["queued", "processing", "completed", "failed", "canceled"]
-SubtitleTarget = Literal["en", "ko", "ja"]
+SubtitleTarget = Literal["en", "ko", "ja", "zh"]
 SubtitleLang = Literal["zh", "en", "ko", "ja"]
 SubtitleModelSize = Literal["small", "medium", "large-v3"]
 
@@ -32,6 +35,8 @@ class SubtitleTask(BaseModel):
     keep_source: bool = False
     # 只出英文的快速模式：单遍翻译、跳过原文识别与空档补扫
     fast: bool = False
+    # 翻译走大模型而不是本地 M2M100；目标与源语言一致时无意义
+    high_quality: bool = False
     model: SubtitleModelSize = "small"
     status: SubtitleStatus
     stage: str = ""
@@ -49,6 +54,8 @@ class SubtitleGenerateRequest(BaseModel):
     keep_source: bool = False
     # 只出英文的快速模式：单遍翻译，跳过原文识别与空档补扫；仅 target=en 可用
     fast: bool = False
+    # 走设置页配置的大模型翻译，质量更好但会消耗调用额度；缺省用本地离线模型
+    high_quality: bool = False
     model: Optional[SubtitleModelSize] = None
 
 

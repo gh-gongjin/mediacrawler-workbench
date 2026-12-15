@@ -114,6 +114,7 @@ def apply(
     *,
     ffmpeg: Any = _AUTO,
     runner: Runner | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """尝试内嵌；任何失败都保留原文件并返回 ``applied=False``。"""
     audio = Path(audio)
@@ -122,7 +123,7 @@ def apply(
     def outcome(applied: bool, reason: str, size: int = original_size) -> dict[str, Any]:
         return {"applied": applied, "reason": reason, "size": size}
 
-    if not is_enabled():
+    if not force and not is_enabled():
         return outcome(False, "disabled")
     if not is_supported(audio):
         return outcome(False, "unsupported")

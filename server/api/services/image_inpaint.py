@@ -557,6 +557,83 @@ def _smooth_fill(crop: Any, mask: Any) -> Any:
     return result
 
 
+def _inpaint_region(
+    session: Any,
+    out: Any,
+    img: Any,
+    mask: Any,
+    box: Sequence[int],
+    *,
+    use_ghost_merge: bool,
+) -> bool:
+    import cv2
+    import numpy as np
+
+    height, width = img.shape[:2]
+    x0, y0, x1, y1 = _square_crop(box, width, height)
+    crop_mask = mask[y0:y1, x0:x1]
+    if not crop_mask.any():
+        return False
+    crop = img[y0:y1, x0:x1]
+    patch = _run_patch(session, crop, crop_mask)
+    if use_ghost_merge:
+        patch = _ghost_merge(crop, patch, crop_mask)
+    soft = cv2.GaussianBlur(
+        crop_mask.astype(np.float32) / 255.0, (0, 0), FEATHER_SIGMA
+    )
+    soft = np.clip(soft * SOFT_GAIN, 0.0, 1.0)[..., None]
+    blended = crop.astype(np.float32) * (1 - soft) + patch.astype(np.float32) * soft
+    out[y0:y1, x0:x1] = blended.round().astype(np.uint8)
+    return True
+
+
+def inpaint_mask(
+    data: bytes,
+    mask_data: bytes,
+    folder: Optional[Path] = None,
+) -> bytes:
+    """按用户涂抹的灰度掩码（>127 为擦除区）分连通域调用 LaMa 修补，返回 PNG 字节。"""
+    import cv2
+    import numpy as np
+
+    target = folder or model_dir()
+    if not runtime_ready():
+        raise ImageMakerError(503, "擦字组件未安装", "缺少 onnxruntime 依赖，请重新安装后再试")
+    if not files_ready(target):
+        raise ImageMakerError(409, "擦字模型未下载", f"模型目录: {target}")
+    if not mask_data:
+        raise ImageMakerError(400, "涂抹掩码为空", "")
+
+    img = _decode(data)
+    height, width = img.shape[:2]
+    mask_u8 = cv2.imdecode(np.frombuffer(mask_data, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+    if mask_u8 is None:
+        raise ImageMakerError(400, "涂抹掩码无法解码", "")
+    if mask_u8.shape[:2] != (height, width):
+        mask_u8 = cv2.resize(mask_u8, (width, height), interpolation=cv2.INTER_NEAREST)
+
+    mask = np.where(mask_u8 > 127, np.uint8(255), np.uint8(0))
+    num_labels, _labels, stats, _centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    if num_labels <= 1:
+        raise ImageMakerError(400, "请先涂抹需要消除的区域", "")
+
+    # 按连通域面积降序取前 MAX_REGIONS 个区域，各自就近正方形裁切以保住局部纹理清晰度
+    comps = sorted(range(1, num_labels), key=lambda idx: int(stats[idx, cv2.CC_STAT_AREA]), reverse=True)
+    session = _ensure_session(target)
+    out = img.copy()
+    for idx in comps[:MAX_REGIONS]:
+        x = int(stats[idx, cv2.CC_STAT_LEFT])
+        y = int(stats[idx, cv2.CC_STAT_TOP])
+        w = int(stats[idx, cv2.CC_STAT_WIDTH])
+        h = int(stats[idx, cv2.CC_STAT_HEIGHT])
+        _inpaint_region(session, out, img, mask, (x, y, x + w, y + h), use_ghost_merge=True)
+
+    ok, buf = cv2.imencode(".png", out)
+    if not ok:
+        raise ImageMakerError(500, "擦除结果编码失败", "")
+    return buf.tobytes()
+
+
 def inpaint(
     data: bytes,
     boxes: Sequence[Sequence[float]],
@@ -570,7 +647,6 @@ def inpaint(
     底板；没给或判不出笔画时退回整块擦。
     """
     import cv2
-    import numpy as np
 
     target = folder or model_dir()
     if not runtime_ready():
@@ -588,23 +664,15 @@ def inpaint(
     out = img.copy()
     patched = 0
     for region in regions:
-        x0, y0, x1, y1 = _square_crop(region["box"], width, height)
-        crop_mask = mask[y0:y1, x0:x1]
-        if not crop_mask.any():
-            continue
-        crop = img[y0:y1, x0:x1]
-        patch = _run_patch(session, crop, crop_mask)
-        # 笔画掩码下洞是文字形状，周围底纹都在，LaMa 不会脑补出整块结构；
-        # 只有整块擦才需要低频门控兜底
-        if not region.get("stroke"):
-            patch = _ghost_merge(crop, patch, crop_mask)
-        soft = cv2.GaussianBlur(
-            crop_mask.astype(np.float32) / 255.0, (0, 0), FEATHER_SIGMA
-        )
-        soft = np.clip(soft * SOFT_GAIN, 0.0, 1.0)[..., None]
-        blended = crop.astype(np.float32) * (1 - soft) + patch.astype(np.float32) * soft
-        out[y0:y1, x0:x1] = blended.round().astype(np.uint8)
-        patched += 1
+        if _inpaint_region(
+            session,
+            out,
+            img,
+            mask,
+            region["box"],
+            use_ghost_merge=not region.get("stroke"),
+        ):
+            patched += 1
 
     ok, buf = cv2.imencode(".png", out)
     if not ok:

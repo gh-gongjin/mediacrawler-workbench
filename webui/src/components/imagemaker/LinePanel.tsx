@@ -1,10 +1,14 @@
-import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { AlignCenter, AlignLeft, AlignRight, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { loadCustomWatermarkFont } from '@/components/compose/WatermarkStamp'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { videoComposeApi } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { ImageMakerItem, ImageMakerLine } from '@/types/imageMaker'
-import { COLOR_PRESETS, FONT_KEYS, MAX_TEXT } from './utils'
+import { COLOR_PRESETS, FONT_KEYS, isCustomFontKey, MAX_TEXT } from './utils'
 
 interface Props {
   item: ImageMakerItem | null
@@ -47,6 +51,18 @@ export function LinePanel({
   onDeleteItem,
 }: Props) {
   const { t } = useTranslation('imageMaker')
+  const fontsQuery = useQuery({
+    queryKey: ['videoCompose', 'watermarkFonts'],
+    queryFn: async () => (await videoComposeApi.fonts()).data.fonts,
+    staleTime: 60_000,
+  })
+  const customFonts = (fontsQuery.data ?? []).filter((font) => font.kind === 'custom' && font.available)
+
+  useEffect(() => {
+    for (const line of lines) {
+      if (isCustomFontKey(line.font)) loadCustomWatermarkFont(line.font)
+    }
+  }, [lines])
 
   return (
     <aside className="flex w-[300px] flex-none flex-col border-l border-line bg-app-surface-3">
@@ -218,6 +234,11 @@ export function LinePanel({
                           {t(`font${key.charAt(0).toUpperCase()}${key.slice(1)}`)}
                         </option>
                       ))}
+                      {customFonts.map((font) => (
+                        <option key={font.id} value={font.id}>
+                          {font.name}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="button"
@@ -276,6 +297,67 @@ export function LinePanel({
                     >
                       {t('stroke')}
                     </button>
+                  </div>
+                  <div className="mt-1 flex items-center gap-1 pl-[23px]">
+                    <div className="flex items-center gap-0.5">
+                      {(
+                        [
+                          { id: 'left', icon: AlignLeft, label: t('alignLeft') },
+                          { id: 'center', icon: AlignCenter, label: t('alignCenter') },
+                          { id: 'right', icon: AlignRight, label: t('alignRight') },
+                        ] as const
+                      ).map(({ id, icon: Icon, label }) => {
+                        const active = (line.align ?? 'center') === id
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            title={label}
+                            aria-label={label}
+                            onClick={() => onLineChange(line.id, { align: id })}
+                            className={miniButton(active)}
+                          >
+                            <Icon className="h-3 w-3" />
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <label
+                      className="flex items-center gap-0.5 text-[10px] text-ink-faint"
+                      title={t('angle')}
+                    >
+                      <span>{t('angleShort')}</span>
+                      <input
+                        type="number"
+                        min={-180}
+                        max={180}
+                        step={0.5}
+                        value={line.angle ?? 0}
+                        onFocus={() => onSelectLine(line.id)}
+                        onChange={(event) =>
+                          onLineChange(line.id, { angle: Number(event.target.value) || 0 })
+                        }
+                        className="h-6 w-[44px] rounded border border-line bg-app-surface px-1 text-[10.5px] text-ink outline-none focus:border-line-strong"
+                      />
+                    </label>
+                    <label
+                      className="ml-auto flex items-center gap-0.5 text-[10px] text-ink-faint"
+                      title={t('letterSpacing')}
+                    >
+                      <span>{t('letterSpacingShort')}</span>
+                      <input
+                        type="number"
+                        min={-5}
+                        max={40}
+                        step={0.5}
+                        value={line.letter_spacing ?? 0}
+                        onFocus={() => onSelectLine(line.id)}
+                        onChange={(event) =>
+                          onLineChange(line.id, { letter_spacing: Number(event.target.value) || 0 })
+                        }
+                        className="h-6 w-[40px] rounded border border-line bg-app-surface px-1 text-[10.5px] text-ink outline-none focus:border-line-strong"
+                      />
+                    </label>
                   </div>
                 </div>
               )

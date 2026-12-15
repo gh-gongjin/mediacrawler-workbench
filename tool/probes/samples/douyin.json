@@ -1,0 +1,25 @@
+{
+  "platform": "douyin",
+  "batch": "A",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.douyincdn.com",
+  "resolution": {
+    "entry": "首页取匿名 ttwid → 分区推荐找在播 web_rid → enter 接口带 a_bogus 签名 → stream_url 摊平线路",
+    "fields": ["首页响应 Cookie 里的匿名 ttwid", "data.data[].web_rid", "data.data[0].stream_url.flv_pull_url", "hls_pull_url_map", "live_core_sdk_data.pull_data.stream_data"],
+    "join_rule": "签名对最终发送的整条 query 计算，UA 必须与请求一致；带签名返回完整房间数据，不带签名只回 Request params error；账号 Cookie 是可选增强，匿名 ttwid 即可取流",
+    "requires_login": false,
+    "blocked_reason": null
+  },
+  "evidence": {
+    "anonymous_ttwid": true,
+    "signed_vs_unsigned": "signed 483KB 房间数据 / unsigned 128B 参数错误",
+    "partition_rooms": 15,
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

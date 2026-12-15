@@ -1,0 +1,26 @@
+{
+  "platform": "acfun",
+  "batch": "B",
+  "room_id": "<REDACTED_ROOM_ID>",
+  "probe_status": "media_first_byte",
+  "expected_media_magic": "464c560105000000",
+  "expected_content_type": "video/x-flv",
+  "cdn_host_pattern": "*.pull.etoote.com（自适应清单下的多线路）",
+  "resolution": {
+    "entry": "visitor/login 取匿名会话 → startPlay（表单 POST，query 带 userId/did/visitor_st）→ liveAdaptiveManifest 摊平",
+    "fields": ["data.videoPlayRes.liveAdaptiveManifest[].adaptationSet.representation[].url", "data.videoPlayRes.liveAdaptiveManifest[].adaptationSet.representation[].qualityType", "result"],
+    "join_rule": "videoPlayRes 可能是对象也可能是 JSON 字符串；hidden=true 的 representation 要丢掉；每条 url 自带完整签名，按路径后缀判 FLV / HLS",
+    "requires_login": false,
+    "blocked_reason": null,
+    "anonymous_session": "不登录时 startPlay 只回 result 11（文案是「网络错误」），实际是缺 acfun.api.visitor_st；visitor/login 要带 _did=web_<16 位小写字母数字> Cookie"
+  },
+  "evidence": {
+    "visitor_session": true,
+    "play_representations": 4,
+    "quality_types": ["STANDARD", "HIGH", "SUPER", "BLUE_RAY"],
+    "media_request_attempted": true,
+    "media_bytes": 4096
+  },
+  "redaction": ["play_url", "query_string", "signature", "cookie", "client_ip", "room_id"],
+  "verified_at": "2026-11-11"
+}

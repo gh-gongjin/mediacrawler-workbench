@@ -570,6 +570,28 @@ async def resolve_douyin_creators(queries: List[str]) -> List[Dict[str, Any]]:
     return [resolved[query] for query in unique_queries]
 
 
+async def search_douyin_live_rooms(keyword: str) -> List[Dict[str, Any]]:
+    """Search Douyin streamers by nickname and return live-room candidates."""
+    query = keyword.strip()
+    if not query:
+        return []
+    async with open_douyin_search_browser() as page:
+        candidates = await search_users_by_page(page, query)
+    sorted_list = _sort_candidates(candidates, query)
+    # 精确匹配且在播的优先，其次是在播主播，最后是未开播用户
+    key = query.lower()
+
+    def _rank(item: Dict[str, Any]) -> Tuple[int, int]:
+        exact = 0 if any(
+            str(item.get(f) or "").strip().lower() == key
+            for f in ("nickname", "unique_id", "short_id")
+        ) else 1
+        live = 0 if item.get("is_live") else 1
+        return (exact, live)
+
+    return sorted(sorted_list, key=_rank)
+
+
 async def _resolve_creator(creator_input: str) -> Tuple[str, str]:
     """Return (sec_uid, nickname) for a homepage URL, sec_uid or nickname."""
     try:
