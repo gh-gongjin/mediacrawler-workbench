@@ -1,7 +1,7 @@
 [project]
 name = "mediacrawler-workbench"
 authors = [{ name = "龚进" }]
-version = "1.1.0"
+version = "1.2.0"
 description = "Multi-platform content crawler and local media workbench (open-source community edition)."
 readme = "README.md"
 requires-python = ">=3.11"
