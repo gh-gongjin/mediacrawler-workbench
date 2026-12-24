@@ -124,6 +124,14 @@
 
 ![直播](docs/images/screenshots/07-live.png)
 
+![自动工坊](docs/images/screenshots/08-workflows.png)
+
+![私密内容](docs/images/screenshots/09-private-content.png)
+
+![音色库](docs/images/screenshots/10-voices.png)
+
+![OBS 联动](docs/images/screenshots/11-obs.png)
+
 更多截图见 [`docs/images/screenshots`](docs/images/screenshots)。
 
 
