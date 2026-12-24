@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from 'react'
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -16,6 +16,7 @@ import {
   LineChart,
   Link2,
   ListChecks,
+  Lock,
   Music,
   Radio,
   Search,
@@ -24,6 +25,8 @@ import {
   Sparkles,
   Star,
   Upload,
+  Workflow,
+  X,
   Zap,
 } from 'lucide-react'
 import { isActiveJob, useDownloadQueue, useDownloadSettings, useLinkDownloads } from '@/hooks/useDownloads'
@@ -32,6 +35,7 @@ import { usePlatformAuthList } from '@/hooks/usePlatformAuth'
 import { contentApi, creatorApi, knowledgeApi, libraryApi, musicApi, ttsApi, videoComposeApi } from '@/lib/api'
 import { FEED_PLATFORM_CODES, FOREIGN_PLATFORM_CODES, PLATFORM_CODES } from '@/lib/platforms'
 import { cn } from '@/lib/utils'
+import { isPrivateMenuVisible } from '@/lib/privatePrefs'
 import { VIDEO_SITE_PLATFORMS } from '@/types/videoSite'
 import { MUSIC_PLATFORM_IDS } from '@/types/music'
 import type { AppTab } from '@/lib/nav'
@@ -39,6 +43,8 @@ import type { AppTab } from '@/lib/nav'
 interface NavRailProps {
   tab: AppTab
   onTabChange: (tab: AppTab) => void
+  mobileOpen?: boolean
+  onCloseMobile?: () => void
 }
 
 interface NavEntry {
@@ -57,6 +63,31 @@ function Badge({ value, muted }: { value: string; muted?: boolean }) {
   )
 }
 
+const SEEN_FEATURES_KEY = 'mw.nav.seenFeatures.v1'
+const NEW_FEATURE_TABS: Partial<Record<AppTab, string>> = {
+  live: 'live_v2',
+  workflows: 'workflows_v2',
+}
+
+function loadSeenFeatures(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(SEEN_FEATURES_KEY)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set()
+  } catch {
+    return new Set()
+  }
+}
+
+function saveSeenFeatures(seen: Set<string>): void {
+  try {
+    window.localStorage.setItem(SEEN_FEATURES_KEY, JSON.stringify(Array.from(seen)))
+  } catch {
+    // 忽略无痕模式或存储受限
+  }
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="pb-1.5">
@@ -68,8 +99,39 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-export function NavRail({ tab, onTabChange }: NavRailProps) {
+export function NavRail({ tab, onTabChange, mobileOpen = false, onCloseMobile }: NavRailProps) {
   const { t } = useTranslation()
+  const [showPrivateMenu, setShowPrivateMenu] = useState<boolean>(() => isPrivateMenuVisible())
+  const [seenFeatures, setSeenFeatures] = useState<Set<string>>(() => loadSeenFeatures())
+
+  useEffect(() => {
+    const onChanged = () => setShowPrivateMenu(isPrivateMenuVisible())
+    window.addEventListener('mwb:private-menu-changed', onChanged)
+    return () => window.removeEventListener('mwb:private-menu-changed', onChanged)
+  }, [])
+
+  // 点过一次（或通过链接直达）即记为已读，NEW 标签自动消失
+  useEffect(() => {
+    const featureKey = NEW_FEATURE_TABS[tab]
+    if (!featureKey) return
+    setSeenFeatures((prev) => {
+      if (prev.has(featureKey)) return prev
+      const next = new Set(prev)
+      next.add(featureKey)
+      saveSeenFeatures(next)
+      return next
+    })
+  }, [tab])
+
+  const renderNewBadge = (entryTab: AppTab) => {
+    const featureKey = NEW_FEATURE_TABS[entryTab]
+    if (!featureKey || seenFeatures.has(featureKey) || tab === entryTab) return undefined
+    return (
+      <em className="ml-auto rounded border border-good/20 bg-good-soft px-1.5 py-0.5 font-sans text-[10.5px] font-medium not-italic text-good">
+        NEW
+      </em>
+    )
+  }
 
   const { data: platforms } = usePlatforms()
   const values = platforms?.length ? platforms.map((item) => item.value) : PLATFORM_CODES
@@ -222,15 +284,31 @@ export function NavRail({ tab, onTabChange }: NavRailProps) {
       label: t('nav.ebooks'),
       icon: BookOpen,
     },
+    ...(showPrivateMenu
+      ? [
+          {
+            tab: 'private-content' as AppTab,
+            label: '私密内容',
+            icon: Lock,
+            badge: (
+              <em className="ml-auto rounded border border-warn/20 bg-warn-soft px-1.5 py-0.5 font-sans text-[10.5px] font-medium not-italic text-warn">
+                18+
+              </em>
+            ),
+          },
+        ]
+      : []),
     {
       tab: 'live',
       label: t('nav.live'),
       icon: Radio,
-      badge: (
-        <em className="ml-auto rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-sans text-[10.5px] font-medium not-italic text-emerald-700">
-          NEW
-        </em>
-      ),
+      badge: renderNewBadge('live'),
+    },
+    {
+      tab: 'workflows',
+      label: '自动工坊',
+      icon: Workflow,
+      badge: renderNewBadge('workflows'),
     },
     {
       tab: 'tasks',
@@ -318,11 +396,6 @@ export function NavRail({ tab, onTabChange }: NavRailProps) {
       tab: 'live-settings',
       label: t('nav.liveSettings'),
       icon: Radio,
-      badge: (
-        <em className="ml-auto rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-sans text-[10.5px] font-medium not-italic text-emerald-700">
-          NEW
-        </em>
-      ),
     },
     { tab: 'publish-settings', label: t('nav.publishSettings'), icon: KeyRound },
   ]
@@ -333,10 +406,13 @@ export function NavRail({ tab, onTabChange }: NavRailProps) {
       <button
         key={entryTab}
         type="button"
-        onClick={() => onTabChange(entryTab)}
+        onClick={() => {
+          onTabChange(entryTab)
+          onCloseMobile?.()
+        }}
         aria-current={active ? 'page' : undefined}
         className={cn(
-          'relative flex w-full items-center gap-2 py-[5px] pl-4 pr-3.5 text-left text-[13px] transition-colors',
+          'relative flex w-full items-center gap-2 py-[6px] pl-4 pr-3.5 text-left text-[13px] transition-colors md:py-[5px]',
           active
             ? 'bg-ink/[0.07] font-semibold text-ink'
             : muted
@@ -358,19 +434,52 @@ export function NavRail({ tab, onTabChange }: NavRailProps) {
     )
   }
 
-  return (
-    <nav
-      aria-label={t('nav.aria')}
-      className="flex w-[216px] flex-shrink-0 flex-col border-r border-line bg-app-surface-3 pt-2"
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto pb-2">
-        <div className="border-b border-line pb-1.5 pt-1">
-          {primary.map(renderEntry)}
-        </div>
-        <Group title={t('nav.groupCrawl')}>{crawlGroup.map(renderEntry)}</Group>
-        <Group title={t('nav.groupContent')}>{contentGroup.map(renderEntry)}</Group>
-        <Group title={t('nav.groupSystem')}>{system.map(renderEntry)}</Group>
+  const navBody = (
+    <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+      <div className="border-b border-line pb-1.5 pt-1">
+        {primary.map(renderEntry)}
       </div>
-    </nav>
+      <Group title={t('nav.groupCrawl')}>{crawlGroup.map(renderEntry)}</Group>
+      <Group title={t('nav.groupContent')}>{contentGroup.map(renderEntry)}</Group>
+      <Group title={t('nav.groupSystem')}>{system.map(renderEntry)}</Group>
+    </div>
+  )
+
+  return (
+    <>
+      <nav
+        aria-label={t('nav.aria')}
+        className="hidden w-[216px] flex-shrink-0 flex-col border-r border-line bg-app-surface-3 pt-2 md:flex"
+      >
+        {navBody}
+      </nav>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <button
+            type="button"
+            aria-label="关闭导航菜单"
+            onClick={onCloseMobile}
+            className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
+          />
+          <nav
+            aria-label={t('nav.aria')}
+            className="relative z-10 flex h-full w-[256px] max-w-[82vw] flex-col border-r border-line bg-app-surface-3 shadow-2xl"
+          >
+            <div className="flex h-[52px] items-center justify-between border-b border-line px-4">
+              <span className="text-[13.5px] font-semibold text-ink">{t('app.name')}</span>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label="关闭导航菜单"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-app-surface-2 hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {navBody}
+          </nav>
+        </div>
+      )}
+    </>
   )
 }

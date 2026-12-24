@@ -41,7 +41,7 @@ from ..schemas.tts import (
     TtsVoice,
     TtsVoiceQuality,
 )
-from . import notifications, sense_voice, tts_audio, tts_common, tts_models, tts_pronunciation, tts_runtime
+from . import notifications, sense_voice, tts_audio, tts_common, tts_models, tts_pronunciation, tts_providers, tts_runtime, tts_voice_design
 from .tts_engine import TtsEngineError, tts_engine
 
 TASKS_PATH = Path(paths.RUNTIME_DIR) / "tts_tasks.json"
@@ -304,11 +304,68 @@ class TtsManager:
 
     # ------------------------------------------------------------------ 状态
 
+    def _ensure_engine_ready(self) -> str:
+        """校验当前活跃引擎是否就绪，返回 provider_id。"""
+        pid = tts_providers.active_provider_id()
+        if pid == "cosyvoice3":
+            if not tts_runtime.is_ready():
+                raise TtsError(
+                    "语音引擎未安装", "首次使用需要安装运行时（约 1GB）并下载权重（约 5.1GB）", status_code=409
+                )
+            if not tts_models.is_ready():
+                raise TtsError("缺语音模型（约 5.1GB）", "请先在语音合成窗口下载模型", status_code=409)
+            return pid
+        ok, err = tts_providers.validate_active_external()
+        if not ok:
+            raise TtsError("外部语音引擎配置不完整", err, status_code=409)
+        return pid
+
+    async def _synthesize_sentence(
+        self,
+        ident: str,
+        sentence: str,
+        ref_text: str,
+        ref_wav: Path,
+        out_wav: Path,
+        speed: float,
+        instruct: str,
+        provider_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        pid = provider_id or tts_providers.active_provider_id()
+        if pid == "cosyvoice3":
+            return await asyncio.to_thread(
+                tts_engine.synthesize,
+                ident,
+                sentence,
+                ref_text,
+                ref_wav,
+                out_wav,
+                speed,
+                instruct,
+            )
+        try:
+            await tts_providers.synthesize_external_wav(
+                sentence,
+                out_wav,
+                speed=speed,
+                instruct=instruct,
+                provider_override=pid,
+                ffmpeg_bin=_ffmpeg(),
+            )
+        except Exception as exc:
+            raise TtsError(f"外部 TTS 合成失败 ({pid})", str(exc)[:300], status_code=500) from exc
+        return {"type": "done"}
+
     def status(self) -> TtsStatusResponse:
         runtime = tts_runtime.status()
         runtime["download"] = self._download_state("runtime", runtime["download"])
         models = tts_models.status()
         models["download"] = self._download_state("models", models["download"])
+        active_provider = tts_providers.active_provider_id()
+        ext_ok = False
+        if active_provider != "cosyvoice3":
+            ext_ok, _ = tts_providers.validate_active_external()
+        local_ready = bool(runtime.get("ready") and models.get("ready"))
         latest = self._latest_task()
         active = next(
             (
@@ -327,7 +384,30 @@ class TtsManager:
             voices=self.voices(),
             task=self._public(latest) if latest else None,
             active_task=self._public(active) if active else None,
-            instruct=getattr(tts_engine, "instruct_supported", None),
+            instruct=getattr(tts_engine, "instruct_supported", None)
+            if active_provider == "cosyvoice3"
+            else True,
+            active_provider=active_provider,
+            external_ready=ext_ok,
+            engines=[
+                {
+                    "id": "cosyvoice3",
+                    "name": "CosyVoice 3",
+                    "ready": local_ready,
+                    "features": ["zero_shot", "instruct", "voice_design", "dialogue"],
+                },
+                *[
+                    {
+                        "id": meta["id"],
+                        "name": meta["name"],
+                        "ready": bool(meta["configured"]),
+                        "category": meta["category"],
+                    }
+                    for meta in tts_providers.public_config()["providers"]
+                    if meta["id"] != "cosyvoice3"
+                ],
+            ],
+            openai_api_path="/v1/audio/speech",
         )
 
     def _latest_task(self) -> Optional[Dict[str, Any]]:
@@ -1113,15 +1193,10 @@ class TtsManager:
         self, voice_id: str, text: str = "", speed: float = 1.0, instruct: str = ""
     ) -> Dict[str, Any]:
         """用这个音色读一段话确认效果：只落临时目录，不进任务列表。"""
-        if not tts_runtime.is_ready():
-            raise TtsError(
-                "语音引擎未安装", "首次使用需要安装运行时（约 1GB）并下载权重（约 5.1GB）", status_code=409
-            )
-        if not tts_models.is_ready():
-            raise TtsError("缺语音模型（约 5.1GB）", "请先在语音合成窗口下载模型", status_code=409)
+        provider_id = self._ensure_engine_ready()
         folder = self._voice_folder(voice_id)
         reference_text = str(self._voice_meta(folder).get("prompt_text") or "").strip()
-        if not reference_text:
+        if provider_id == "cosyvoice3" and not reference_text:
             raise TtsError(
                 "音色缺少参考文本",
                 "先填写或重新识别参考文本，否则音色和韵律都会走样",
@@ -1145,16 +1220,16 @@ class TtsManager:
                 self._report_preview(voice_id, "loading", 0, len(sentences))
                 _remove_children(chunks_dir)
                 chunks_dir.mkdir(parents=True, exist_ok=True)
-                variant = str(tts_runtime.status().get("variant") or "cpu")
-                device = "cuda" if variant == "cuda" else "cpu"
-                await asyncio.to_thread(tts_engine.ensure_loaded, device)
+                if provider_id == "cosyvoice3":
+                    variant = str(tts_runtime.status().get("variant") or "cpu")
+                    device = "cuda" if variant == "cuda" else "cpu"
+                    await asyncio.to_thread(tts_engine.ensure_loaded, device)
                 writer = _LiveWav(work)
                 for index, sentence in enumerate(sentences):
                     self._report_preview(voice_id, "synthesizing", index, len(sentences))
                     chunk = chunks_dir / f"{index:04d}.wav"
                     try:
-                        result = await asyncio.to_thread(
-                            tts_engine.synthesize,
+                        result = await self._synthesize_sentence(
                             f"preview-{voice_id}-{index}",
                             sentence,
                             reference_text,
@@ -1162,6 +1237,7 @@ class TtsManager:
                             chunk,
                             float(speed or 1.0),
                             instruct,
+                            provider_id=provider_id,
                         )
                     except TtsEngineError as exc:
                         raise TtsError(_engine_failure_message(exc), status_code=500) from exc
@@ -1202,6 +1278,283 @@ class TtsManager:
         if not target.is_file():
             raise TtsError("还没有试听片段", "先点「合成试听」生成一段", status_code=404)
         return target
+
+    # ------------------------------------------------------------------ 文本捏音色（Voice Design）
+
+    @staticmethod
+    def _design_preview_root() -> Path:
+        return Path(paths.RUNTIME_DIR) / "tts_design_previews"
+
+    def design_preview_audio_path(self, preview_id: str) -> Path:
+        clean = (preview_id or "").strip()
+        if not clean or any(ch in clean for ch in ("/", "\\", "..")):
+            raise TtsError("非法的试听 ID", status_code=400)
+        target = self._design_preview_root() / f"{clean}.wav"
+        if not target.is_file():
+            raise TtsError("试听音频不存在或已过期", "请重新点击「生成试听」", status_code=404)
+        return target
+
+    async def design_voice_preview(
+        self,
+        description: str,
+        sample_text: str = "",
+        gender: str = "auto",
+        age: str = "auto",
+        pitch_shift: Optional[float] = None,
+        speed: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """根据自然语言描述合成试听参考音频并做声学塑形。"""
+        provider_id = self._ensure_engine_ready()
+        clean_desc = (description or "").strip()
+        if len(clean_desc) < 2:
+            raise TtsError("请输入音色描述", "例如：35岁低沉磁性男播音员", status_code=400)
+
+        voices = self.voices()
+        if not voices:
+            self.seed_builtin_voices(force=False)
+            voices = self.voices()
+        if not voices:
+            raise TtsError("没有可用的基底音色", "请先在音色库恢复内置音色或新建音色", status_code=409)
+
+        profile = tts_voice_design.parse_voice_description(
+            clean_desc, gender=gender, age=age, pitch_shift=pitch_shift, speed=speed
+        )
+        base_voice_id = tts_voice_design.select_base_voice_id(voices, profile)
+        base_folder = self._voice_folder(base_voice_id)
+        base_meta = self._voice_meta(base_folder)
+        reference_text = str(base_meta.get("prompt_text") or "").strip()
+        if provider_id == "cosyvoice3" and not reference_text:
+            raise TtsError("基底音色缺少参考文本", status_code=409)
+
+        text = (sample_text or "").strip() or tts_voice_design.DEFAULT_DESIGN_SAMPLE_TEXT
+        preview_id = f"vd_{uuid.uuid4().hex[:10]}"
+        root = self._design_preview_root()
+        root.mkdir(parents=True, exist_ok=True)
+        raw_wav = root / f"{preview_id}.raw.wav"
+        shaped_wav = root / f"{preview_id}.wav"
+        meta_path = root / f"{preview_id}.json"
+
+        async with self._semaphore:
+            try:
+                if provider_id == "cosyvoice3":
+                    variant = str(tts_runtime.status().get("variant") or "cpu")
+                    device = "cuda" if variant == "cuda" else "cpu"
+                    await asyncio.to_thread(tts_engine.ensure_loaded, device)
+                result = await self._synthesize_sentence(
+                    f"design-{preview_id}",
+                    text,
+                    reference_text,
+                    base_folder / "ref.wav",
+                    raw_wav,
+                    float(profile["speed"]),
+                    str(profile["instruct"]),
+                    provider_id=provider_id,
+                )
+                if result.get("type") == "canceled":
+                    raise TtsError("捏音色试听已取消", status_code=409)
+                if not raw_wav.is_file():
+                    raise TtsError("合成没有产出音频", status_code=500)
+                await asyncio.to_thread(
+                    tts_voice_design.apply_acoustic_shaping,
+                    raw_wav,
+                    shaped_wav,
+                    float(profile["pitch_shift"]),
+                    str(profile["eq_preset"]),
+                    _ffmpeg(),
+                )
+            except TtsEngineError as exc:
+                raise TtsError(_engine_failure_message(exc), status_code=500) from exc
+            finally:
+                with contextlib.suppress(OSError):
+                    raw_wav.unlink()
+
+        _ch, _w, _r, duration = _wav_info(shaped_wav)
+        meta = {
+            "preview_id": preview_id,
+            "description": clean_desc,
+            "sample_text": text,
+            "profile": profile,
+            "base_voice_id": base_voice_id,
+            "duration": round(duration, 2),
+        }
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        return {
+            **meta,
+            "audio_url": f"/api/tts/voices/design/preview/{preview_id}/audio",
+        }
+
+    async def create_designed_voice(
+        self,
+        name: str,
+        description: str = "",
+        sample_text: str = "",
+        gender: str = "auto",
+        age: str = "auto",
+        pitch_shift: Optional[float] = None,
+        speed: Optional[float] = None,
+        preview_id: str = "",
+    ) -> TtsVoice:
+        """将文本捏出的音色保存为正式音色档案（支持复用 preview_id 秒级入库）。"""
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise TtsError("请给新音色起个名字", status_code=400)
+
+        wav_path: Optional[Path] = None
+        meta_info: Dict[str, Any] = {}
+        clean_preview = (preview_id or "").strip()
+        if clean_preview and not any(ch in clean_preview for ch in ("/", "\\", "..")):
+            candidate_wav = self._design_preview_root() / f"{clean_preview}.wav"
+            candidate_meta = self._design_preview_root() / f"{clean_preview}.json"
+            if candidate_wav.is_file():
+                wav_path = candidate_wav
+                if candidate_meta.is_file():
+                    with contextlib.suppress(OSError, json.JSONDecodeError):
+                        meta_info = json.loads(candidate_meta.read_text(encoding="utf-8"))
+
+        if wav_path is None:
+            generated = await self.design_voice_preview(
+                description=description,
+                sample_text=sample_text,
+                gender=gender,
+                age=age,
+                pitch_shift=pitch_shift,
+                speed=speed,
+            )
+            wav_path = self.design_preview_audio_path(str(generated["preview_id"]))
+            meta_info = generated
+
+        prompt_text = str(meta_info.get("sample_text") or sample_text or "").strip()
+        profile = meta_info.get("profile") if isinstance(meta_info.get("profile"), dict) else {}
+        voice = self.create_voice(
+            name=clean_name,
+            source_audio=wav_path,
+            source="designed",
+            prompt_text=prompt_text,
+            start=0.0,
+            duration=15.0,
+        )
+        folder = self._voice_folder(voice.id)
+        meta_path = folder / "meta.json"
+        if meta_path.is_file():
+            with contextlib.suppress(OSError, json.JSONDecodeError):
+                saved = json.loads(meta_path.read_text(encoding="utf-8"))
+                saved["tags"] = ["文本捏音色"]
+                if profile.get("instruct"):
+                    saved["default_instruct"] = str(profile["instruct"])
+                if profile.get("speed"):
+                    saved["default_speed"] = float(profile["speed"])
+                meta_path.write_text(
+                    json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8"
+                )
+        self._voices_cache.pop(voice.id, None)
+        return self._build_voice(folder)
+
+    # ------------------------------------------------------------------ OpenAI 兼容直出
+
+    async def synthesize_openai_speech(
+        self,
+        text: str,
+        voice: str = "alloy",
+        speed: float = 1.0,
+        response_format: str = "mp3",
+        instructions: str = "",
+    ) -> Tuple[Path, str]:
+        """兼容 OpenAI /v1/audio/speech，直接合成并返回临时音频文件。"""
+        provider_id = self._ensure_engine_ready()
+
+        openai_map = {
+            "alloy": "vc_builtin_xiaoxiao",
+            "nova": "vc_builtin_xiaoyi",
+            "shimmer": "vc_builtin_xiaobei",
+            "onyx": "vc_builtin_yunyang",
+            "echo": "vc_builtin_yunxi",
+            "fable": "vc_builtin_yunjian",
+        }
+        voices = self.voices()
+        if not voices:
+            self.seed_builtin_voices(force=False)
+            voices = self.voices()
+        if not voices:
+            raise TtsError("音色库为空", status_code=409)
+
+        key = (voice or "alloy").strip()
+        target_id = ""
+        for v in voices:
+            if v.id == key or v.name == key:
+                target_id = v.id
+                break
+        if not target_id:
+            mapped = openai_map.get(key.lower())
+            if mapped and any(v.id == mapped for v in voices):
+                target_id = mapped
+            else:
+                target_id = voices[0].id
+
+        folder = self._voice_folder(target_id)
+        reference_text = str(self._voice_meta(folder).get("prompt_text") or "").strip()
+        if provider_id == "cosyvoice3" and not reference_text:
+            raise TtsError("所选音色缺少参考文本", status_code=409)
+
+        body = tts_pronunciation.apply(text.strip(), target_id)[0]
+        sentences = tts_common.split_sentences(body)
+        if not sentences:
+            raise TtsError("没有可合成的文字", status_code=400)
+
+        out_dir = Path(paths.RUNTIME_DIR) / "openai_tts_tmp"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        token = uuid.uuid4().hex[:12]
+        work_wav = out_dir / f"{token}.wav"
+        chunks_dir = out_dir / f"{token}.chunks"
+        chunks_dir.mkdir(parents=True, exist_ok=True)
+
+        async with self._semaphore:
+            writer: Optional[_LiveWav] = None
+            try:
+                if provider_id == "cosyvoice3":
+                    variant = str(tts_runtime.status().get("variant") or "cpu")
+                    device = "cuda" if variant == "cuda" else "cpu"
+                    await asyncio.to_thread(tts_engine.ensure_loaded, device)
+                writer = _LiveWav(work_wav)
+                for idx, sentence in enumerate(sentences):
+                    chunk = chunks_dir / f"{idx:04d}.wav"
+                    res = await self._synthesize_sentence(
+                        f"oai-{token}-{idx}",
+                        sentence,
+                        reference_text,
+                        folder / "ref.wav",
+                        chunk,
+                        float(speed or 1.0),
+                        instructions or "",
+                        provider_id=provider_id,
+                    )
+                    if res.get("type") == "canceled" or not chunk.is_file():
+                        raise TtsError("合成失败", status_code=500)
+                    await asyncio.to_thread(writer.append, chunk)
+                writer.close()
+                writer = None
+            except TtsEngineError as exc:
+                raise TtsError(_engine_failure_message(exc), status_code=500) from exc
+            finally:
+                if writer is not None:
+                    writer.close()
+                _remove_children(chunks_dir)
+
+        fmt = response_format.lower() if response_format else "mp3"
+        if fmt == "mp3":
+            out_mp3 = out_dir / f"{token}.mp3"
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                [_ffmpeg(), "-y", "-i", str(work_wav), "-codec:a", "libmp3lame", "-qscale:a", "2", str(out_mp3)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            with contextlib.suppress(OSError):
+                work_wav.unlink()
+            if proc.returncode == 0 and out_mp3.is_file():
+                return out_mp3, "audio/mpeg"
+            raise TtsError("MP3 转码失败", status_code=500)
+        return work_wav, "audio/wav"
 
     def waveform(self, voice_id: str) -> Dict[str, Any]:
         """参考音频的峰值柱，给界面画波形；不播音频、不碰运行时。"""
@@ -1439,11 +1792,12 @@ class TtsManager:
         temp_output = output.with_name(f".{output.stem}.regen{output.suffix}")
         async with self._semaphore:
             try:
-                variant = str(tts_runtime.status().get("variant") or "cpu")
-                device = "cuda" if variant == "cuda" else "cpu"
-                await asyncio.to_thread(tts_engine.ensure_loaded, device)
-                result = await asyncio.to_thread(
-                    tts_engine.synthesize,
+                provider_id = self._ensure_engine_ready()
+                if provider_id == "cosyvoice3":
+                    variant = str(tts_runtime.status().get("variant") or "cpu")
+                    device = "cuda" if variant == "cuda" else "cpu"
+                    await asyncio.to_thread(tts_engine.ensure_loaded, device)
+                result = await self._synthesize_sentence(
                     f"{task_id}-regen-{index}",
                     new_text,
                     reference_text,
@@ -1451,6 +1805,7 @@ class TtsManager:
                     staged,
                     seg_speed,
                     seg_instruct,
+                    provider_id=provider_id,
                 )
                 if result.get("type") == "canceled":
                     raise TtsError("重读被取消", "重新点一次重读", status_code=409)
@@ -1528,16 +1883,11 @@ class TtsManager:
         body = (text or "").strip()
         if not body:
             raise TtsError("请先输入要合成的文字", status_code=400)
-        if not tts_runtime.is_ready():
-            raise TtsError(
-                "语音引擎未安装", "首次使用需要安装运行时（约 1GB）并下载权重（约 5.1GB）", status_code=409
-            )
-        if not tts_models.is_ready():
-            raise TtsError("缺语音模型（约 5.1GB）", "请先在语音合成窗口下载模型", status_code=409)
+        provider_id = self._ensure_engine_ready()
         folder = self._voice_folder(voice_id)
         meta = self._voice_meta(folder)
         reference_text = str(meta.get("prompt_text") or "").strip()
-        if not reference_text:
+        if provider_id == "cosyvoice3" and not reference_text:
             raise TtsError(
                 "音色缺少参考文本", "请填写参考音频里说的话，否则音色和韵律都会变差", status_code=409
             )
@@ -1605,12 +1955,7 @@ class TtsManager:
             raise TtsError("只支持 wav 或 mp3", fmt, status_code=400)
         if not lines:
             raise TtsError("请至少添加一行对话内容", status_code=400)
-        if not tts_runtime.is_ready():
-            raise TtsError(
-                "语音引擎未安装", "首次使用需要安装运行时（约 1GB）并下载权重（约 5.1GB）", status_code=409
-            )
-        if not tts_models.is_ready():
-            raise TtsError("缺语音模型（约 5.1GB）", "请先在语音合成窗口下载模型", status_code=409)
+        self._ensure_engine_ready()
 
         segment_specs: List[Dict[str, Any]] = []
         sentences: List[str] = []
@@ -1804,20 +2149,23 @@ class TtsManager:
         task["sentence_done"] = 0
         task["duration"] = 0.0
         self._persist()
-        variant = str(tts_runtime.status().get("variant") or "cpu")
-        device = "cuda" if variant == "cuda" else "cpu"
+        provider_id = tts_providers.active_provider_id()
+        device = "cpu"
         restarted = False
-        try:
-            await asyncio.to_thread(tts_engine.ensure_loaded, device)
-        except TtsEngineError:
-            if task.get("_cancel"):
-                raise TtsCanceled()
-            if getattr(tts_engine, "alive", True) or restarted:
-                raise
-            restarted = True
-            utils.logger.warning("[Tts] worker 加载时退出，重启后重试")
-            await asyncio.to_thread(tts_engine.shutdown)
-            await asyncio.to_thread(tts_engine.ensure_loaded, device)
+        if provider_id == "cosyvoice3":
+            variant = str(tts_runtime.status().get("variant") or "cpu")
+            device = "cuda" if variant == "cuda" else "cpu"
+            try:
+                await asyncio.to_thread(tts_engine.ensure_loaded, device)
+            except TtsEngineError:
+                if task.get("_cancel"):
+                    raise TtsCanceled()
+                if getattr(tts_engine, "alive", True) or restarted:
+                    raise
+                restarted = True
+                utils.logger.warning("[Tts] worker 加载时退出，重启后重试")
+                await asyncio.to_thread(tts_engine.shutdown)
+                await asyncio.to_thread(tts_engine.ensure_loaded, device)
         if task.get("_cancel"):
             raise TtsCanceled()
 
@@ -1852,8 +2200,7 @@ class TtsManager:
                 chunk = chunks_dir / f"{index:04d}.wav"
                 ident = f"{task_id}-{index}"
                 try:
-                    result = await asyncio.to_thread(
-                        tts_engine.synthesize,
+                    result = await self._synthesize_sentence(
                         ident,
                         sentence,
                         seg_ref_text,
@@ -1861,8 +2208,11 @@ class TtsManager:
                         chunk,
                         seg_speed,
                         seg_instruct,
+                        provider_id=provider_id,
                     )
                 except TtsEngineError:
+                    if provider_id != "cosyvoice3":
+                        raise
                     if task.get("_cancel"):
                         raise TtsCanceled()
                     # worker 进程已经没了才重启；模型内部报错直接失败
@@ -1874,8 +2224,7 @@ class TtsManager:
                     await asyncio.to_thread(tts_engine.ensure_loaded, device)
                     if task.get("_cancel"):
                         raise TtsCanceled()
-                    result = await asyncio.to_thread(
-                        tts_engine.synthesize,
+                    result = await self._synthesize_sentence(
                         ident,
                         sentence,
                         seg_ref_text,
@@ -1883,6 +2232,7 @@ class TtsManager:
                         chunk,
                         seg_speed,
                         seg_instruct,
+                        provider_id=provider_id,
                     )
                 if result.get("type") == "canceled":
                     raise TtsCanceled()

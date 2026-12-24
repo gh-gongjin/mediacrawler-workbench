@@ -244,6 +244,7 @@ class CreatorFavoriteCreate(BaseModel):
     avatar: str = ""
     source: str = ""
     creator_hash: str = ""
+    tags: list[str] = Field(default_factory=list)
 
 
 class CreatorFavorite(BaseModel):
@@ -255,12 +256,25 @@ class CreatorFavorite(BaseModel):
     avatar: str = ""
     source: str = ""
     creator_hash: str = ""
+    tags: list[str] = Field(default_factory=list)
     created_at: str = ""
     updated_at: str = ""
     position: int = 0
     # 未读角标：比上次查看更新的作品数与其中最新一条的时间（秒）
     unread_count: int = 0
     latest_unread_at: int = 0
+
+
+class CreatorFavoriteTagsRequest(BaseModel):
+    platform: PlatformEnum = PlatformEnum.DOUYIN
+    creator_id: str = Field(min_length=1, max_length=300)
+    tags: list[str] = Field(default_factory=list)
+
+
+class CreatorFavoriteImportRequest(BaseModel):
+    platform: PlatformEnum = PlatformEnum.DOUYIN
+    entries: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
 
 
 class CreatorReadRequest(BaseModel):

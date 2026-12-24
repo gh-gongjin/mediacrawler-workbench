@@ -351,3 +351,13 @@ video:-webkit-full-screen {
 .notification-toast-in {
   animation: notification-toast-in 0.18s ease-out;
 }
+
+/* PWA 全屏独立模式安全区适配（避开 iPhone 刘海/灵动岛与底部指示条） */
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}

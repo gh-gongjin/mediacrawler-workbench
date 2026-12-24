@@ -233,6 +233,22 @@ def load_favorites(platform: Optional[str] = None) -> list[dict]:
     return favorites
 
 
+def _normalize_tags(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        tag = str(item or "").strip()[:32]
+        if not tag or tag in seen:
+            continue
+        seen.add(tag)
+        out.append(tag)
+        if len(out) >= 10:
+            break
+    return out
+
+
 def save_favorite(payload: dict) -> dict:
     platform = str(payload.get("platform") or "dy")
     creator_id = str(payload.get("creator_id") or "").strip()
@@ -250,6 +266,9 @@ def save_favorite(payload: dict) -> dict:
     kind, target, replaced = _match_existing(
         favorites, platform, creator_id, nickname, unique_id
     )
+    incoming_tags = _normalize_tags(payload.get("tags"))
+    existing_tags = _normalize_tags(target.get("tags")) if target else []
+    merged_tags = incoming_tags or existing_tags
     entry = {
         "platform": platform,
         "creator_id": creator_id,
@@ -259,6 +278,7 @@ def save_favorite(payload: dict) -> dict:
         "source": str(payload.get("source") or "").strip(),
         "creator_hash": incoming_hash
         or (str(target.get("creator_hash") or "") if target else ""),
+        "tags": merged_tags,
         "created_at": target.get("created_at") if target else now,
         "updated_at": now,
     }
@@ -354,3 +374,17 @@ def delete_favorite(platform: str, creator_id: str) -> bool:
         item["position"] = index
     _write_all(remaining)
     return True
+
+
+def update_favorite_tags(platform: str, creator_id: str, tags: list[str]) -> Optional[dict]:
+    creator_id = creator_id.strip()
+    favorites = _ordered(_read_all())
+    cleaned = _normalize_tags(tags)
+    for item in favorites:
+        if _key(item) != (platform, creator_id):
+            continue
+        item["tags"] = cleaned
+        item["updated_at"] = _now()
+        _write_all(favorites)
+        return item
+    return None

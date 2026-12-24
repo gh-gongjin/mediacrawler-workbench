@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { isAxiosError } from 'axios'
 import { toast } from 'sonner'
-import { ArrowUpRight } from 'lucide-react'
-import { useQueryClient } from '@tanstack/react-query'
+import { ArrowUpRight, Globe, Radar } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useConfigOptions, usePlatforms, useRetryCrawlRun, useStartCrawler } from '@/hooks/useCrawler'
 import { usePlatformAuthList, useStartScanLogin } from '@/hooks/usePlatformAuth'
 import { useCrawlerStore } from '@/store/crawlerStore'
@@ -37,6 +37,7 @@ import {
   type CreatorResolveGroup,
 } from './CreatorResolveDialog'
 import { ReloginResumeDialog } from './ReloginResumeDialog'
+import { RadarAndAggregatePanel } from './RadarAndAggregatePanel'
 import { TaskLogModal } from '@/components/tasks/TaskLogModal'
 import type { CreatorCandidate, DataRun } from '@/types/crawler'
 
@@ -85,6 +86,15 @@ export function CrawlPage({
   const { data: platforms } = usePlatforms()
   const { data: options } = useConfigOptions()
   const { data: authList, refetch: refetchAuthList } = usePlatformAuthList()
+  const { data: healthData } = useQuery({
+    queryKey: ['crawlerAccountHealth', config.platform],
+    queryFn: async () => (await crawlerApi.getAccountHealth(config.platform)).data,
+    refetchInterval: 15_000,
+    staleTime: 10_000,
+  })
+  const unhealthyAccounts = (healthData?.accounts ?? []).filter(
+    (item) => item.status !== 'healthy',
+  )
 
   useEffect(() => {
     if (status === 'idle') {
@@ -109,6 +119,7 @@ export function CrawlPage({
   // 搜索的两种入口：直接按关键词批量采集（现状）/ 先搜作品试看勾选后再采
   const [searchWay, setSearchWay] = useState<'direct' | 'preview'>('direct')
   const [previewSelected, setPreviewSelected] = useState(0)
+  const [extraPanel, setExtraPanel] = useState<'none' | 'radar' | 'aggregate'>('none')
 
   // 先搜后选目前只接了抖音；切到其他平台或非搜索模式时回到原表单
   useEffect(() => {
@@ -737,13 +748,73 @@ export function CrawlPage({
         </div>
 
         {/* 平台切换永远可用：其他平台没在跑就能直接操作，这是跨平台并发的入口 */}
-        <PlatformTabs
-          values={platformValues}
-          selected={config.platform}
-          configuredPlatforms={storedCookiePlatforms}
-          expiredPlatforms={expiredPlatforms}
-          onSelect={switchPlatform}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <PlatformTabs
+            values={platformValues}
+            selected={config.platform}
+            configuredPlatforms={storedCookiePlatforms}
+            expiredPlatforms={expiredPlatforms}
+            onSelect={switchPlatform}
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setExtraPanel((prev) => (prev === 'radar' ? 'none' : 'radar'))
+              }
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                extraPanel === 'radar'
+                  ? 'border-ink bg-ink text-app-surface'
+                  : 'border-line bg-app-surface-2 text-ink-secondary hover:text-ink',
+              )}
+            >
+              <Radar className="h-3.5 w-3.5" />
+              关键词雷达
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setExtraPanel((prev) => (prev === 'aggregate' ? 'none' : 'aggregate'))
+              }
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                extraPanel === 'aggregate'
+                  ? 'border-ink bg-ink text-app-surface'
+                  : 'border-line bg-app-surface-2 text-ink-secondary hover:text-ink',
+              )}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              跨平台聚合搜索
+            </button>
+          </div>
+        </div>
+
+        <RadarAndAggregatePanel
+          activePanel={extraPanel}
+          onClose={() => setExtraPanel('none')}
         />
+
+        {unhealthyAccounts.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-warn/25 bg-warn-soft px-3.5 py-2 text-[11.5px] text-warn">
+            <span className="font-medium">账号状态提示：</span>
+            {unhealthyAccounts.map((acc) => (
+              <span
+                key={`${acc.platform}:${acc.account_id || 'default'}`}
+                className="inline-flex items-center gap-1 rounded bg-app-surface px-2 py-0.5 text-[11px] text-ink"
+              >
+                <span>{acc.account_id || '默认账号'}</span>
+                <span className="text-warn">
+                  {acc.status === 'cooldown'
+                    ? `风控冷却中（剩余 ${acc.cooldown_remaining}s）`
+                    : acc.status === 'verify_required'
+                      ? '需完成人机验证'
+                      : '凭证已失效'}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="crawl-workspace-grid mt-5">
           <div className="min-w-0">

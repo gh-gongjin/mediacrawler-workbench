@@ -25,7 +25,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
-import { musicApi } from '@/lib/api'
+import { musicApi, obsApi } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useMusicPlayerStore } from '@/store/musicPlayerStore'
 import { LyricLineContent, lyricsFromDocument, useLyrics } from './lyrics'
@@ -288,7 +288,7 @@ export function MusicPlayerHost() {
   // M2-c1：统一歌词文档（逐字 / 译文 / 罗马音）；旧后端只给 {content} 时自动回落
   const lyricsQuery = useLyrics(
     current?.path ?? '',
-    lyricsOpen && Boolean(current?.hasLyrics),
+    Boolean(current?.hasLyrics) && (lyricsOpen || playing),
   )
 
   const lines = useMemo(
@@ -311,6 +311,24 @@ export function MusicPlayerHost() {
     if (!lyricsOpen || activeIndex < 0) return
     activeLineRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [activeIndex, lyricsOpen])
+
+  // 同步当前播放曲目与歌词行到 OBS 浏览器源叠加层
+  useEffect(() => {
+    const active = activeIndex >= 0 ? lines[activeIndex] : undefined
+    const nextLine = activeIndex >= 0 ? lines[activeIndex + 1] : lines[0]
+    void obsApi
+      .updateLyricsOverlay({
+        playing,
+        title: current?.title ?? '',
+        artist: current?.artist ?? '',
+        current_time: currentTime,
+        line_text: active?.text ?? '',
+        line_trans: active?.trans ?? '',
+        line_roma: active?.roma ?? '',
+        next_text: nextLine?.text ?? '',
+      })
+      .catch(() => {})
+  }, [playing, current?.id, current?.title, current?.artist, activeIndex, lines])
 
   // 首次渲染与尺寸变化后把窗口夹回可视区；歌词展开后高度变大也要重新夹
   useLayoutEffect(() => {

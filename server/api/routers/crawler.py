@@ -725,6 +725,223 @@ async def get_crawler_status():
     return crawler_manager.get_status()
 
 
+class RadarRuleCreateRequest(BaseModel):
+    keyword: str = Field(min_length=1, max_length=100)
+    platforms: list[str] = Field(min_length=1)
+    interval_hours: int = Field(default=6, ge=1, le=168)
+    max_notes: int = Field(default=20, ge=1, le=100)
+    min_likes: int = Field(default=0, ge=0)
+    enable_media: bool = True
+    enable_comments: bool = False
+    enabled: bool = True
+
+
+class RadarRuleUpdateRequest(BaseModel):
+    keyword: str | None = None
+    platforms: list[str] | None = None
+    interval_hours: int | None = Field(default=None, ge=1, le=168)
+    max_notes: int | None = Field(default=None, ge=1, le=100)
+    min_likes: int | None = Field(default=None, ge=0)
+    enable_media: bool | None = None
+    enable_comments: bool | None = None
+    enabled: bool | None = None
+
+
+class AggregateSearchStartRequest(BaseModel):
+    platforms: list[PlatformEnum] = Field(min_length=1, max_length=8)
+    keywords: list[str] = Field(min_length=1, max_length=10)
+    cap: int = Field(default=30, ge=1, le=100)
+
+
+class AggregateCollectPick(BaseModel):
+    platform: PlatformEnum
+    aweme_ids: list[str] = Field(min_length=1)
+
+
+class AggregateSearchCollectRequest(BaseModel):
+    picks: list[AggregateCollectPick] = Field(min_length=1)
+    enable_media: bool = True
+    enable_comments: bool = True
+
+
+@router.post("/search-aggregate")
+async def start_aggregate_search(request: AggregateSearchStartRequest):
+    """跨平台聚合搜索预览：并发向多个平台发起 preview_only 搜索。"""
+    kw_text = ",".join(k.strip() for k in request.keywords if k.strip())
+    if not kw_text:
+        raise HTTPException(status_code=400, detail="请输入至少一个关键词")
+    runs: list[dict] = []
+    for plat_enum in request.platforms:
+        plat = plat_enum.value
+        try:
+            cfg = CrawlerStartRequest(
+                platform=plat_enum,
+                crawler_type=CrawlerTypeEnum.SEARCH,
+                preview_only=True,
+                keywords=kw_text,
+                login_type=LoginTypeEnum.COOKIE,
+                headless="auto",
+                enable_media=False,
+                enable_comments=False,
+                max_notes_count=request.cap,
+            )
+            _ensure_account(plat, cfg.account_id)
+            if crawler_manager.is_running(plat):
+                await crawler_manager.enqueue(cfg)
+                runs.append({"platform": plat, "started": True, "queued": True, "error": ""})
+            else:
+                started = await crawler_manager.start(cfg)
+                runs.append({"platform": plat, "started": bool(started), "queued": False, "error": ""})
+        except Exception as exc:  # noqa: BLE001
+            runs.append({"platform": plat, "started": False, "queued": False, "error": str(exc)[:160]})
+    return {"status": "ok", "keywords": request.keywords, "runs": runs}
+
+
+@router.get("/search-aggregate/preview")
+async def get_aggregate_search_preview(platforms: str = Query(default="dy,xhs,bili")):
+    """汇总多个平台最新搜索预览结果，按点赞量降序展示。"""
+    plat_list = [p.strip().lower() for p in platforms.split(",") if p.strip()]
+    _, notes_by_id = _run_notes_index()
+    collected_ids = set(notes_by_id.keys())
+    live_map = _live_states(crawler_manager.get_status())
+    running_platforms: list[str] = []
+    merged: list[dict] = []
+    platform_stats: list[dict] = []
+
+    for plat in plat_list:
+        is_running = crawler_manager.is_running(plat) or any(
+            str(v.get("platform") or "") == plat for v in live_map.values()
+        )
+        if is_running:
+            running_platforms.append(plat)
+        path = _latest_preview_file(plat, kind="search")
+        payload = _read_preview_payload(path) if path is not None else {}
+        candidates = payload.get("candidates") if isinstance(payload.get("candidates"), list) else []
+        run_id = _preview_file_run_id(path) if path is not None else ""
+        count = 0
+        for item in candidates:
+            if not isinstance(item, dict):
+                continue
+            row = dict(item)
+            row["platform"] = plat
+            row["run_id"] = run_id
+            aweme_id = str(row.get("aweme_id") or "").strip()
+            row["collected"] = bool(aweme_id and aweme_id in collected_ids)
+            merged.append(row)
+            count += 1
+        platform_stats.append(
+            {
+                "platform": plat,
+                "run_id": run_id,
+                "running": is_running,
+                "fetched": count,
+                "fetched_at": payload.get("fetched_at"),
+            }
+        )
+
+    merged.sort(key=lambda r: int(r.get("liked_count") or 0), reverse=True)
+    return {
+        "platforms": platform_stats,
+        "running_platforms": running_platforms,
+        "candidates": merged,
+    }
+
+
+@router.post("/search-aggregate/collect")
+async def collect_aggregate_search(request: AggregateSearchCollectRequest):
+    """把跨平台聚合预览里勾选的作品按平台分别发起 detail 采集。"""
+    results: list[dict] = []
+    for pick in request.picks:
+        plat = pick.platform.value
+        ids = [x.strip() for x in pick.aweme_ids if x and x.strip()]
+        if not ids:
+            continue
+        try:
+            cfg = CrawlerStartRequest(
+                platform=pick.platform,
+                crawler_type=CrawlerTypeEnum.DETAIL,
+                login_type=LoginTypeEnum.COOKIE,
+                specified_ids=",".join(ids),
+                headless="auto",
+                enable_media=request.enable_media,
+                enable_comments=request.enable_comments,
+                max_notes_count=len(ids),
+            )
+            _ensure_account(plat, cfg.account_id)
+            if crawler_manager.is_running(plat):
+                await crawler_manager.enqueue(cfg)
+            else:
+                await crawler_manager.start(cfg)
+            results.append({"platform": plat, "count": len(ids), "ok": True, "error": ""})
+        except Exception as exc:  # noqa: BLE001
+            results.append({"platform": plat, "count": len(ids), "ok": False, "error": str(exc)[:160]})
+    return {"status": "ok", "results": results}
+
+
+@router.get("/radar")
+async def list_radar_rules():
+    from ..services import keyword_radar
+
+    return {"rules": keyword_radar.list_rules()}
+
+
+@router.post("/radar")
+async def create_radar_rule(request: RadarRuleCreateRequest):
+    from ..services import keyword_radar
+
+    try:
+        rule = keyword_radar.create_rule(
+            keyword=request.keyword,
+            platforms=request.platforms,
+            interval_hours=request.interval_hours,
+            max_notes=request.max_notes,
+            min_likes=request.min_likes,
+            enable_media=request.enable_media,
+            enable_comments=request.enable_comments,
+            enabled=request.enabled,
+        )
+        return rule
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/radar/{rule_id}")
+async def update_radar_rule(rule_id: str, request: RadarRuleUpdateRequest):
+    from ..services import keyword_radar
+
+    updated = keyword_radar.update_rule(rule_id, request.model_dump(exclude_unset=True))
+    if updated is None:
+        raise HTTPException(status_code=404, detail="雷达规则不存在")
+    return updated
+
+
+@router.delete("/radar/{rule_id}")
+async def delete_radar_rule(rule_id: str):
+    from ..services import keyword_radar
+
+    if not keyword_radar.delete_rule(rule_id):
+        raise HTTPException(status_code=404, detail="雷达规则不存在")
+    return {"status": "ok", "id": rule_id}
+
+
+@router.post("/radar/{rule_id}/run")
+async def run_radar_rule(rule_id: str):
+    from ..services import keyword_radar
+
+    try:
+        return await keyword_radar.run_rule_now(rule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/account-health")
+async def get_crawler_account_health(platform: str | None = None):
+    """查询各平台/账号最近的风控冷却、人机验证与凭证失效健康状态。"""
+    from ..services.crawler_manager import get_account_health
+
+    return {"accounts": get_account_health(platform)}
+
+
 @router.get("/runs")
 def get_crawl_runs(limit: int = Query(500, ge=1, le=5000)):
     """Every recorded crawl task, with running tasks merged from live progress.

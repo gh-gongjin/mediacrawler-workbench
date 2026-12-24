@@ -31,15 +31,20 @@ from ..schemas.tts import (
     TtsPronunciationTestRequest,
     TtsPronunciationUpdate,
     TtsPronunciationsResponse,
+    TtsProviderConfigUpdate,
+    TtsProviderTestRequest,
     TtsRuntimeInstallRequest,
     TtsSegmentRegenerateRequest,
     TtsSegmentsResponse,
     TtsStatusResponse,
     TtsTask,
     TtsTasksResponse,
+    TtsVideoDubPayload,
     TtsVoice,
     TtsVoiceClipSuggestion,
     TtsVoiceCreate,
+    TtsVoiceDesignPreviewPayload,
+    TtsVoiceDesignSavePayload,
     TtsVoiceOptimizeRequest,
     TtsVoicePreview,
     TtsVoicePreviewProgress,
@@ -52,7 +57,7 @@ from ..schemas.tts import (
     TtsVoiceWaveform,
     TtsVoicesResponse,
 )
-from ..services import tts_pronunciation
+from ..services import tts_pronunciation, tts_providers, tts_video_dub, tts_voice_design
 from ..services.tts import TtsError, tts_manager
 
 router = APIRouter(prefix="/tts", tags=["tts"])
@@ -188,6 +193,68 @@ async def download_models():
         raise _http_error(exc) from exc
 
 
+@router.get("/providers")
+async def get_providers():
+    """读取全部 TTS 引擎列表、当前激活引擎与配置。"""
+    return await asyncio.to_thread(tts_providers.public_config)
+
+
+@router.put("/providers")
+async def update_providers(payload: TtsProviderConfigUpdate):
+    """保存并切换当前激活的 TTS 引擎（本地 CosyVoice3 / Edge-TTS / OpenAI 兼容 / 云端厂商）。"""
+    updates = payload.model_dump(exclude_none=True)
+    if "active_provider" in updates:
+        ap = str(updates["active_provider"]).strip()
+        if ap not in tts_providers.PROVIDER_IDS:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": f"不支持的 TTS 引擎：{ap}", "detail": ""},
+            )
+    await asyncio.to_thread(tts_providers.save_config, updates)
+    return await asyncio.to_thread(tts_providers.public_config)
+
+
+@router.post("/providers/test")
+async def test_provider(payload: TtsProviderTestRequest):
+    """使用当前表单参数（无需先保存）实时合成一句试听音频。"""
+    out_wav = Path(paths.RUNTIME_DIR) / "tts_ext_tmp" / "provider_test.wav"
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    text = (payload.text or "你好，这是外部语音引擎的测试试听。").strip()
+    pid = (payload.provider_id or tts_providers.active_provider_id()).strip()
+    if pid == "cosyvoice3":
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "本地 CosyVoice3 请在音色详情页点击「合成试听」测试", "detail": ""},
+        )
+    try:
+        await tts_providers.synthesize_external_wav(
+            text,
+            out_wav,
+            speed=payload.speed,
+            provider_override=pid,
+            config_override=payload.config,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": f"测试合成失败：{exc}", "detail": str(exc)},
+        ) from exc
+    size = out_wav.stat().st_size if out_wav.is_file() else 0
+    return {"ok": True, "provider_id": pid, "size": size}
+
+
+@router.get("/providers/test/audio")
+async def get_provider_test_audio(request: Request):
+    """返回最近一次外部 TTS 测试合成的 WAV 试听音频。"""
+    out_wav = Path(paths.RUNTIME_DIR) / "tts_ext_tmp" / "provider_test.wav"
+    if not out_wav.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail={"message": "尚无测试试听音频，请先点击「测试试听」", "detail": ""},
+        )
+    return _audio_response(request, out_wav, "audio/wav", None)
+
+
 @router.get("/voices", response_model=TtsVoicesResponse)
 async def list_voices():
     return await asyncio.to_thread(lambda: TtsVoicesResponse(voices=tts_manager.voices()))
@@ -245,6 +312,55 @@ async def upload_voice(
     finally:
         with contextlib.suppress(OSError):
             temp.unlink()
+
+
+@router.get("/voices/design/presets")
+async def list_voice_design_presets():
+    return {
+        "presets": tts_voice_design.VOICE_DESIGN_PRESETS,
+        "default_sample_text": tts_voice_design.DEFAULT_DESIGN_SAMPLE_TEXT,
+    }
+
+
+@router.post("/voices/design/preview")
+async def preview_designed_voice(payload: TtsVoiceDesignPreviewPayload):
+    try:
+        return await tts_manager.design_voice_preview(
+            description=payload.description,
+            sample_text=payload.sample_text,
+            gender=payload.gender,
+            age=payload.age,
+            pitch_shift=payload.pitch_shift,
+            speed=payload.speed,
+        )
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/voices/design/preview/{preview_id}/audio")
+async def designed_voice_preview_audio(preview_id: str, request: Request):
+    try:
+        target = tts_manager.design_preview_audio_path(preview_id)
+    except TtsError as exc:
+        raise _http_error(exc) from exc
+    return _audio_response(request, target, "audio/wav", None)
+
+
+@router.post("/voices/design", response_model=TtsVoice)
+async def save_designed_voice(payload: TtsVoiceDesignSavePayload):
+    try:
+        return await tts_manager.create_designed_voice(
+            name=payload.name,
+            description=payload.description,
+            sample_text=payload.sample_text,
+            gender=payload.gender,
+            age=payload.age,
+            pitch_shift=payload.pitch_shift,
+            speed=payload.speed,
+            preview_id=payload.preview_id,
+        )
+    except TtsError as exc:
+        raise _http_error(exc) from exc
 
 
 @router.patch("/voices/{voice_id}", response_model=TtsVoice)
@@ -609,6 +725,47 @@ async def test_pronunciation(request: TtsPronunciationTestRequest):
         text=request.text,
         result=result,
         hits=[TtsPronunciationHit(**hit) for hit in hits],
+    )
+
+
+@router.post("/video-dub")
+async def create_video_dub(payload: TtsVideoDubPayload):
+    try:
+        return tts_video_dub.video_dub_manager.create_task(
+            media_path=payload.media_path,
+            voice_id=payload.voice_id,
+            target_lang=payload.target_lang,
+            keep_bgm=payload.keep_bgm,
+            original_volume=payload.original_volume,
+            speed=payload.speed,
+            title=payload.title,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+
+
+@router.get("/video-dub/tasks")
+async def list_video_dub_tasks():
+    return {"tasks": tts_video_dub.video_dub_manager.list_tasks()}
+
+
+@router.get("/video-dub/tasks/{task_id}")
+async def get_video_dub_task(task_id: str):
+    task = tts_video_dub.video_dub_manager.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail={"message": "译制任务不存在"})
+    return task
+
+
+@router.get("/video-dub/tasks/{task_id}/video")
+async def get_video_dub_output(task_id: str, download: bool = False):
+    out_path = tts_video_dub.video_dub_manager.output_path(task_id)
+    if not out_path:
+        raise HTTPException(status_code=404, detail={"message": "译制成片尚不存在"})
+    return FileResponse(
+        path=out_path,
+        media_type="video/mp4",
+        filename=out_path.name if download else None,
     )
 
 

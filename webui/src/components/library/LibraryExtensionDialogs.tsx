@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { FolderPlus, HardDrive, Loader2, Trash2 } from 'lucide-react'
+import { AudioLines, Copy, FolderPlus, HardDrive, Loader2, Sparkles, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -9,7 +9,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { libraryApi } from '@/lib/api'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { libraryApi, systemOpsApi, ttsApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { formatBytes } from '@/lib/format'
 
@@ -223,6 +230,149 @@ export function LocalImportDialog({
             >
               {importMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               开始纳管导入
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function RecreateDialog({
+  materialId,
+  materialTitle,
+  open,
+  onOpenChange,
+  onGoVoices,
+}: {
+  materialId: string | null
+  materialTitle: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onGoVoices?: () => void
+}) {
+  const [style, setStyle] = useState<'spoken' | 'summary' | 'thread'>('spoken')
+  const [script, setScript] = useState('')
+  const [voiceId, setVoiceId] = useState('')
+
+  const voicesQuery = useQuery({
+    queryKey: ['ttsVoicesForRecreate'],
+    queryFn: async () => (await ttsApi.voices()).data,
+    enabled: open,
+    staleTime: 30_000,
+  })
+
+  const genMutation = useMutation({
+    mutationFn: async () => {
+      if (!materialId) throw new Error('未选择素材')
+      return (await systemOpsApi.recreateScript(materialId, style)).data
+    },
+    onSuccess: (res) => {
+      setScript(res.script)
+      toast.success(res.used_llm ? '已使用 AI 生成二创脚本' : '已生成结构化口播脚本')
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err)),
+  })
+
+  const ttsMutation = useMutation({
+    mutationFn: async () => {
+      if (!voiceId) throw new Error('请选择配音音色')
+      return (await ttsApi.generate({ voice_id: voiceId, text: script.trim() })).data
+    },
+    onSuccess: () => {
+      toast.success('已提交语音合成任务，可前往音色库/任务页试听下载')
+      onOpenChange(false)
+      onGoVoices?.()
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err)),
+  })
+
+  const voices = voicesQuery.data?.voices ?? []
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-[14px]">
+            <Sparkles className="h-4 w-4 text-ink-muted" />
+            素材二创：一键转口播脚本与配音
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 text-[12px]">
+          <p className="truncate text-ink-muted">源素材：{materialTitle}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={style} onValueChange={(v) => setStyle(v as 'spoken' | 'summary' | 'thread')}>
+              <SelectTrigger className="h-8 w-[150px] text-[12px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="spoken">60秒口播脚本</SelectItem>
+                <SelectItem value="summary">干货结构拆解</SelectItem>
+                <SelectItem value="thread">社媒图文短文案</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              size="sm"
+              disabled={!materialId || genMutation.isPending}
+              onClick={() => genMutation.mutate()}
+            >
+              {genMutation.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              生成二创脚本
+            </Button>
+          </div>
+
+          <textarea
+            value={script}
+            onChange={(e) => setScript(e.target.value)}
+            rows={7}
+            placeholder="点击上方「生成二创脚本」后，可在此自由润色修改…"
+            className="w-full resize-y rounded-md border border-line bg-app-surface-2 px-3 py-2 text-[12.5px] leading-5 text-ink outline-none placeholder:text-ink-faint"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex items-center gap-2">
+              <Select value={voiceId || 'none'} onValueChange={(v) => setVoiceId(v === 'none' ? '' : v)}>
+                <SelectTrigger className="h-8 w-[170px] text-[12px]">
+                  <SelectValue placeholder="选择配音音色" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">选择音色合成…</SelectItem>
+                  {voices.map((v) => (
+                    <SelectItem key={v.id} value={v.id}>
+                      {v.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!script.trim() || !voiceId || ttsMutation.isPending}
+                onClick={() => ttsMutation.mutate()}
+              >
+                {ttsMutation.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <AudioLines className="h-3.5 w-3.5" />
+                )}
+                合成口播配音
+              </Button>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!script.trim()}
+              onClick={() => {
+                void navigator.clipboard?.writeText(script)
+                toast.success('已复制脚本文案')
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              复制文案
             </Button>
           </div>
         </div>

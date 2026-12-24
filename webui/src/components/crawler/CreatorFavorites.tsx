@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { toast } from 'sonner'
-import { ListVideo, Loader2, Star, X } from 'lucide-react'
+import { Download, ListVideo, Loader2, Star, Tag, Upload, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { crawlerApi, creatorApi } from '@/lib/api'
 import { creatorIdOf } from '@/lib/creatorAliases'
@@ -46,6 +46,13 @@ export function CreatorFavorites({ disabled }: CreatorFavoritesProps) {
 
   const [saving, setSaving] = useState(false)
   const [postsFavorite, setPostsFavorite] = useState<CreatorFavorite | null>(null)
+  const [activeTag, setActiveTag] = useState<string>('all')
+  const [importOpen, setImportOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importTag, setImportTag] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [editingTagsFor, setEditingTagsFor] = useState<CreatorFavorite | null>(null)
+  const [tagDraft, setTagDraft] = useState('')
 
   const { data: favorites = [] } = useQuery({
     queryKey: ['creatorFavorites', platform],
@@ -177,30 +184,177 @@ export function CreatorFavorites({ disabled }: CreatorFavoritesProps) {
     }
   }
 
+  const allTags = Array.from(
+    new Set(
+      favorites.flatMap((fav) => (fav.tags ?? []).map((tag) => tag.trim()).filter(Boolean)),
+    ),
+  )
+  const visibleFavorites =
+    activeTag === 'all'
+      ? favorites
+      : favorites.filter((fav) => (fav.tags ?? []).includes(activeTag))
+
+  const handleBatchImport = async () => {
+    const lines = importText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    if (lines.length === 0) return
+    setImporting(true)
+    try {
+      const tags = importTag
+        .split(/[,，\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const { data } = await creatorApi.importFavorites(platform, lines, tags)
+      await queryClient.invalidateQueries({ queryKey: ['creatorFavorites', platform] })
+      toast.success(`已导入 ${data.saved} 位创作者${data.failed ? `，失败 ${data.failed} 条` : ''}`)
+      setImportText('')
+      setImportOpen(false)
+    } catch {
+      toast.error('批量导入失败')
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleSaveTags = async (favorite: CreatorFavorite) => {
+    const tags = tagDraft
+      .split(/[,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    try {
+      await creatorApi.updateFavoriteTags(platform, favorite.creator_id, tags)
+      await queryClient.invalidateQueries({ queryKey: ['creatorFavorites', platform] })
+      setEditingTagsFor(null)
+      toast.success('已更新分组标签')
+    } catch {
+      toast.error('更新标签失败')
+    }
+  }
+
   return (
     <div className="mt-2.5 rounded-lg border border-line bg-app-surface-2 px-2.5 py-2">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <p className="min-w-[180px] flex-1 text-[11px] leading-[1.5] text-ink-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-[160px] flex-1 text-[11px] leading-[1.5] text-ink-muted">
           {favorites.length > 0
             ? t('favorites.title', { count: favorites.length })
             : t('favorites.empty')}
         </p>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={disabled || saving}
-          onClick={handleSave}
-          className="flex-shrink-0"
-        >
-          {saving ? <Loader2 className="animate-spin" /> : <Star />}
-          {saving ? t('favorites.saving') : t('favorites.save')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => setImportOpen((prev) => !prev)}
+            className="h-7 px-2 text-[11px]"
+          >
+            <Upload className="h-3 w-3" />
+            导入
+          </Button>
+          {favorites.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              asChild
+              className="h-7 px-2 text-[11px]"
+            >
+              <a href={creatorApi.exportFavoritesUrl(platform, 'json')} download>
+                <Download className="h-3 w-3" />
+                导出
+              </a>
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={disabled || saving}
+            onClick={handleSave}
+            className="flex-shrink-0"
+          >
+            {saving ? <Loader2 className="animate-spin" /> : <Star />}
+            {saving ? t('favorites.saving') : t('favorites.save')}
+          </Button>
+        </div>
       </div>
 
-      {favorites.length > 0 && (
+      {importOpen && (
+        <div className="mt-2 space-y-2 rounded-md border border-line bg-app-surface p-2.5">
+          <textarea
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            rows={3}
+            placeholder="每行粘贴一个创作者主页链接或 ID（最多 100 条）"
+            className="w-full resize-y rounded border border-line bg-app-surface-2 px-2 py-1.5 text-[11.5px] text-ink outline-none placeholder:text-ink-faint"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <input
+              value={importTag}
+              onChange={(e) => setImportTag(e.target.value)}
+              placeholder="可选分组标签（逗号分隔）"
+              className="h-7 min-w-[160px] flex-1 rounded border border-line bg-app-surface-2 px-2 text-[11.5px] text-ink outline-none placeholder:text-ink-faint"
+            />
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 text-[11px]"
+                onClick={() => setImportOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 text-[11px]"
+                disabled={importing || !importText.trim()}
+                onClick={handleBatchImport}
+              >
+                {importing && <Loader2 className="h-3 w-3 animate-spin" />}
+                确认导入
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {allTags.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveTag('all')}
+            className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
+              activeTag === 'all'
+                ? 'bg-ink text-app-surface'
+                : 'bg-app-surface text-ink-muted hover:text-ink'
+            }`}
+          >
+            全部 ({favorites.length})
+          </button>
+          {allTags.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => setActiveTag(tag)}
+              className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                activeTag === tag
+                  ? 'bg-ink text-app-surface'
+                  : 'bg-app-surface text-ink-muted hover:text-ink'
+              }`}
+            >
+              #{tag}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {visibleFavorites.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {favorites.map((favorite) => (
+          {visibleFavorites.map((favorite) => (
             <span
               key={`${favorite.platform}:${favorite.creator_id}`}
               className="inline-flex items-center gap-0.5 rounded-md border border-line bg-app-surface py-0.5 pl-1.5 pr-0.5 text-[11px] text-ink-secondary"
@@ -213,6 +367,23 @@ export function CreatorFavorites({ disabled }: CreatorFavoritesProps) {
                 className="max-w-[140px] truncate text-left transition-colors hover:text-ink disabled:cursor-not-allowed"
               >
                 {favorite.nickname || favorite.creator_id}
+              </button>
+              {favorite.tags && favorite.tags.length > 0 && (
+                <span className="rounded bg-app-surface-3 px-1 text-[10px] text-ink-muted">
+                  {favorite.tags[0]}
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  setEditingTagsFor(favorite)
+                  setTagDraft((favorite.tags ?? []).join(', '))
+                }}
+                title="编辑分组标签"
+                className="rounded-sm p-0.5 text-ink-faint transition-colors hover:text-ink"
+              >
+                <Tag className="h-2.5 w-2.5" />
               </button>
               {favorite.platform === 'dy' && (
                 <button
@@ -237,6 +408,43 @@ export function CreatorFavorites({ disabled }: CreatorFavoritesProps) {
               </button>
             </span>
           ))}
+        </div>
+      )}
+
+      {editingTagsFor && (
+        <div className="mt-2 flex items-center gap-1.5 rounded-md border border-line bg-app-surface px-2 py-1.5">
+          <span className="text-[11px] text-ink-muted">
+            标签（{editingTagsFor.nickname || editingTagsFor.creator_id}）：
+          </span>
+          <input
+            value={tagDraft}
+            onChange={(e) => setTagDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void handleSaveTags(editingTagsFor)
+              }
+            }}
+            placeholder="例如：竞品, AI博主"
+            className="h-6 min-w-0 flex-1 bg-transparent text-[11.5px] text-ink outline-none placeholder:text-ink-faint"
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-[11px]"
+            onClick={() => setEditingTagsFor(null)}
+          >
+            取消
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-6 px-2 text-[11px]"
+            onClick={() => void handleSaveTags(editingTagsFor)}
+          >
+            保存
+          </Button>
         </div>
       )}
 

@@ -4,6 +4,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Check, Download, ExternalLink, Loader2, Play, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { API_BASE, crawlerApi, type SearchPreviewCandidate } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { platformColor } from '@/lib/platforms'
@@ -96,6 +103,10 @@ export function SearchPreviewPanel({
   const [enableMedia, setEnableMedia] = useState(true)
   const [enableComments, setEnableComments] = useState(true)
   const [collectRunId, setCollectRunId] = useState<string | null>(null)
+  const [kindFilter, setKindFilter] = useState<'all' | 'video' | 'gallery'>('all')
+  const [minLikes, setMinLikes] = useState<string>('0')
+  const [sortBy, setSortBy] = useState<'default' | 'likes' | 'duration' | 'uncollected'>('default')
+  const [textFilter, setTextFilter] = useState('')
 
   const run = useCrawlerStore((state) => state.runs[platform])
   const supported = platform === 'dy'
@@ -219,11 +230,35 @@ export function SearchPreviewPanel({
     },
   })
 
+  const filteredCandidates = useMemo(() => {
+    const min = Number(minLikes) || 0
+    const q = textFilter.trim().toLowerCase()
+    const list = candidates.filter((item) => {
+      if (kindFilter !== 'all' && item.kind !== kindFilter) return false
+      if (min > 0 && (item.liked_count || 0) < min) return false
+      if (q) {
+        const hay = `${item.title || ''} ${item.author || ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+    if (sortBy === 'likes') {
+      return [...list].sort((a, b) => (b.liked_count || 0) - (a.liked_count || 0))
+    }
+    if (sortBy === 'duration') {
+      return [...list].sort((a, b) => (b.duration_ms || 0) - (a.duration_ms || 0))
+    }
+    if (sortBy === 'uncollected') {
+      return [...list].sort((a, b) => Number(a.collected) - Number(b.collected))
+    }
+    return list
+  }, [candidates, kindFilter, minLikes, sortBy, textFilter])
+
   const selectable = candidates.filter((item) => !item.collected)
   const selectedIds = selectable
     .filter((item) => picked.has(item.aweme_id))
     .map((item) => item.aweme_id)
-  const shown = candidates.slice(0, visible)
+  const shown = filteredCandidates.slice(0, visible)
   const allShownPicked =
     shown.length > 0 &&
     shown.every((item) => item.collected || picked.has(item.aweme_id))
@@ -459,6 +494,59 @@ export function SearchPreviewPanel({
               </div>
             )}
           </div>
+          {candidates.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-line-soft bg-app-surface-2 px-4 py-2 text-[11px] sm:px-5">
+              <input
+                value={textFilter}
+                onChange={(e) => setTextFilter(e.target.value)}
+                placeholder="筛选标题 / 作者…"
+                className="h-7 w-36 rounded-md border border-line bg-app-surface px-2 text-[11.5px] text-ink outline-none placeholder:text-ink-faint"
+              />
+              <Select
+                value={kindFilter}
+                onValueChange={(v) => setKindFilter(v as 'all' | 'video' | 'gallery')}
+              >
+                <SelectTrigger className="h-7 w-[92px] border-line bg-app-surface text-[11.5px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部类型</SelectItem>
+                  <SelectItem value="video">仅视频</SelectItem>
+                  <SelectItem value="gallery">仅图文</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={minLikes} onValueChange={setMinLikes}>
+                <SelectTrigger className="h-7 w-[104px] border-line bg-app-surface text-[11.5px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="0">不限点赞</SelectItem>
+                  <SelectItem value="100">点赞 ≥ 100</SelectItem>
+                  <SelectItem value="1000">点赞 ≥ 1千</SelectItem>
+                  <SelectItem value="10000">点赞 ≥ 1万</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={sortBy}
+                onValueChange={(v) =>
+                  setSortBy(v as 'default' | 'likes' | 'duration' | 'uncollected')
+                }
+              >
+                <SelectTrigger className="h-7 w-[104px] border-line bg-app-surface text-[11.5px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="default">默认排序</SelectItem>
+                  <SelectItem value="likes">点赞最高</SelectItem>
+                  <SelectItem value="duration">时长最长</SelectItem>
+                  <SelectItem value="uncollected">未采优先</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="ml-auto num text-[11px] text-ink-faint">
+                匹配 {filteredCandidates.length} / {candidates.length}
+              </span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line-soft bg-app-surface px-4 py-2.5 sm:px-5">
             <span className="text-[11.5px] text-ink-secondary">
               {t('searchPreview.selected', { count: selectedIds.length })}

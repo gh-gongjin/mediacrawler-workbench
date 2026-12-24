@@ -73,7 +73,7 @@ import { useMusicPlayerStore } from '@/store/musicPlayerStore'
 import { usePublishStore } from '@/store/publishStore'
 import type { Material, MaterialQuery, MaterialSort } from '@/types/library'
 import { MaterialCard, MaterialDetailPanel, MaterialRow } from './MaterialViews'
-import { DuplicatesDialog, LocalImportDialog } from './LibraryExtensionDialogs'
+import { DuplicatesDialog, LocalImportDialog, RecreateDialog } from './LibraryExtensionDialogs'
 import { WatermarkDrawer } from '@/components/download/WatermarkDrawer'
 import { SearchableSelect } from '@/components/ui/searchable-select'
 import type { WatermarkTarget } from '@/types/download'
@@ -223,6 +223,7 @@ export function LibraryPage({
   const [tagFilter, setTagFilter] = useState<string>('all')
   const [dupOpen, setDupOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [recreateTarget, setRecreateTarget] = useState<{ id: string; title: string } | null>(null)
   const [newColName, setNewColName] = useState('')
   const [creatingCol, setCreatingCol] = useState(false)
   const [range, setRange] = useState<RangeKey>('all')
@@ -1714,6 +1715,23 @@ export function LibraryPage({
                       </Button>
                     </>
                   )}
+                  {pickedList.length === 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1 px-2.5 text-[11.5px]"
+                      onClick={() =>
+                        setRecreateTarget({
+                          id: pickedList[0]!.id,
+                          title: pickedList[0]!.title,
+                        })
+                      }
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      二创口播
+                    </Button>
+                  )}
                   {pickedList.length > 0 && (
                     <>
                       <Button
@@ -2102,6 +2120,15 @@ export function LibraryPage({
       )}
       <DuplicatesDialog open={dupOpen} onOpenChange={setDupOpen} />
       <LocalImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      <RecreateDialog
+        materialId={recreateTarget?.id ?? null}
+        materialTitle={recreateTarget?.title ?? ''}
+        open={recreateTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRecreateTarget(null)
+        }}
+        onGoVoices={onGoVoices}
+      />
     </div>
   )
 }

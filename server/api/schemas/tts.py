@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -351,6 +351,52 @@ class TtsStatusResponse(BaseModel):
     active_task: Optional[TtsTask] = None
     # 模型加载后才知道：None 表示还没探测过，False 表示这个引擎不支持语气指令
     instruct: Optional[bool] = None
+    active_provider: str = "cosyvoice3"
+    external_ready: bool = False
+    engines: List[Dict[str, Any]] = Field(default_factory=list)
+    openai_api_path: str = "/v1/audio/speech"
+
+
+class TtsProviderConfigUpdate(BaseModel):
+    active_provider: Optional[str] = Field(default=None, max_length=32)
+    providers: Optional[Dict[str, Dict[str, Any]]] = None
+
+
+class TtsProviderTestRequest(BaseModel):
+    provider_id: Optional[str] = Field(default=None, max_length=32)
+    config: Optional[Dict[str, Any]] = None
+    text: str = Field(default="你好，这是外部语音引擎的测试试听。", max_length=200)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+class TtsVoiceDesignPreviewPayload(BaseModel):
+    description: str = Field(min_length=2, max_length=300)
+    sample_text: str = Field(default="", max_length=200)
+    gender: str = Field(default="auto", max_length=20)
+    age: str = Field(default="auto", max_length=20)
+    pitch_shift: Optional[float] = Field(default=None, ge=-4.0, le=4.0)
+    speed: Optional[float] = Field(default=None, ge=0.75, le=1.4)
+
+
+class TtsVoiceDesignSavePayload(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    description: str = Field(default="", max_length=300)
+    sample_text: str = Field(default="", max_length=200)
+    gender: str = Field(default="auto", max_length=20)
+    age: str = Field(default="auto", max_length=20)
+    pitch_shift: Optional[float] = Field(default=None, ge=-4.0, le=4.0)
+    speed: Optional[float] = Field(default=None, ge=0.75, le=1.4)
+    preview_id: str = Field(default="", max_length=64)
+
+
+class TtsVideoDubPayload(BaseModel):
+    media_path: str = Field(min_length=1, max_length=1024)
+    voice_id: str = Field(min_length=1, max_length=64)
+    target_lang: str = Field(default="none", max_length=16)
+    keep_bgm: bool = True
+    original_volume: float = Field(default=0.15, ge=0.0, le=1.0)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    title: str = Field(default="", max_length=120)
 
 
 class TtsRuntimeInstallRequest(BaseModel):

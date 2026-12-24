@@ -1564,6 +1564,12 @@ class LiveSessionManager:
                 buf.append(item)
                 if len(buf) > 200:
                     del buf[: len(buf) - 200]
+                try:
+                    from .obs import obs_service
+
+                    obs_service.on_danmaku_event(item)
+                except Exception:
+                    pass
                 if record.record:
                     try:
                         danmaku_path.parent.mkdir(parents=True, exist_ok=True)

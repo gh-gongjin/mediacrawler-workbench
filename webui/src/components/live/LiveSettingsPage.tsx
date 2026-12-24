@@ -4,6 +4,7 @@ import { useDownloadSettings } from '@/hooks/useDownloads'
 import { useLiveSettings, useSaveLiveSettings } from '@/hooks/useLive'
 import { liveApi } from '@/lib/api'
 import { Stepper } from '@/components/ui/stepper'
+import { ObsControlPanel } from './ObsControlPanel'
 import {
   isSameLiveDraft,
   toLiveDraft,
@@ -72,6 +73,7 @@ export function LiveSettingsPage({ onGoLive }: LiveSettingsPageProps) {
   const [webdavUser, setWebdavUser] = useState('')
   const [webdavPass, setWebdavPass] = useState('')
   const [syncing, setSyncing] = useState(false)
+  const [activeTab, setActiveTab] = useState<'recording' | 'obs'>('recording')
 
   const settings = settingsQuery.data
   useEffect(() => {
@@ -150,38 +152,73 @@ export function LiveSettingsPage({ onGoLive }: LiveSettingsPageProps) {
         </button>
       </div>
 
-      {settingsQuery.isError && (
-        <div className="mt-3 rounded-lg border border-bad/30 bg-bad-soft px-3 py-2 text-[11.5px] text-bad">
-          {t('common.error')}
-        </div>
-      )}
+      <div className="mt-3 flex items-center gap-2 border-b border-line pb-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('recording')}
+          className={
+            activeTab === 'recording'
+              ? 'rounded-md bg-ink px-3 py-1.5 text-[12px] font-medium text-app-surface'
+              : 'rounded-md border border-line bg-app-surface px-3 py-1.5 text-[12px] text-ink-muted hover:text-ink'
+          }
+        >
+          直播录制设置
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('obs')}
+          className={
+            activeTab === 'obs'
+              ? 'rounded-md bg-ink px-3 py-1.5 text-[12px] font-medium text-app-surface'
+              : 'rounded-md border border-line bg-app-surface px-3 py-1.5 text-[12px] text-ink-muted hover:text-ink'
+          }
+        >
+          OBS Studio 联动
+        </button>
+      </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3">
-        <div className="rounded-xl border border-line bg-app-surface">
-          <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
+      {activeTab === 'obs' ? (
+        <div className="mt-4">
+          <ObsControlPanel />
+        </div>
+      ) : (
+        <>
+          {settingsQuery.isError && (
+            <div className="mt-3 rounded-lg border border-bad/30 bg-bad-soft px-3 py-2 text-[11.5px] text-bad">
+              {t('common.error')}
+            </div>
+          )}
+
+          <div className="mt-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-app-surface px-4 py-2.5 text-[11.5px]">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-[12px] font-semibold text-ink">
               {t('settings.downloadTitle')}
             </span>
-            <span className="text-[10.5px] text-ink-faint">{t('settings.downloadMeta')}</span>
+            <span className="rounded bg-app-surface-2 px-1.5 py-0.5 text-[10.5px] text-ink-faint">
+              {t('settings.downloadMeta')}
+            </span>
+            <span className="text-[11px] text-ink-muted">· {t('settings.downloadNote')}</span>
           </div>
-          <div className="space-y-3 p-3.5 text-[11.5px]">
-            <div className="flex items-center justify-between">
-              <span className="text-ink-muted">{t('settings.downloadConcurrency')}</span>
-              <span className="num font-mono text-ink">{downloadQuery.data?.concurrency ?? 3} {t('common.unitSlots')}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-ink-muted">{t('settings.downloadCapacity')}</span>
-              <span className="num font-mono text-ink">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="text-ink-muted">
+              {t('settings.downloadConcurrency')}{' '}
+              <strong className="num font-mono font-semibold text-ink">
+                {downloadQuery.data?.concurrency ?? 3} {t('common.unitSlots')}
+              </strong>
+            </span>
+            <span className="text-ink-muted">
+              {t('settings.downloadCapacity')}{' '}
+              <strong className="num font-mono font-semibold text-ink">
                 {downloadQuery.data?.queue_capacity ?? 20}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-ink-muted">{t('settings.downloadRetry')}</span>
-              <span className="num font-mono text-ink">{downloadQuery.data?.retry ?? 1} {t('common.unitTimes')}</span>
-            </div>
-            <div className="rounded-md bg-app-surface-2 px-3 py-2 leading-5 text-ink-muted">
-              {t('settings.downloadNote')}
-            </div>
+              </strong>
+            </span>
+            <span className="text-ink-muted">
+              {t('settings.downloadRetry')}{' '}
+              <strong className="num font-mono font-semibold text-ink">
+                {downloadQuery.data?.retry ?? 1} {t('common.unitTimes')}
+              </strong>
+            </span>
           </div>
         </div>
 
@@ -566,6 +603,8 @@ export function LiveSettingsPage({ onGoLive }: LiveSettingsPageProps) {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   )
 }

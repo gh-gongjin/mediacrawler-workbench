@@ -20,6 +20,8 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
+  ShieldBan,
+  ShieldCheck,
   Star,
   Trash2,
   UserCheck,
@@ -71,6 +73,8 @@ import { useCrawlerStore, getPlatformRunOptions } from '@/store/crawlerStore'
 import { AutoTrackingDialog } from './AutoTrackingDialog'
 import { ContentAddDialog, CreatorAddDialog } from './FavoriteAddDialog'
 import { ContentCreatorDialog } from './ContentCreatorDialog'
+import { TagFilterDialog } from './TagFilterDialog'
+import { BackupArchiveDialog } from './BackupArchiveDialog'
 import type {
   AutoTrackingPauseReason,
   CollectedCreatorPost,
@@ -422,6 +426,8 @@ export function FavoritesPage({
       writeLocal(PLATFORM_STORAGE_KEY, value)
     }
   }
+  const [tagFilterOpen, setTagFilterOpen] = useState(false)
+  const [backupOpen, setBackupOpen] = useState(false)
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -579,6 +585,24 @@ export function FavoritesPage({
               <span className={cn('num', trackingPaused && 'text-warn')}>
                 {trackingEntryState}
               </span>
+            </button>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => setTagFilterOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-app-surface px-2.5 text-[11.5px] text-ink-secondary transition-colors hover:border-line-strong hover:text-ink"
+            >
+              <ShieldBan className="h-3.5 w-3.5" />
+              <span>标签屏蔽</span>
+            </button>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => setBackupOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-app-surface px-2.5 text-[11.5px] text-ink-secondary transition-colors hover:border-line-strong hover:text-ink"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>加密备份</span>
             </button>
             <Button
               size="sm"
@@ -1046,6 +1070,15 @@ export function FavoritesPage({
         state={tracking}
         onGoToCrawl={onGoToCrawl}
         onGoPlatformConfig={onGoPlatformConfig}
+      />
+      <TagFilterDialog open={tagFilterOpen} onOpenChange={setTagFilterOpen} />
+      <BackupArchiveDialog
+        open={backupOpen}
+        onOpenChange={setBackupOpen}
+        onRestored={() => {
+          void queryClient.invalidateQueries({ queryKey: ['creatorFavorites'] })
+          void queryClient.invalidateQueries({ queryKey: ['contentFavorites'] })
+        }}
       />
     </div>
   )

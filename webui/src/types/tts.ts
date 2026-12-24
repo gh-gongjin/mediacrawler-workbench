@@ -131,6 +131,43 @@ export interface TtsStatusResponse {
   active_task: TtsTask | null
   /** 引擎是否支持语气指令；null 表示还没探测出来 */
   instruct?: boolean | null
+  active_provider?: string
+  external_ready?: boolean
+  engines?: TtsProviderMeta[]
+  openai_api_path?: string
+}
+
+export interface TtsProviderMeta {
+  id: string
+  name: string
+  category: 'local' | 'free' | 'custom' | 'cloud' | string
+  description: string
+  configured?: boolean
+}
+
+export interface TtsEdgeVoice {
+  id: string
+  name: string
+  lang: string
+}
+
+export interface TtsProvidersResponse {
+  active_provider: string
+  providers_config: Record<string, Record<string, string>>
+  providers: TtsProviderMeta[]
+  edge_voices: TtsEdgeVoice[]
+}
+
+export interface TtsProviderUpdatePayload {
+  active_provider?: string
+  providers?: Record<string, Record<string, string>>
+}
+
+export interface TtsProviderTestPayload {
+  provider_id?: string
+  config?: Record<string, string>
+  text?: string
+  speed?: number
 }
 
 export interface TtsGeneratePayload {
@@ -260,4 +297,78 @@ export interface TtsPronunciationTest {
 
 export interface TtsPronunciationsResponse {
   entries: TtsPronunciation[]
+}
+
+export interface TtsVoiceDesignPreset {
+  id: string
+  label: string
+  description: string
+  gender: 'male' | 'female' | 'child' | 'auto'
+  age: 'child' | 'young' | 'mature' | 'elder' | 'auto'
+  pitch_shift: number
+  speed: number
+  sample_text: string
+}
+
+export interface TtsVoiceDesignPreviewPayload {
+  description: string
+  sample_text?: string
+  gender?: string
+  age?: string
+  pitch_shift?: number
+  speed?: number
+}
+
+export interface TtsVoiceDesignPreview {
+  preview_id: string
+  description: string
+  sample_text: string
+  base_voice_id: string
+  duration: number
+  audio_url: string
+  profile: {
+    lang: string
+    gender: string
+    age: string
+    pitch_shift: number
+    speed: number
+    eq_preset: string
+    instruct: string
+  }
+}
+
+export interface TtsVoiceDesignSavePayload extends TtsVoiceDesignPreviewPayload {
+  name: string
+  preview_id?: string
+}
+
+export interface TtsVideoDubPayload {
+  media_path: string
+  voice_id: string
+  target_lang?: string
+  keep_bgm?: boolean
+  original_volume?: number
+  speed?: number
+  title?: string
+}
+
+export interface TtsVideoDubTask {
+  id: string
+  title: string
+  media_path: string
+  voice_id: string
+  target_lang: string
+  keep_bgm: boolean
+  original_volume: number
+  speed: number
+  status: 'queued' | 'processing' | 'completed' | 'failed'
+  stage: string
+  progress: number
+  transcript: string
+  translated_text: string
+  output_path: string
+  tts_task_id: string
+  error: string | null
+  created_at: string
+  finished_at: string | null
 }

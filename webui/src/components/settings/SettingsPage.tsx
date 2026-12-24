@@ -11,7 +11,9 @@ import {
 } from '@/hooks/useDownloads'
 import { useAppVersion } from '@/hooks/useAppVersion'
 import { companionApi, musicApi } from '@/lib/api'
+import { isPrivateMenuVisible, setPrivateMenuVisible } from '@/lib/privatePrefs'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { SystemOpsSection } from './SystemOpsSection'
 import { Stepper } from '@/components/ui/stepper'
 import { cn } from '@/lib/utils'
 import type { ModelsConfigResponse } from '@/lib/api'
@@ -167,6 +169,9 @@ interface SettingsPageProps {
 
 export function SettingsPage({ onGoQueue }: SettingsPageProps) {
   const { t } = useTranslation('settings')
+  const [privateMenuVisible, setPrivateMenuVisibleState] = useState<boolean>(() =>
+    isPrivateMenuVisible(),
+  )
   const { t: tc } = useTranslation()
   const { data, isLoading, isError, refetch } = useDownloadSettings()
   const { mutate: saveSettings, isPending: saving } = useSaveDownloadSettings()
@@ -758,6 +763,27 @@ export function SettingsPage({ onGoQueue }: SettingsPageProps) {
               </div>
             </section>
 
+            <section className="mt-3 rounded-lg border border-line bg-app-surface px-4 py-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[12.5px] font-medium text-ink">
+                    显示「私密内容」导航菜单
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
+                    关闭后将在左侧导航栏隐藏「私密内容」入口，适合公共场合或截图演示时使用。
+                  </p>
+                </div>
+                <Switch
+                  checked={privateMenuVisible}
+                  onCheckedChange={(next) => {
+                    setPrivateMenuVisibleState(next)
+                    setPrivateMenuVisible(next)
+                    toast.success(next ? '已显示「私密内容」菜单' : '已隐藏「私密内容」菜单')
+                  }}
+                />
+              </div>
+            </section>
+
             <div className="mt-3 flex gap-2.5 rounded-lg border border-line bg-app-surface-2 px-3.5 py-3 text-[11.5px] leading-5 text-ink-muted">
               <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-ink-faint" />
               <div>
@@ -771,6 +797,7 @@ export function SettingsPage({ onGoQueue }: SettingsPageProps) {
                 {appVersion ? <p>{t('foot.version', { version: 'v' + appVersion })}</p> : null}
               </div>
             </div>
+            <SystemOpsSection />
           </>
         )}
       </div>

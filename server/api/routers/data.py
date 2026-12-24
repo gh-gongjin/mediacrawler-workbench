@@ -5,6 +5,7 @@
 # Licensed under the Non-Commercial Learning License. See LICENSE in the project root.
 
 import asyncio
+import base64
 import csv
 import io
 import json
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from paths import DATA_DIR
 from media_platform.bilibili.help import bvid_to_aid
-from ..services import content_favorites, cover_cache, crawler_manager, run_history, thumbnails, video_cover
+from ..services import backup_archive, content_favorites, cover_cache, crawler_manager, run_history, thumbnails, video_cover
 
 router = APIRouter(prefix="/data", tags=["data"])
 
@@ -2075,3 +2076,57 @@ def get_data_stats():
         platform = file_info["platform"]
         stats["by_platform"][platform] = stats["by_platform"].get(platform, 0) + 1
     return stats
+
+
+class BackupExportRequest(BaseModel):
+    password: Optional[str] = None
+    include_credentials: bool = False
+
+
+class BackupImportRequest(BaseModel):
+    archive_b64: str = Field(..., min_length=1)
+    password: Optional[str] = None
+    restore_credentials: bool = False
+
+
+@router.post("/backup/export")
+def export_backup(body: BackupExportRequest):
+    """Export favorites, tag filter rules, and reading progress as .mwbak."""
+    try:
+        archive_bytes, encrypted = backup_archive.export_backup_bytes(
+            password=body.password,
+            include_credentials=body.include_credentials,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    ext = "mwbak" if encrypted else "mwbak.json"
+    filename = f"media-workbench-backup-{datetime.now().strftime('%Y%m%d-%H%M%S')}.{ext}"
+    return Response(
+        content=archive_bytes,
+        media_type="application/octet-stream" if encrypted else "application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Backup-Encrypted": "true" if encrypted else "false",
+        },
+    )
+
+
+@router.post("/backup/import")
+def import_backup(body: BackupImportRequest):
+    """Restore and incrementally merge a .mwbak or .mwbak.json backup archive."""
+    try:
+        raw = base64.b64decode(body.archive_b64.encode("ascii"), validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="备份文件内容不是有效的 Base64 编码") from exc
+
+    try:
+        report = backup_archive.restore_backup_bytes(
+            raw,
+            password=body.password,
+            restore_credentials=body.restore_credentials,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {"ok": True, "report": report}

@@ -5,6 +5,7 @@ import {
   AudioLines,
   BookOpen,
   Download,
+  Film,
   GitCompare,
   Loader2,
   Mic,
@@ -34,7 +35,9 @@ import {
 import { TtsPronunciationDialog } from '@/components/library/tts/TtsPronunciationDialog'
 import { TtsVoiceDialog } from '@/components/library/tts/TtsVoiceDialog'
 import { VoiceCompareDialog } from '@/components/voices/VoiceCompareDialog'
+import { VoiceDesignDialog } from '@/components/voices/VoiceDesignDialog'
 import { VoiceDubDialog } from '@/components/voices/VoiceDubDialog'
+import { VideoDubDialog } from '@/components/voices/VideoDubDialog'
 import { VoiceEngineDialog } from '@/components/voices/VoiceEngineDialog'
 import { VoicePreviewDialog } from '@/components/voices/VoicePreviewDialog'
 import { VoiceWaveform } from '@/components/voices/VoiceWaveform'
@@ -89,14 +92,22 @@ export function VoicesPage() {
   })
   const runtimeReady = Boolean(statusQuery.data?.runtime.ready)
   const modelsReady = Boolean(statusQuery.data?.models.ready)
-  const engineReady = runtimeReady && modelsReady
-  const engineStatusLabel = engineReady
-    ? 'CosyVoice3 已就绪'
-    : !runtimeReady && modelsReady
-      ? '语音引擎未安装（模型已就绪）· 点击安装'
-      : runtimeReady && !modelsReady
-        ? '模型权重未下载 · 点击下载'
-        : '引擎与模型未就绪 · 点击安装'
+  const activeProvider = statusQuery.data?.active_provider || 'cosyvoice3'
+  const isExternal = activeProvider !== 'cosyvoice3'
+  const externalMeta = statusQuery.data?.engines?.find((item) => item.id === activeProvider)
+  const externalReady = Boolean(statusQuery.data?.external_ready)
+  const engineReady = isExternal ? externalReady : runtimeReady && modelsReady
+  const engineStatusLabel = isExternal
+    ? externalReady
+      ? `${externalMeta?.name || activeProvider} 已就绪`
+      : `${externalMeta?.name || activeProvider} 待配置 · 点击设置`
+    : engineReady
+      ? 'CosyVoice3 已就绪'
+      : !runtimeReady && modelsReady
+        ? '语音引擎未安装（模型已就绪）· 点击安装'
+        : runtimeReady && !modelsReady
+          ? '模型权重未下载 · 点击下载'
+          : '引擎与模型未就绪 · 点击安装'
   const voices = useMemo(() => voicesQuery.data ?? [], [voicesQuery.data])
 
   const [selectedId, setSelectedId] = useState('')
@@ -111,6 +122,8 @@ export function VoicesPage() {
   const [dubInitial, setDubInitial] = useState<{ title?: string; text?: string }>({})
   const [dictOpen, setDictOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
+  const [designOpen, setDesignOpen] = useState(false)
+  const [videoDubOpen, setVideoDubOpen] = useState(false)
   const [engineOpen, setEngineOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<TtsVoice | null>(null)
   const [deleteError, setDeleteError] = useState('')
@@ -546,6 +559,14 @@ export function VoicesPage() {
                 {engineStatusLabel}
               </button>
             )}
+            <Button variant="outline" size="sm" onClick={() => setDesignOpen(true)}>
+              <Sparkles />
+              文本捏音色
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setVideoDubOpen(true)}>
+              <Film />
+              视频译制
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setCompareOpen(true)}>
               <GitCompare />
               对比试听
@@ -1272,6 +1293,19 @@ export function VoicesPage() {
         open={compareOpen}
         onOpenChange={setCompareOpen}
         voices={voices}
+      />
+
+      <VoiceDesignDialog
+        open={designOpen}
+        onOpenChange={setDesignOpen}
+        onCreated={(voice) => setSelectedId(voice.id)}
+      />
+
+      <VideoDubDialog
+        open={videoDubOpen}
+        onOpenChange={setVideoDubOpen}
+        voices={voices}
+        defaultVoiceId={selected?.id ?? ''}
       />
 
       <VoiceEngineDialog open={engineOpen} onOpenChange={setEngineOpen} />

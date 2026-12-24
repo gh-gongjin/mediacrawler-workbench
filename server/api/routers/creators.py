@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 
 from paths import DATA_DIR
 from ..schemas import (
@@ -22,6 +23,7 @@ from ..schemas import (
     CreatorReadRequest,
     PlatformEnum,
 )
+from ..schemas.crawler import CreatorFavoriteImportRequest, CreatorFavoriteTagsRequest
 from ..services import (
     auto_tracking,
     content_index,
@@ -308,6 +310,75 @@ async def reorder_favorites(payload: CreatorFavoriteReorderRequest):
     """Store a new favorites order, top to bottom"""
     order = [(item.platform.value, item.creator_id) for item in payload.order]
     return {"favorites": creator_favorites.reorder_favorites(order)}
+
+
+@router.patch("/favorites/tags", response_model=CreatorFavorite)
+async def update_favorite_tags(payload: CreatorFavoriteTagsRequest):
+    """更新收藏创作者的分组标签。"""
+    updated = creator_favorites.update_favorite_tags(
+        payload.platform.value, payload.creator_id, payload.tags
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Favorite not found")
+    return updated
+
+
+@router.post("/favorites/import")
+async def import_favorites(payload: CreatorFavoriteImportRequest):
+    """批量导入创作者（支持 ID / 主页链接 / 昵称）。"""
+    plat = payload.platform.value
+    tags = [str(t).strip() for t in payload.tags if str(t).strip()]
+    saved = 0
+    failed = 0
+    items = []
+    for raw in payload.entries[:100]:
+        entry = (raw or "").strip()
+        if not entry:
+            continue
+        try:
+            cid, src = await _extract_creator_id_and_source(entry, entry if entry.startswith("http") else "")
+            if not cid:
+                failed += 1
+                continue
+            saved_item = creator_favorites.save_favorite(
+                {
+                    "platform": plat,
+                    "creator_id": cid[:300],
+                    "source": src,
+                    "tags": tags,
+                }
+            )
+            items.append(saved_item)
+            saved += 1
+        except Exception:  # noqa: BLE001
+            failed += 1
+    return {"saved": saved, "failed": failed, "favorites": items}
+
+
+@router.get("/favorites/export")
+async def export_favorites(
+    platform: Optional[PlatformEnum] = None,
+    format: str = Query("json", pattern="^(json|txt)$"),
+):
+    """导出收藏创作者列表为 JSON 或纯文本清单。"""
+    items = creator_favorites.load_favorites(platform.value if platform else None)
+    if format == "txt":
+        lines = [
+            f"{item.get('platform', '')}\t{item.get('creator_id', '')}\t{item.get('nickname', '')}\t{','.join(item.get('tags') or [])}"
+            for item in items
+        ]
+        return Response(
+            content="\n".join(lines).encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=creator_favorites.txt"},
+        )
+    import json
+
+    return Response(
+        content=json.dumps({"favorites": items}, ensure_ascii=False, indent=2).encode("utf-8"),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=creator_favorites.json"},
+    )
 
 
 @router.get("/collected", response_model=CollectedCreatorPostsResponse)

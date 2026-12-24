@@ -39,6 +39,19 @@ const vendorChunks: Record<string, string[]> = {
     '/node_modules/react-markdown/',
     '/node_modules/remark-gfm/',
   ],
+  // epubjs 连同它自己的解析依赖单独成包，只在打开电子书阅读器时加载
+  'vendor-ebook': [
+    '/node_modules/epubjs/',
+    '/node_modules/jszip/',
+    '/node_modules/localforage/',
+    '/node_modules/@xmldom/',
+    '/node_modules/lie/',
+    '/node_modules/immediate/',
+    '/node_modules/path-webpack/',
+  ],
+  'vendor-pdf': ['/node_modules/pdfjs-dist/'],
+  // 播放器内核：hls.js（m3u8）与 mpegts.js（HTTP-FLV）体积大且仅直播/播放页用
+  'vendor-media': ['/node_modules/hls.js/', '/node_modules/mpegts.js/'],
 }
 
 function manualChunks(id: string) {
