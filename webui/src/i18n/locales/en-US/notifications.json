@@ -103,6 +103,14 @@
     "publishFailed": {
       "title": "Publishing to {{platform}} failed",
       "body": "{{title}} · {{reason}}"
+    },
+    "briefingReady": {
+      "title": "{{name}} briefing ready",
+      "body": "{{count}} curated items"
+    },
+    "briefingVideoReady": {
+      "title": "{{name}} short video ready",
+      "body": "{{count}} scenes rendered"
     }
   },
   "panel": {

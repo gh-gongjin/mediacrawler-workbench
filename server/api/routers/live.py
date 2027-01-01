@@ -22,6 +22,7 @@ P2 补「默认只看不录」：``POST /sessions`` 的 ``record`` 默认 ``fals
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from pathlib import Path
 from typing import Any, Dict, Tuple
@@ -58,7 +59,7 @@ from ..services.live_sites import (
     probe_status,
     registry,
 )
-from ..services.live_sites.base import RecommendProvider
+from ..services.live_sites.base import CategoryProvider, RecommendProvider
 from ..services.live_sites.quality_label import normalize as quality_label_normalize
 from ..services.live_sites.share_resolver import ShareLinkError, resolve_share_link
 from ..services.live_sites.sites.iptv import parse_m3u
@@ -708,23 +709,54 @@ async def parse_iptv_m3u(request: ParseM3uRequest):
     return {"channels": channels, "total": len(channels)}
 
 
-@router.get("/platforms/{platform}/recommend")
-async def get_platform_recommend(platform: str, page: int = Query(1, ge=1, le=20)):
-    """获取指定平台当前热门/推荐直播间列表。"""
+@router.get("/platforms/{platform}/categories")
+async def get_platform_categories(platform: str):
+    """获取指定平台的直播分类/分区列表。"""
     pid = (platform or "").strip()
     adapter = registry.get(pid)
     if adapter is None:
-        raise _http_error(400, "platform_not_implemented")
+        raise _http_error("platform_not_implemented", 400)
+    if not isinstance(adapter, CategoryProvider):
+        return {"platform": pid, "items": []}
+    try:
+        items = await adapter.get_categories()
+    except (ApiChanged, NetworkFailure) as exc:
+        raise HTTPException(status_code=502, detail={"message": str(exc)}) from exc
+    return {"platform": pid, "items": items}
+
+
+@router.get("/platforms/{platform}/recommend")
+async def get_platform_recommend(
+    platform: str,
+    page: int = Query(1, ge=1, le=20),
+    category: str = Query("", max_length=64),
+):
+    """获取指定平台当前热门/推荐直播间列表，支持按分类/分区查询。"""
+    pid = (platform or "").strip()
+    adapter = registry.get(pid)
+    if adapter is None:
+        raise _http_error("platform_not_implemented", 400)
     if not isinstance(adapter, RecommendProvider):
         raise HTTPException(
             status_code=400,
             detail={"code": "recommend_unsupported", "message": "该平台暂不支持热门发现"},
         )
+    cat = (category or "").strip()
     try:
-        items = await adapter.get_recommend_rooms(page=page)
+        params = inspect.signature(adapter.get_recommend_rooms).parameters
+        if "category_id" in params:
+            items = await adapter.get_recommend_rooms(page=page, category_id=cat)
+        else:
+            items = await adapter.get_recommend_rooms(page=page)
     except (ApiChanged, NetworkFailure) as exc:
         raise HTTPException(status_code=502, detail={"message": str(exc)}) from exc
-    return {"platform": pid, "page": page, "items": items}
+    return {
+        "platform": pid,
+        "page": page,
+        "category": cat,
+        "has_more": len(items) > 0,
+        "items": items,
+    }
 
 
 @router.get("/backup")

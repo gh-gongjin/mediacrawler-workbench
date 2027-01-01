@@ -1002,6 +1002,103 @@ def test_library_sorts_by_collected_time_not_publish_time(library_env):
     assert by_title["发布晚采得早"]["published_at"] == 1793600000
 
 
+def test_library_batch_crawl_burst_sorts_by_publish_time_desc(library_env):
+    """同一创作者连续批量采集的作品，平台按「最新→最老」逐页抓，
+    导致最老作品最后落库拿到最大 collected_at。
+    默认 sort=time 应保持新批次在前，但同批次内按发布时间倒序排列。
+    """
+    data_dir = library_env / "data"
+    # 模拟 1 小时前的另一位创作者采集
+    _write_jsonl(
+        data_dir / "douyin" / "jsonl" / "detail_contents_2026-10-29.jsonl",
+        [
+            {
+                "aweme_id": "other_earlier",
+                "aweme_type": "0",
+                "title": "早期批次作品",
+                "nickname": "作者乙",
+                "aweme_url": "https://www.douyin.com/video/o1",
+                "create_time": 1793900000,
+                "last_modify_ts": 1793000000000,
+            },
+        ],
+    )
+    # 模拟同一批次按 最新→最老 抓取 3 条，last_modify_ts 每次递增 2 秒
+    _write_jsonl(
+        data_dir / "douyin" / "jsonl" / "detail_contents_2026-10-30.jsonl",
+        [
+            {
+                "aweme_id": "burst_newest",
+                "aweme_type": "0",
+                "title": "最新发布",
+                "nickname": "抑郁鱼",
+                "aweme_url": "https://www.douyin.com/video/b1",
+                "create_time": 1793500000,
+                "last_modify_ts": 1793003600000,
+            },
+            {
+                "aweme_id": "burst_middle",
+                "aweme_type": "0",
+                "title": "中间发布",
+                "nickname": "抑郁鱼",
+                "aweme_url": "https://www.douyin.com/video/b2",
+                "create_time": 1793300000,
+                "last_modify_ts": 1793003602000,
+            },
+            {
+                "aweme_id": "burst_oldest",
+                "aweme_type": "0",
+                "title": "最早发布",
+                "nickname": "抑郁鱼",
+                "aweme_url": "https://www.douyin.com/video/b3",
+                "create_time": 1793100000,
+                "last_modify_ts": 1793003604000,
+            },
+        ],
+    )
+
+    client = TestClient(app)
+    payload = client.get("/api/library/items", params={"sort": "time"}).json()
+    assert [item["title"] for item in payload["items"]] == [
+        "最新发布",
+        "中间发布",
+        "最早发布",
+        "早期批次作品",
+    ]
+
+
+def test_library_sort_by_published_time(library_env):
+    """sort=published 按作品原始发布时间倒序排列，忽略采集时间先后。"""
+    data_dir = library_env / "data"
+    _write_jsonl(
+        data_dir / "douyin" / "jsonl" / "detail_contents_2026-10-30.jsonl",
+        [
+            {
+                "aweme_id": "pub_old_col_new",
+                "aweme_type": "0",
+                "title": "发得早采得晚",
+                "nickname": "作者甲",
+                "aweme_url": "https://www.douyin.com/video/p1",
+                "create_time": 1791000000,
+                "last_modify_ts": 1793000000000,
+            },
+            {
+                "aweme_id": "pub_new_col_old",
+                "aweme_type": "0",
+                "title": "发得晚采得早",
+                "nickname": "作者乙",
+                "aweme_url": "https://www.douyin.com/video/p2",
+                "create_time": 1793600000,
+                "last_modify_ts": 1792000000000,
+            },
+        ],
+    )
+
+    client = TestClient(app)
+    payload = client.get("/api/library/items", params={"sort": "published"}).json()
+    assert [item["title"] for item in payload["items"]] == ["发得晚采得早", "发得早采得晚"]
+
+
 def test_library_time_filter_uses_collected_time(library_env):
     """时间筛选跟列头是同一根时间轴，否则筛出来的和看到的对不上。"""
     data_dir = library_env / "data"

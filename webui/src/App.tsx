@@ -12,6 +12,7 @@ import { GlobalEbookAudioBar } from '@/components/ebooks/GlobalEbookAudioBar'
 import { EnvironmentCheck, isEnvChecked } from '@/components/env/EnvironmentCheck'
 import { LicenseDisclaimer } from '@/components/license/LicenseDisclaimer'
 import { NotificationToasts } from '@/components/notifications/NotificationToasts'
+import { useEventBus } from '@/hooks/useEventBus'
 
 // 页面按需加载：首屏只解析当前页代码，素材库不再等其它页面的 chunk
 const CrawlPage = lazy(() =>
@@ -19,6 +20,9 @@ const CrawlPage = lazy(() =>
 )
 const DiscoverPage = lazy(() =>
   import('@/components/discover/DiscoverPage').then((m) => ({ default: m.DiscoverPage })),
+)
+const BriefingPage = lazy(() =>
+  import('@/components/briefing/BriefingPage').then((m) => ({ default: m.BriefingPage })),
 )
 const LibraryPage = lazy(() =>
   import('@/components/library/LibraryPage').then((m) => ({ default: m.LibraryPage })),
@@ -149,6 +153,7 @@ function Workbench() {
 
   useCrawlerStatus()
   useCrawlerLogs()
+  useEventBus()
   usePlatformRunOptions()
   useLogWebSocket()
   useStatusWebSocket()
@@ -305,6 +310,7 @@ function Workbench() {
     setShowDisclaimer(false)
   }
   const [commandOpen, setCommandOpen] = useState(false)
+  const [commandMode, setCommandMode] = useState<'search' | 'ai'>('search')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   return (
@@ -317,13 +323,21 @@ function Workbench() {
 
       <BrandBar
         onNotificationAction={handleNotificationAction}
-        onOpenSearch={() => setCommandOpen(true)}
+        onOpenSearch={() => {
+          setCommandMode('search')
+          setCommandOpen(true)
+        }}
+        onOpenAiCommander={() => {
+          setCommandMode('ai')
+          setCommandOpen(true)
+        }}
         onToggleMobileMenu={() => setMobileNavOpen((v) => !v)}
       />
 
       <CommandPalette
         open={commandOpen}
         onOpenChange={setCommandOpen}
+        initialMode={commandMode}
         onNavigate={(targetTab, hit) => {
           if (hit.kind === 'material') {
             setDataRunId(hit.id)
@@ -354,6 +368,14 @@ function Workbench() {
             <DiscoverPage
               onGoPlatformConfig={handleGoPlatformConfig}
               onGoLibrary={() => handleTabChange('library')}
+            />
+          )}
+          {tab === 'briefing' && (
+            <BriefingPage
+              onGoModelSettings={() => handleTabChange('models')}
+              onGoKnowledge={() => handleTabChange('knowledge')}
+              onGoCrawl={() => handleTabChange('crawl')}
+              onGoPublish={() => handleTabChange('publish')}
             />
           )}
           {tab === 'crawl' && (

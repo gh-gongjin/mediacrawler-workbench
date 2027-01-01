@@ -24,6 +24,9 @@ export const levelTone: Record<
 }
 
 export function iconFor(item: AppNotification) {
+  if (item.type === 'briefing_ready' || item.type === 'briefing_video_ready') {
+    return item.level === 'bad' ? CircleX : CheckCircle2
+  }
   if (item.type === 'crawl.started') return Loader2
   if (item.type.startsWith('crawl.')) {
     return item.level === 'good' ? CheckCircle2 : item.level === 'bad' ? CircleX : Radar

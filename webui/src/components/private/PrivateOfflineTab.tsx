@@ -3,7 +3,11 @@ import { BookOpen, Download, Loader2, Play, Sparkles, Subtitles, Trash2, Upload 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import type { ComicTranslateJob, OfflineGalleryItem } from '@/lib/workbenchExtensionsApi'
+import type {
+  ComicTranslateJob,
+  OfflineGalleryItem,
+  ReadingProgressRecord,
+} from '@/lib/workbenchExtensionsApi'
 import { getSavedNovelProgress, isNovelProgressStale } from './novelProgress'
 
 const OFFLINE_KIND_BADGE: Record<'gallery' | 'novel' | 'video' | 'audio', { label: string; className: string }> = {
@@ -28,6 +32,7 @@ const OFFLINE_KIND_BADGE: Record<'gallery' | 'novel' | 'video' | 'audio', { labe
 interface PrivateOfflineTabProps {
   offlineItems: OfflineGalleryItem[]
   sourceNameMap?: Record<string, string>
+  progressMap?: Record<string, ReadingProgressRecord>
   importingCbz: boolean
   exportingKey: string | null
   deletingOfflineId: string | null
@@ -45,6 +50,7 @@ interface PrivateOfflineTabProps {
 export function PrivateOfflineTab({
   offlineItems,
   sourceNameMap,
+  progressMap,
   importingCbz,
   exportingKey,
   deletingOfflineId,
@@ -190,9 +196,27 @@ export function PrivateOfflineTab({
             const badge = OFFLINE_KIND_BADGE[kindKey]
             const sourceLabel = resolveSourceLabel(item)
             const novelProg = kindKey === 'novel' ? getSavedNovelProgress(`offline:${item.id}`) : null
-            const novelPct =
+            const remoteProg = progressMap?.[`offline:${item.id}`] || progressMap?.[item.id]
+            const remoteNovelPct =
+              remoteProg && typeof remoteProg.scroll_ratio === 'number'
+                ? Math.round(remoteProg.scroll_ratio * 100)
+                : 0
+            const localNovelPct =
               novelProg && !isNovelProgressStale(novelProg, item.char_count)
                 ? Math.round(novelProg.scrollRatio * 100)
+                : 0
+            const localTs = novelProg?.updatedAt ? Date.parse(String(novelProg.updatedAt)) || 0 : 0
+            const remoteTs = remoteProg?.updated_at ? Date.parse(remoteProg.updated_at) || 0 : 0
+            const novelPct = remoteTs > localTs ? remoteNovelPct : Math.max(localNovelPct, remoteNovelPct)
+            const galleryPageNum =
+              kindKey === 'gallery' && remoteProg && remoteProg.total_pages > 0
+                ? Math.min(remoteProg.total_pages, Math.max(0, remoteProg.page + 1))
+                : 0
+            const mediaPct =
+              (kindKey === 'video' || kindKey === 'audio') &&
+              remoteProg &&
+              typeof remoteProg.scroll_ratio === 'number'
+                ? Math.round(remoteProg.scroll_ratio * 100)
                 : 0
             return (
             <div
@@ -215,6 +239,16 @@ export function PrivateOfflineTab({
                   {kindKey === 'novel' && novelPct > 0 && (
                     <span className="shrink-0 rounded bg-good-soft px-1.5 py-0.5 text-[10.5px] font-medium text-good">
                       已读 {novelPct}%
+                    </span>
+                  )}
+                  {kindKey === 'gallery' && galleryPageNum > 0 && remoteProg && (
+                    <span className="shrink-0 rounded bg-good-soft px-1.5 py-0.5 text-[10.5px] font-medium text-good">
+                      第 {galleryPageNum}/{remoteProg.total_pages} 页
+                    </span>
+                  )}
+                  {(kindKey === 'video' || kindKey === 'audio') && mediaPct > 0 && (
+                    <span className="shrink-0 rounded bg-good-soft px-1.5 py-0.5 text-[10.5px] font-medium text-good">
+                      已播 {mediaPct}%
                     </span>
                   )}
                 </div>

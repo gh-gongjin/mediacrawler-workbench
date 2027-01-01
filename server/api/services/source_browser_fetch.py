@@ -142,7 +142,7 @@ class _BrowserFetchPool:
 
             await self._close_locked()
 
-            from playwright.async_api import async_playwright
+            from tools.stealth_playwright import async_playwright
 
             pw = await async_playwright().start()
             launch_kwargs: dict[str, Any] = {
@@ -442,7 +442,7 @@ async def interactive_login_and_capture_cookies(
     link_patterns: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Open a visible headful browser for the user to log in and capture site cookies on close."""
-    from playwright.async_api import async_playwright
+    from tools.stealth_playwright import async_playwright
     from media_platform.douyin import human_verify
 
     target_url = str(url or "").strip()

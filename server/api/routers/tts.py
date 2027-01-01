@@ -739,6 +739,11 @@ async def create_video_dub(payload: TtsVideoDubPayload):
             original_volume=payload.original_volume,
             speed=payload.speed,
             title=payload.title,
+            use_llm_refine=payload.use_llm_refine,
+            separate_bgm=payload.separate_bgm,
+            burn_subtitles=payload.burn_subtitles,
+            bilingual_subtitles=payload.bilingual_subtitles,
+            custom_glossary=payload.custom_glossary,
         )
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
@@ -755,6 +760,14 @@ async def get_video_dub_task(task_id: str):
     if not task:
         raise HTTPException(status_code=404, detail={"message": "译制任务不存在"})
     return task
+
+
+@router.post("/video-dub/tasks/{task_id}/retry")
+async def retry_video_dub_task(task_id: str):
+    try:
+        return tts_video_dub.video_dub_manager.retry_task(task_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
 
 
 @router.get("/video-dub/tasks/{task_id}/video")

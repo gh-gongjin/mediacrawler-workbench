@@ -84,6 +84,7 @@ interface PrivateDetailDialogProps {
     mode: 'video' | 'audio'
     streams: MediaStreamOption[]
     episodes: MediaEpisodeOption[]
+    initialEpisodeIdx?: number
   }) => void
   onPlayGame?: (payload: { title: string; url: string; kind?: string; player?: string }) => void
   onCrossSearch?: (keyword: string, preferredKind?: string) => void
@@ -138,8 +139,23 @@ export function PrivateDetailDialog({
   const [resolvedResMap, setResolvedResMap] = useState<
     Record<string, { urls: string[]; extractionCode?: string; archivePassword?: string }>
   >({})
+  const [savedProg, setSavedProg] = useState<{
+    chapterIdx: number
+    scrollRatio: number
+    updatedAt: string
+  } | null>(null)
+  const [downloadingSeries, setDownloadingSeries] = useState(false)
   const detailErrorIsQuota = Boolean(
     detailError && /(观看额度|限看|上限|registered less than 7 days|reached today['’]?s limit)/i.test(detailError),
+  )
+  const detailErrorIsCloudflare = Boolean(
+    detailError && /(cloudflare|just a moment|cf-turnstile|challenges\.cloudflare)/i.test(detailError),
+  )
+  const detailErrorIsCloudFront = Boolean(
+    detailError && /(cloudfront|block access from your country)/i.test(detailError),
+  )
+  const detailErrorIsAuth = Boolean(
+    detailError && /(http 401|登录态已失效|需要登录|unauthorized)/i.test(detailError),
   )
 
   useEffect(() => {
@@ -152,11 +168,30 @@ export function PrivateDetailDialog({
       setGameResources([])
       setGameResourcesLoaded(false)
       setResolvedResMap({})
+      setSavedProg(null)
       return
     }
     let cancelled = false
     setLoading(true)
     setDetailError(null)
+    setSavedProg(null)
+    void galleryApi
+      .getProgress(`${target.sourceId}:${target.itemId}`)
+      .then((prog) => {
+        if (cancelled || !prog?.updated_at) return
+        const idx =
+          typeof prog.chapter_index === 'number'
+            ? prog.chapter_index
+            : typeof prog.page === 'number'
+              ? prog.page
+              : 0
+        setSavedProg({
+          chapterIdx: Math.max(0, idx),
+          scrollRatio: typeof prog.scroll_ratio === 'number' ? prog.scroll_ratio : 0,
+          updatedAt: String(prog.updated_at || ''),
+        })
+      })
+      .catch(() => {})
     sourcePluginsApi
       .invoke(target.sourceId, 'detail', { id: target.itemId })
       .then(async (res) => {
@@ -322,8 +357,22 @@ export function PrivateDetailDialog({
         }))
         .filter((ch) => Boolean(ch.id))
     : []
+  const isVideoOrAudio =
+    target?.kind === 'video' ||
+    target?.kind === 'audio' ||
+    ['video', 'voice', 'audio', 'asmr'].includes(
+      String(detailData?.mediaKind || '').toLowerCase(),
+    ) ||
+    mediaStreams.length > 0 ||
+    episodes.length > 0
+  const mediaEpisodes: MediaEpisodeOption[] = isVideoOrAudio
+    ? episodes.length > 0
+      ? episodes
+      : rawChaptersList
+    : []
   const novelChapters: NovelChapterOption[] = isNovel ? rawChaptersList : []
-  const comicChapters: NovelChapterOption[] = !isNovel && !isGame && !isTavern ? rawChaptersList : []
+  const comicChapters: NovelChapterOption[] =
+    !isNovel && !isGame && !isTavern && !isVideoOrAudio ? rawChaptersList : []
   const singleChapterId = detailData?.singleChapterId ? String(detailData.singleChapterId) : undefined
   const mediaMode: 'video' | 'audio' =
     target?.kind === 'audio' ||
@@ -331,6 +380,17 @@ export function PrivateDetailDialog({
     mediaStreams.some((s) => s.kind === 'audio')
       ? 'audio'
       : 'video'
+  const activeProgressList = isNovel
+    ? novelChapters
+    : isVideoOrAudio
+      ? mediaEpisodes
+      : comicChapters
+  const savedItemTitle =
+    savedProg &&
+    savedProg.chapterIdx >= 0 &&
+    savedProg.chapterIdx < activeProgressList.length
+      ? activeProgressList[savedProg.chapterIdx].title
+      : ''
 
   const handleReadComicChapter = async (ch?: NovelChapterOption, chIdx?: number) => {
     if (!target) return
@@ -475,15 +535,26 @@ export function PrivateDetailDialog({
     }
   }
 
-  const handlePlayClick = async () => {
+  const handlePlayClick = async (forcedEpIdx?: number) => {
     if (!onPlayMedia || !target) return
-    if (mediaStreams.length > 0 || episodes.length > 0) {
+    const resolvedEpIdx =
+      typeof forcedEpIdx === 'number' &&
+      forcedEpIdx >= 0 &&
+      forcedEpIdx < mediaEpisodes.length
+        ? forcedEpIdx
+        : savedProg &&
+            savedProg.chapterIdx >= 0 &&
+            savedProg.chapterIdx < mediaEpisodes.length
+          ? savedProg.chapterIdx
+          : undefined
+    if (mediaStreams.length > 0 || mediaEpisodes.length > 0) {
       onPlayMedia({
         title,
         cover,
         mode: mediaMode,
         streams: mediaStreams,
-        episodes,
+        episodes: mediaEpisodes,
+        initialEpisodeIdx: resolvedEpIdx,
       })
       return
     }
@@ -503,7 +574,7 @@ export function PrivateDetailDialog({
         return
       }
       const resolvedEpisodes: MediaEpisodeOption[] =
-        Array.isArray(res?.episodes) && res.episodes.length > 0 ? res.episodes : episodes
+        Array.isArray(res?.episodes) && res.episodes.length > 0 ? res.episodes : mediaEpisodes
       const nextMode: 'video' | 'audio' =
         mediaMode === 'audio' || resolvedStreams.some((s) => s.kind === 'audio')
           ? 'audio'
@@ -514,6 +585,7 @@ export function PrivateDetailDialog({
         mode: nextMode,
         streams: resolvedStreams,
         episodes: resolvedEpisodes,
+        initialEpisodeIdx: resolvedEpIdx,
       })
     } catch (err) {
       toast.error(getApiErrorMessage(err))
@@ -548,7 +620,13 @@ export function PrivateDetailDialog({
                 <div className="text-[11.5px] leading-relaxed text-ink-secondary">
                   {detailErrorIsQuota
                     ? '这是来源站点对账号的观看限制，不是浏览器验证、代理或 Cookie 问题。注册未满 7 天的账号每天限看 10 部新视频，发布超过 5 天的视频不受限制；可明天再试，或观看较早发布的视频。'
-                    : '该站点可能触发了 Cloudflare 人机验证、地区限制或需要登录。点击「浏览器验证并抓取 Cookie」后在弹出的浏览器中完成站点验证（含详情页的验证/登录），确认详情页能正常打开后关闭窗口，会自动保存 Cookie 并重新拉取详情；也可手动填写 Cookie 或跨源搜索其他可用源。'}
+                    : detailErrorIsCloudflare
+                      ? '检测到 Cloudflare 人机验证已过期或被触发。点击下方「浏览器验证并抓取 Cookie」，在弹出的窗口中完成验证并确认详情页能正常打开后关闭窗口，系统会自动保存 Cookie 并重新拉取。'
+                      : detailErrorIsCloudFront
+                        ? '当前代理节点被 AWS CloudFront 地区或 WAF 防护拦截。请先在代理工具中切换节点，或在「站点配置」中为该站点更换代理地址后重试。'
+                        : detailErrorIsAuth
+                          ? '目标站点需要登录或当前登录 Cookie 已失效。请点击「浏览器验证并抓取 Cookie」重新登录，或在「站点配置」中手动更新 Cookie。'
+                          : '该站点可能触发了 Cloudflare 人机验证、地区限制或需要登录。点击「浏览器验证并抓取 Cookie」后在弹出的浏览器中完成站点验证（含详情页的验证/登录），确认详情页能正常打开后关闭窗口，会自动保存 Cookie 并重新拉取详情；也可手动填写 Cookie 或跨源搜索其他可用源。'}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {siteUrl && (
@@ -654,26 +732,116 @@ export function PrivateDetailDialog({
                     {description}
                   </p>
                 )}
-                <div className="text-[11.5px] text-ink-muted">
-                  {isNovel
-                    ? novelChapters.length > 0
-                      ? `小说 · 共 ${novelChapters.length} 章 · 支持在线阅读与离线保存`
-                      : '短篇小说 · 支持在线阅读与离线保存'
-                    : gameUrl || hasOnlineGame
-                      ? '网页游戏 · 支持直接在线游玩'
-                      : isGame
-                        ? '游戏资源 · 支持下方获取网盘/下载线路'
-                      : isTavern
-                        ? '角色卡 / 世界书 · 支持导出 SillyTavern JSON'
-                        : mediaMode === 'audio' && hasMedia
-                          ? '音声 / ASMR · 支持在线播放与离线保存'
-                          : comicChapters.length > 0
-                            ? `漫画 / 图集 · 共 ${comicChapters.length} 话`
-                            : `共 ${pages.length} 页可预览`}
-                  {metadataOnly ? ' · 资料库源（仅提供作品信息与剧照，不含正片播放）' : ''}
+                <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-ink-muted">
+                  <span>
+                    {isNovel
+                      ? novelChapters.length > 0
+                        ? `小说 · 共 ${novelChapters.length} 章 · 支持在线阅读与离线保存`
+                        : '短篇小说 · 支持在线阅读与离线保存'
+                      : gameUrl || hasOnlineGame
+                        ? '网页游戏 · 支持直接在线游玩'
+                        : isGame
+                          ? '游戏资源 · 支持下方获取网盘/下载线路'
+                        : isTavern
+                          ? '角色卡 / 世界书 · 支持导出 SillyTavern JSON'
+                          : isVideoOrAudio && mediaEpisodes.length > 0
+                            ? `${mediaMode === 'audio' ? '音声 / ASMR' : '视频'} · 共 ${mediaEpisodes.length} ${mediaMode === 'audio' ? '轨' : '集'}`
+                          : mediaMode === 'audio' && hasMedia
+                            ? '音声 / ASMR · 支持在线播放与离线保存'
+                            : comicChapters.length > 0
+                              ? `漫画 / 图集 · 共 ${comicChapters.length} 话`
+                              : `共 ${pages.length} 页可预览`}
+                    {metadataOnly ? ' · 资料库源（仅提供作品信息与剧照，不含正片播放）' : ''}
+                  </span>
+                  {savedItemTitle && (
+                    <span className="shrink-0 rounded bg-good-soft px-1.5 py-0.5 text-[10.5px] font-medium text-good">
+                      上次看到：{savedItemTitle}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
+
+            {isVideoOrAudio && mediaEpisodes.length > 0 && target && onPlayMedia && (
+              <div className="rounded-md border border-line bg-app-surface-2 p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-ink">
+                  <span>选集列表 ({mediaEpisodes.length})</span>
+                  <div className="flex items-center gap-2">
+                    {savedItemTitle && (
+                      <span className="text-[11px] font-normal text-good">
+                        上次：{savedItemTitle}
+                      </span>
+                    )}
+                    {mediaEpisodes.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={downloadingSeries}
+                        onClick={async () => {
+                          if (!target) return
+                          setDownloadingSeries(true)
+                          try {
+                            const res = await galleryApi.enqueueSeriesMediaTasks({
+                              source_id: target.sourceId,
+                              source_name: target.sourceName,
+                              item_id: target.itemId,
+                              title,
+                              media_kind: mediaMode === 'audio' ? 'audio' : 'video',
+                              episodes: mediaEpisodes.map((ep) => ({
+                                id: ep.id,
+                                title: ep.title,
+                                url: ep.url || '',
+                              })),
+                            })
+                            toast.success(`已将 ${res.count} 集加入离线缓存队列，可在「缓存任务」查看进度`)
+                          } catch (err) {
+                            toast.error(getApiErrorMessage(err))
+                          } finally {
+                            setDownloadingSeries(false)
+                          }
+                        }}
+                        className="h-6 bg-app-surface px-2 text-[11px]"
+                      >
+                        {downloadingSeries ? (
+                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        ) : (
+                          <Download className="mr-1 h-3 w-3" />
+                        )}
+                        整部离线
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid max-h-44 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                  {mediaEpisodes.map((ep, idx) => {
+                    const isLast = savedProg?.chapterIdx === idx
+                    return (
+                      <button
+                        key={`${ep.id}-${idx}`}
+                        type="button"
+                        disabled={resolvingMedia}
+                        onClick={() => void handlePlayClick(idx)}
+                        className={cn(
+                          'flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-[11.5px] disabled:opacity-50',
+                          isLast
+                            ? 'border-ink bg-ink font-medium text-app-surface'
+                            : 'border-line bg-app-surface text-ink hover:bg-app-surface-3',
+                        )}
+                        title={ep.title}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{ep.title}</span>
+                        {isLast && (
+                          <span className="shrink-0 rounded bg-app-surface/20 px-1 py-0.5 text-[10px]">
+                            上次
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
 
             {!isNovel && comicChapters.length > 0 && target && (
               <div className="rounded-md border border-line bg-app-surface-2 p-3">
@@ -681,18 +849,31 @@ export function PrivateDetailDialog({
                   漫画章节 ({comicChapters.length})
                 </div>
                 <div className="grid max-h-44 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                  {comicChapters.map((ch, idx) => (
-                    <button
-                      key={`${ch.id}-${idx}`}
-                      type="button"
-                      disabled={resolvingChapter}
-                      onClick={() => void handleReadComicChapter(ch, idx)}
-                      className="truncate rounded border border-line bg-app-surface px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-app-surface-3 disabled:opacity-50"
-                      title={ch.title}
-                    >
-                      {ch.title}
-                    </button>
-                  ))}
+                  {comicChapters.map((ch, idx) => {
+                    const isLast = savedProg?.chapterIdx === idx
+                    return (
+                      <button
+                        key={`${ch.id}-${idx}`}
+                        type="button"
+                        disabled={resolvingChapter}
+                        onClick={() => void handleReadComicChapter(ch, idx)}
+                        className={cn(
+                          'flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-[11.5px] disabled:opacity-50',
+                          isLast
+                            ? 'border-ink bg-ink font-medium text-app-surface'
+                            : 'border-line bg-app-surface text-ink hover:bg-app-surface-3',
+                        )}
+                        title={ch.title}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{ch.title}</span>
+                        {isLast && (
+                          <span className="shrink-0 rounded bg-app-surface/20 px-1 py-0.5 text-[10px]">
+                            上次
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             )}
@@ -703,26 +884,39 @@ export function PrivateDetailDialog({
                   章节目录 ({novelChapters.length})
                 </div>
                 <div className="grid max-h-44 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                  {novelChapters.map((ch, idx) => (
-                    <button
-                      key={`${ch.id}-${idx}`}
-                      type="button"
-                      onClick={() =>
-                        onReadNovel({
-                          sourceId: target.sourceId,
-                          itemId: target.itemId,
-                          title,
-                          chapters: novelChapters,
-                          singleChapterId,
-                          startIndex: idx,
-                        })
-                      }
-                      className="truncate rounded border border-line bg-app-surface px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-app-surface-3"
-                      title={ch.title}
-                    >
-                      {ch.title}
-                    </button>
-                  ))}
+                  {novelChapters.map((ch, idx) => {
+                    const isLast = savedProg?.chapterIdx === idx
+                    return (
+                      <button
+                        key={`${ch.id}-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          onReadNovel({
+                            sourceId: target.sourceId,
+                            itemId: target.itemId,
+                            title,
+                            chapters: novelChapters,
+                            singleChapterId,
+                            startIndex: idx,
+                          })
+                        }
+                        className={cn(
+                          'flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-[11.5px]',
+                          isLast
+                            ? 'border-ink bg-ink font-medium text-app-surface'
+                            : 'border-line bg-app-surface text-ink hover:bg-app-surface-3',
+                        )}
+                        title={ch.title}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{ch.title}</span>
+                        {isLast && (
+                          <span className="shrink-0 rounded bg-app-surface/20 px-1 py-0.5 text-[10px]">
+                            上次
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             )}
@@ -974,7 +1168,7 @@ export function PrivateDetailDialog({
             </Button>
           )}
           {!isNovel &&
-            (mediaStreams.length > 0 || episodes.length > 0 || (hasMedia && !metadataOnly)) &&
+            (mediaStreams.length > 0 || mediaEpisodes.length > 0 || (hasMedia && !metadataOnly)) &&
             onPlayMedia && (
               <Button
                 size="sm"
@@ -989,9 +1183,11 @@ export function PrivateDetailDialog({
                 )}
                 {resolvingMedia
                   ? '解析播放源...'
-                  : mediaMode === 'audio'
-                    ? '播放音声'
-                    : '播放视频'}
+                  : savedItemTitle && isVideoOrAudio && mediaEpisodes.length > 0
+                    ? `继续播放 · ${savedItemTitle}`
+                    : mediaMode === 'audio'
+                      ? '播放音声'
+                      : '播放视频'}
               </Button>
             )}
           {isNovel && target && onReadNovel ? (

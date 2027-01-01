@@ -47,6 +47,7 @@
     "batchAll": "全部批次",
     "sort": "排序",
     "sortTime": "最新采集",
+    "sortPublished": "最新发布",
     "sortLikes": "最多点赞",
     "sortSize": "最大体积",
     "clear": "清除筛选"

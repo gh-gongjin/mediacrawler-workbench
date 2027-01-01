@@ -36,7 +36,7 @@
     "platformConfig": "平台設定",
     "publishSettings": "發佈設定",
     "models": "模型設定",
-    "settings": "擷取設定",
+    "settings": "通用設定",
     "queuePaused": "已暫停",
     "queueFull": "已滿",
     "queuedCount": "{{count}} 佇列中",

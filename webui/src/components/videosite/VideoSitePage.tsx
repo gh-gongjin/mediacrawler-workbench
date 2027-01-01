@@ -26,6 +26,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
+import { PageTabs } from '@/components/ui/page-tabs'
 import { Pagination } from '@/components/ui/pagination'
 import {
   Select,
@@ -634,36 +635,22 @@ export function VideoSitePage() {
           </h1>
         </header>
 
-        <nav
-          aria-label={t('page.title')}
-          className="mb-4 flex w-fit max-w-full flex-wrap rounded-lg border border-line bg-app-surface-2 p-0.5"
-          role="tablist"
-        >
-          {PLATFORMS.map((value) => {
-            const active = platform === value
-            return (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setPlatform(value)}
-                className={cn(
-                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-3 py-1.5 text-[12.5px] transition-colors',
-                  active
-                    ? 'bg-app-surface-3 font-medium text-ink'
-                    : 'text-ink-muted hover:text-ink',
-                )}
-              >
-                <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: platformColor(value) }}
-                />
-                {t(`platform.${value}`)}
-              </button>
-            )
-          })}
-        </nav>
+        <PageTabs
+          className="mb-4"
+          ariaLabel={t('page.title')}
+          value={platform}
+          onChange={setPlatform}
+          items={PLATFORMS.map((value) => ({
+            id: value,
+            prefix: (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: platformColor(value) }}
+              />
+            ),
+            label: t(`platform.${value}`),
+          }))}
+        />
 
         <section className="panel mb-4">
           <form

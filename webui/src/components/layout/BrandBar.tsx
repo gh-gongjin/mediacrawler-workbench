@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Menu, Search } from 'lucide-react'
+import { Menu, Search, Sparkles } from 'lucide-react'
 import { isActiveJob, useLinkDownloads } from '@/hooks/useDownloads'
 import { selectAnyCrawlRunning, useCrawlerStore } from '@/store/crawlerStore'
 import type { AppNotification } from '@/types/notification'
@@ -27,10 +27,12 @@ function StatusPill({ dot, text, label }: { dot: string; text: string; label: st
 export function BrandBar({
   onNotificationAction,
   onOpenSearch,
+  onOpenAiCommander,
   onToggleMobileMenu,
 }: {
   onNotificationAction: (notification: AppNotification) => void
   onOpenSearch?: () => void
+  onOpenAiCommander?: () => void
   onToggleMobileMenu?: () => void
 }) {
   const { t } = useTranslation()
@@ -91,6 +93,18 @@ export function BrandBar({
             <Search className="h-3 w-3" />
             <span>全局搜索</span>
             <kbd className="rounded bg-app-surface-3 px-1 text-[10px]">Ctrl+K</kbd>
+          </button>
+        )}
+        {onOpenAiCommander && (
+          <button
+            type="button"
+            onClick={onOpenAiCommander}
+            className="inline-flex items-center gap-1.5 rounded-md bg-ink px-2.5 py-1 text-[11.5px] font-medium text-app-surface transition-opacity hover:opacity-90"
+            title="打开 AI 指挥官（Ctrl+J）"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>AI 指挥官</span>
+            <kbd className="hidden rounded bg-app-surface/20 px-1 text-[10px] sm:inline">Ctrl+J</kbd>
           </button>
         )}
         <div className="hidden items-center gap-3.5 lg:flex">

@@ -20,8 +20,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-import jieba
-
 from config import CUSTOM_WORDS, STOP_WORDS_FILE
 from paths import DATA_DIR, REPO_ROOT
 
@@ -42,10 +40,19 @@ _EMOJI_TAG = re.compile(r"\[[^\[\]]{1,10}\]")
 _URL = re.compile(r"https?://\S+")
 _NON_WORD = re.compile(r"^[\W_]+$", re.UNICODE)
 
-for _word in CUSTOM_WORDS:
-    jieba.add_word(_word)
-
+_jieba_ready = False
 _stop_words: Optional[frozenset] = None
+
+
+def _ensure_jieba():
+    global _jieba_ready
+    import jieba
+
+    if not _jieba_ready:
+        for _word in CUSTOM_WORDS:
+            jieba.add_word(_word)
+        _jieba_ready = True
+    return jieba
 
 
 def _load_stop_words() -> frozenset:
@@ -60,6 +67,7 @@ def _load_stop_words() -> frozenset:
 
 
 def tokenize(text: str):
+    jieba = _ensure_jieba()
     cleaned = _URL.sub(" ", text)
     cleaned = _EMOJI_TAG.sub(" ", cleaned)
     stop = _load_stop_words()

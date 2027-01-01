@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -138,6 +139,65 @@ DEFAULTS: Dict[str, str] = {
 }
 
 _LOCK = threading.RLock()
+_MODEL_ID_RE = re.compile(r"[^0-9A-Za-z._-]+")
+
+
+def _saved_model_id(provider: str, model: str) -> str:
+    safe_p = _MODEL_ID_RE.sub("_", str(provider or "custom").strip().lower()).strip("._") or "custom"
+    safe_m = _MODEL_ID_RE.sub("_", str(model or "model").strip().lower()).strip("._") or "model"
+    return f"{safe_p}__{safe_m}"[:100]
+
+
+def _default_label(provider: str, model: str) -> str:
+    p_label = PROVIDERS.get(provider, {}).get("label") or provider
+    return f"{p_label} · {model}" if model else p_label
+
+
+def _normalize_saved_models(raw_list: Any, active: Dict[str, Any]) -> list[Dict[str, Any]]:
+    result: list[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    if isinstance(raw_list, list):
+        for entry in raw_list:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                clean = _sanitize(entry)
+            except ModelSettingsError:
+                continue
+            mid = str(entry.get("id") or _saved_model_id(clean["provider"], clean["model"])).strip()
+            if not mid or mid in seen_ids:
+                continue
+            seen_ids.add(mid)
+            label = str(entry.get("label") or _default_label(clean["provider"], clean["model"])).strip()[:120]
+            result.append(
+                {
+                    "id": mid,
+                    "label": label,
+                    **clean,
+                    "has_api_key": bool(clean["api_key"]),
+                    "is_active": (
+                        clean["provider"] == active["provider"]
+                        and clean["base_url"] == active["base_url"]
+                        and clean["model"] == active["model"]
+                    ),
+                }
+            )
+    # 兼容旧配置：若用户尚未维护多模型池但当前全局配置已可用，自动投影 1 条展示
+    if not result and active.get("configured"):
+        mid = _saved_model_id(active["provider"], active["model"])
+        result.append(
+            {
+                "id": mid,
+                "label": _default_label(active["provider"], active["model"]),
+                "provider": active["provider"],
+                "base_url": active["base_url"],
+                "model": active["model"],
+                "api_key": active["api_key"],
+                "has_api_key": bool(active["api_key"]),
+                "is_active": True,
+            }
+        )
+    return result
 
 
 class ModelSettingsError(Exception):
@@ -210,14 +270,106 @@ def get_settings() -> Dict[str, Any]:
     data["providers"] = [
         {"id": key, **value} for key, value in PROVIDERS.items()
     ]
+    data["saved_models"] = _normalize_saved_models(stored.get("saved_models"), data)
     return data
+
+
+def _raw_saved_list(stored: Dict[str, Any]) -> list[Dict[str, Any]]:
+    raw = stored.get("saved_models")
+    if not isinstance(raw, list):
+        return []
+    return [dict(item) for item in raw if isinstance(item, dict)]
 
 
 def save_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     clean = _sanitize(payload)
     with _LOCK:
-        _write(clean)
+        stored = _read()
+        saved_list = _raw_saved_list(stored)
+        mid = _saved_model_id(clean["provider"], clean["model"])
+        updated_entry = {
+            "id": mid,
+            "label": _default_label(clean["provider"], clean["model"]),
+            **clean,
+        }
+        replaced = False
+        for idx, item in enumerate(saved_list):
+            if item.get("id") == mid:
+                updated_entry["label"] = str(item.get("label") or updated_entry["label"]).strip()
+                saved_list[idx] = updated_entry
+                replaced = True
+                break
+        if not replaced:
+            saved_list.append(updated_entry)
+        to_write: Dict[str, Any] = {**clean, "saved_models": saved_list}
+        _write(to_write)
     return get_settings()
+
+
+def upsert_saved_model(payload: Dict[str, Any]) -> Dict[str, Any]:
+    clean = _sanitize(payload)
+    mid = str(payload.get("id") or _saved_model_id(clean["provider"], clean["model"])).strip()[:100]
+    label = str(payload.get("label") or _default_label(clean["provider"], clean["model"])).strip()[:120]
+    activate = bool(payload.get("activate", False))
+    with _LOCK:
+        stored = _read()
+        saved_list = _raw_saved_list(stored)
+        entry = {"id": mid, "label": label, **clean}
+        replaced = False
+        for idx, item in enumerate(saved_list):
+            if item.get("id") == mid:
+                saved_list[idx] = entry
+                replaced = True
+                break
+        if not replaced:
+            saved_list.append(entry)
+        if activate:
+            to_write: Dict[str, Any] = {**clean, "saved_models": saved_list}
+        else:
+            active_base = {key: stored.get(key, DEFAULTS[key]) for key in DEFAULTS}
+            to_write = {**active_base, "saved_models": saved_list}
+        _write(to_write)
+    return get_settings()
+
+
+def delete_saved_model(model_id: str) -> Dict[str, Any]:
+    with _LOCK:
+        stored = _read()
+        saved_list = [item for item in _raw_saved_list(stored) if item.get("id") != model_id]
+        active_base = {key: stored.get(key, DEFAULTS[key]) for key in DEFAULTS}
+        _write({**active_base, "saved_models": saved_list})
+    return get_settings()
+
+
+def activate_saved_model(model_id: str) -> Dict[str, Any]:
+    with _LOCK:
+        stored = _read()
+        saved_list = _raw_saved_list(stored)
+        target = next((item for item in saved_list if item.get("id") == model_id), None)
+        if target is None:
+            raise ModelSettingsError("指定的模型配置不存在", status_code=404)
+        clean = _sanitize(target)
+        _write({**clean, "saved_models": saved_list})
+    return get_settings()
+
+
+def resolve_model_by_id(model_id: str = "") -> Dict[str, str]:
+    """按多模型池 ID 解析配置；为空或为 default 时返回当前全局默认模型。"""
+    mid = str(model_id or "").strip()
+    if not mid or mid == "default":
+        return resolve_settings()
+    settings = get_settings()
+    target = next((m for m in settings.get("saved_models") or [] if m.get("id") == mid), None)
+    if target is None:
+        return resolve_settings()
+    return resolve_settings(
+        {
+            "provider": target["provider"],
+            "base_url": target["base_url"],
+            "model": target["model"],
+            "api_key": target["api_key"],
+        }
+    )
 
 
 def resolve_settings(override: Optional[Dict[str, Any]] = None) -> Dict[str, str]:

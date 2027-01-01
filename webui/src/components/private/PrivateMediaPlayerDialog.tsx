@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Hls from 'hls.js'
-import { Download, Headphones, Loader2, Repeat, Subtitles, Video } from 'lucide-react'
+import { Download, Headphones, ListVideo, Loader2, Repeat, Subtitles, Video } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -50,12 +50,23 @@ interface PrivateMediaPlayerDialogProps {
   episodes?: MediaEpisodeOption[]
   sourceId?: string
   itemId?: string
+  initialEpisodeIdx?: number
   incognito?: boolean
   localMediaPath?: string
   onOfflineSaved?: () => void
 }
 
 const SPEED_OPTIONS = ['0.5', '0.75', '1', '1.25', '1.5', '2']
+const AUTO_PLAY_NEXT_KEY = 'mwb_private_autoplay_next'
+
+function loadAutoPlayNext(): boolean {
+  try {
+    const v = window.localStorage.getItem(AUTO_PLAY_NEXT_KEY)
+    return v === null ? true : v === '1'
+  } catch {
+    return true
+  }
+}
 
 export function PrivateMediaPlayerDialog({
   open,
@@ -67,6 +78,7 @@ export function PrivateMediaPlayerDialog({
   episodes = [],
   sourceId,
   itemId,
+  initialEpisodeIdx,
   incognito = false,
   localMediaPath,
   onOfflineSaved,
@@ -78,22 +90,108 @@ export function PrivateMediaPlayerDialog({
   const [activeEpisodeIdx, setActiveEpisodeIdx] = useState(0)
   const [resolvingEp, setResolvingEp] = useState(false)
   const [downloadingMedia, setDownloadingMedia] = useState(false)
+  const [downloadingSeries, setDownloadingSeries] = useState(false)
   const [generatingSub, setGeneratingSub] = useState(false)
   const [playbackError, setPlaybackError] = useState<string | null>(null)
   const [speed, setSpeed] = useState('1')
   const speedRef = useRef(speed)
   speedRef.current = speed
   const [loop, setLoop] = useState(mode === 'audio')
+  const [autoPlayNext, setAutoPlayNext] = useState<boolean>(loadAutoPlayNext)
+  const autoPlayNextRef = useRef(autoPlayNext)
+  autoPlayNextRef.current = autoPlayNext
+  const [seekHud, setSeekHud] = useState<string | null>(null)
+  const seekHudTimerRef = useRef<number | null>(null)
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null)
+  const prefetchedStreamsRef = useRef<Map<string, MediaStreamOption[]>>(new Map())
+  const prefetchingKeysRef = useRef<Set<string>>(new Set())
+  const pendingResumeRef = useRef<{ epIdx: number; ratio: number } | null>(null)
+  const lastSaveTsRef = useRef(0)
 
   const mediaEl = mode === 'video' ? videoEl : audioEl
+
+  const savePlaybackProgress = (epIdx: number, ratioOverride?: number) => {
+    if (incognito || !sourceId || !itemId) return
+    let ratio = ratioOverride
+    if (ratio === undefined && mediaEl && Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
+      ratio = Math.min(1, Math.max(0, mediaEl.currentTime / mediaEl.duration))
+    }
+    void galleryApi
+      .saveProgress(`${sourceId}:${itemId}`, {
+        page: epIdx,
+        chapter_index: epIdx,
+        total_pages: episodes.length || 1,
+        mode: 'single',
+        ...(typeof ratio === 'number' && Number.isFinite(ratio) ? { scroll_ratio: ratio } : {}),
+      })
+      .catch(() => {})
+  }
 
   useEffect(() => {
     setActiveStreams(streams)
     setSelectedStreamUrl(streams[0]?.url || '')
-    setActiveEpisodeIdx(0)
     setLoop(mode === 'audio')
     setPlaybackError(null)
-  }, [streams, mode, open])
+    pendingResumeRef.current = null
+    prefetchedStreamsRef.current.clear()
+    prefetchingKeysRef.current.clear()
+    if (!open) return
+
+    const explicitIdx =
+      typeof initialEpisodeIdx === 'number' &&
+      initialEpisodeIdx >= 0 &&
+      initialEpisodeIdx < episodes.length
+        ? initialEpisodeIdx
+        : -1
+
+    if (explicitIdx >= 0) {
+      setActiveEpisodeIdx(explicitIdx)
+      if (!incognito && sourceId && itemId) {
+        void galleryApi
+          .getProgress(`${sourceId}:${itemId}`)
+          .then((prog) => {
+            const savedIdx = typeof prog.chapter_index === 'number' ? prog.chapter_index : prog.page ?? 0
+            if (
+              savedIdx === explicitIdx &&
+              typeof prog.scroll_ratio === 'number' &&
+              prog.scroll_ratio > 0.01 &&
+              prog.scroll_ratio < 0.98
+            ) {
+              pendingResumeRef.current = { epIdx: explicitIdx, ratio: prog.scroll_ratio }
+            }
+          })
+          .catch(() => {})
+        savePlaybackProgress(explicitIdx)
+      }
+      if (explicitIdx !== 0 || streams.length === 0) {
+        void handleSelectEpisode(explicitIdx, episodes[explicitIdx], false)
+      }
+      return
+    }
+
+    setActiveEpisodeIdx(0)
+    if (!incognito && sourceId && itemId) {
+      void galleryApi
+        .getProgress(`${sourceId}:${itemId}`)
+        .then((prog) => {
+          const savedIdx = typeof prog.chapter_index === 'number' ? prog.chapter_index : prog.page ?? 0
+          const savedRatio = typeof prog.scroll_ratio === 'number' ? prog.scroll_ratio : 0
+          if (episodes.length > 0 && savedIdx >= 0 && savedIdx < episodes.length) {
+            if (savedRatio > 0.01 && savedRatio < 0.98) {
+              pendingResumeRef.current = { epIdx: savedIdx, ratio: savedRatio }
+            }
+            if (savedIdx !== 0) {
+              void handleSelectEpisode(savedIdx, episodes[savedIdx], false)
+            }
+          } else if (savedRatio > 0.01 && savedRatio < 0.98) {
+            pendingResumeRef.current = { epIdx: 0, ratio: savedRatio }
+          }
+        })
+        .catch(() => {})
+      savePlaybackProgress(0)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streams, mode, open, initialEpisodeIdx, sourceId, itemId])
 
   // Attach HLS or native source once the Radix Dialog portal mounts the <video>/<audio> element
   useEffect(() => {
@@ -106,9 +204,24 @@ export function PrivateMediaPlayerDialog({
     const isHls =
       activeStreamObj?.kind === 'hls' || lowerUrl.includes('.m3u8') || lowerUrl.includes('/hls/')
     if (mode === 'video' && isHls && Hls.isSupported()) {
+      let networkRecoveries = 0
+      let mediaRecoveries = 0
       hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        startFragPrefetch: true,
+        maxBufferLength: 60,
+        maxMaxBufferLength: 120,
+        backBufferLength: 30,
+        fragLoadingTimeOut: 45000,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 1000,
+        manifestLoadingTimeOut: 25000,
+        levelLoadingTimeOut: 25000,
+      })
+      hls.on(Hls.Events.FRAG_LOADED, () => {
+        networkRecoveries = 0
+        mediaRecoveries = 0
       })
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         mediaEl.playbackRate = Number(speedRef.current) || 1
@@ -116,6 +229,16 @@ export function PrivateMediaPlayerDialog({
       })
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 3) {
+            networkRecoveries += 1
+            hls?.startLoad()
+            return
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+            mediaRecoveries += 1
+            hls?.recoverMediaError()
+            return
+          }
           const detail = data.details || data.type || 'HLS 播放失败'
           setPlaybackError(`视频流加载失败：${detail}`)
           hls?.destroy()
@@ -150,16 +273,101 @@ export function PrivateMediaPlayerDialog({
     }
   }, [speed, mediaEl])
 
-  const handleSelectEpisode = async (idx: number, ep: MediaEpisodeOption) => {
-    setActiveEpisodeIdx(idx)
-    if (!incognito && sourceId && itemId) {
-      void galleryApi
-        .saveProgress(`${sourceId}:${itemId}`, {
-          page: idx,
-          total_pages: episodes.length,
-          mode: 'single',
+  useEffect(() => {
+    if (!open || !mediaEl) return
+    const formatMmSs = (sec: number) => {
+      const m = Math.floor(sec / 60)
+      const s = Math.floor(sec % 60)
+      return `${m}:${String(s).padStart(2, '0')}`
+    }
+    const onLoadedMetadata = () => {
+      const pend = pendingResumeRef.current
+      if (!pend || pend.epIdx !== activeEpisodeIdx) return
+      const dur = mediaEl.duration
+      if (Number.isFinite(dur) && dur > 15 && pend.ratio > 0.01 && pend.ratio < 0.98) {
+        const targetSec = Math.floor(dur * pend.ratio)
+        mediaEl.currentTime = targetSec
+        toast.info(`已恢复上次播放位置 (${formatMmSs(targetSec)})`)
+      }
+      pendingResumeRef.current = null
+    }
+    const prefetchEpisode = (idx: number) => {
+      const ep = episodes[idx]
+      if (!ep || ep.url || !sourceId) return
+      const key = `${sourceId}:${itemId || ''}:${ep.id}`
+      if (prefetchedStreamsRef.current.has(key) || prefetchingKeysRef.current.has(key)) return
+      prefetchingKeysRef.current.add(key)
+      void sourcePluginsApi
+        .invoke(sourceId, 'media', {
+          id: itemId || ep.id,
+          episodeId: ep.id,
+          chapterId: ep.id,
+        })
+        .then((res) => {
+          const r = res as { url?: string; streams?: MediaStreamOption[] } | null
+          const nextStreams =
+            Array.isArray(r?.streams) && r.streams.length
+              ? r.streams
+              : r?.url
+                ? [{ label: ep.title, url: r.url }]
+                : []
+          if (nextStreams.length) {
+            prefetchedStreamsRef.current.set(key, nextStreams)
+          }
         })
         .catch(() => {})
+        .finally(() => {
+          prefetchingKeysRef.current.delete(key)
+        })
+    }
+    const onTimeUpdate = () => {
+      if (!Number.isFinite(mediaEl.duration) || mediaEl.duration <= 0) return
+      const ratio = mediaEl.currentTime / mediaEl.duration
+      if (
+        episodes.length > 1 &&
+        activeEpisodeIdx + 1 < episodes.length &&
+        (ratio >= 0.75 || mediaEl.duration - mediaEl.currentTime <= 20)
+      ) {
+        prefetchEpisode(activeEpisodeIdx + 1)
+      }
+      const now = Date.now()
+      if (now - lastSaveTsRef.current < 5000) return
+      lastSaveTsRef.current = now
+      savePlaybackProgress(activeEpisodeIdx, ratio)
+    }
+    const onPause = () => {
+      if (!Number.isFinite(mediaEl.duration) || mediaEl.duration <= 0) return
+      savePlaybackProgress(activeEpisodeIdx, mediaEl.currentTime / mediaEl.duration)
+    }
+    const onEnded = () => {
+      if (loop || !autoPlayNextRef.current) return
+      const nextIdx = activeEpisodeIdx + 1
+      if (episodes.length > 1 && nextIdx < episodes.length) {
+        const nextEp = episodes[nextIdx]
+        toast.info(`即将自动连播：${nextEp.title}`)
+        void handleSelectEpisode(nextIdx, nextEp, true)
+      }
+    }
+    mediaEl.addEventListener('loadedmetadata', onLoadedMetadata)
+    mediaEl.addEventListener('timeupdate', onTimeUpdate)
+    mediaEl.addEventListener('pause', onPause)
+    mediaEl.addEventListener('ended', onEnded)
+    return () => {
+      mediaEl.removeEventListener('loadedmetadata', onLoadedMetadata)
+      mediaEl.removeEventListener('timeupdate', onTimeUpdate)
+      mediaEl.removeEventListener('pause', onPause)
+      mediaEl.removeEventListener('ended', onEnded)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mediaEl, activeEpisodeIdx, sourceId, itemId, incognito, episodes.length, loop])
+
+  const handleSelectEpisode = async (idx: number, ep: MediaEpisodeOption, resetRatio = true) => {
+    setActiveEpisodeIdx(idx)
+    if (resetRatio) {
+      pendingResumeRef.current = null
+      savePlaybackProgress(idx, 0)
+    } else {
+      savePlaybackProgress(idx)
     }
     if (ep.url) {
       setActiveStreams([{ label: ep.title, url: ep.url }])
@@ -167,6 +375,13 @@ export function PrivateMediaPlayerDialog({
       return
     }
     if (!sourceId) return
+    const cacheKey = `${sourceId}:${itemId || ''}:${ep.id}`
+    const cached = prefetchedStreamsRef.current.get(cacheKey)
+    if (cached && cached.length) {
+      setActiveStreams(cached)
+      setSelectedStreamUrl(cached[0].url)
+      return
+    }
     setResolvingEp(true)
     try {
       const res = (await sourcePluginsApi.invoke(sourceId, 'media', {
@@ -183,6 +398,7 @@ export function PrivateMediaPlayerDialog({
         toast.info('该分集未返回可播放流地址')
         return
       }
+      prefetchedStreamsRef.current.set(cacheKey, nextStreams)
       setActiveStreams(nextStreams)
       setSelectedStreamUrl(nextStreams[0].url)
     } catch (err) {
@@ -193,7 +409,15 @@ export function PrivateMediaPlayerDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          savePlaybackProgress(activeEpisodeIdx)
+        }
+        onOpenChange(nextOpen)
+      }}
+    >
       <DialogContent className="max-w-3xl border-line bg-app-surface text-ink">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[15px]">
@@ -211,7 +435,37 @@ export function PrivateMediaPlayerDialog({
 
         <div className="space-y-3">
           {mode === 'video' ? (
-            <div className="overflow-hidden rounded-md border border-line bg-black">
+            <div
+              className="relative overflow-hidden rounded-md border border-line bg-black"
+              onTouchEnd={(e) => {
+                if (!videoEl || !e.changedTouches.length) return
+                const rect = e.currentTarget.getBoundingClientRect()
+                const x = e.changedTouches[0].clientX - rect.left
+                const ratioX = rect.width > 0 ? x / rect.width : 0.5
+                const side: 'left' | 'right' | null =
+                  ratioX < 0.35 ? 'left' : ratioX > 0.65 ? 'right' : null
+                if (!side) return
+                const now = Date.now()
+                const last = lastTapRef.current
+                if (last && last.side === side && now - last.time < 300) {
+                  lastTapRef.current = null
+                  const delta = side === 'left' ? -10 : 10
+                  const next = Math.max(
+                    0,
+                    Math.min(
+                      Number.isFinite(videoEl.duration) ? videoEl.duration : videoEl.currentTime + delta,
+                      videoEl.currentTime + delta,
+                    ),
+                  )
+                  videoEl.currentTime = next
+                  setSeekHud(delta < 0 ? '« -10s' : '+10s »')
+                  if (seekHudTimerRef.current !== null) window.clearTimeout(seekHudTimerRef.current)
+                  seekHudTimerRef.current = window.setTimeout(() => setSeekHud(null), 700)
+                } else {
+                  lastTapRef.current = { time: now, side }
+                }
+              }}
+            >
               {selectedStreamUrl ? (
                 <video
                   ref={setVideoEl}
@@ -224,6 +478,13 @@ export function PrivateMediaPlayerDialog({
               ) : (
                 <div className="flex h-56 items-center justify-center text-[12px] text-white/60">
                   {episodes.length ? '请在下方选择分集开始播放' : '暂无可用视频流地址'}
+                </div>
+              )}
+              {seekHud && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="rounded-full bg-black/70 px-4 py-1.5 text-[14px] font-semibold text-white">
+                    {seekHud}
+                  </div>
                 </div>
               )}
               {playbackError && (
@@ -311,7 +572,71 @@ export function PrivateMediaPlayerDialog({
               </Button>
             )}
 
-            <div className="ml-auto flex items-center gap-2">
+            {episodes.length > 1 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setAutoPlayNext((v) => {
+                    const next = !v
+                    try {
+                      window.localStorage.setItem(AUTO_PLAY_NEXT_KEY, next ? '1' : '0')
+                    } catch {
+                      // ignore
+                    }
+                    return next
+                  })
+                }}
+                className={cn(
+                  'h-8 bg-app-surface',
+                  autoPlayNext && 'border-ink/40 bg-ink text-app-surface hover:bg-ink/90',
+                )}
+              >
+                <ListVideo className="mr-1.5 h-3.5 w-3.5" />
+                {autoPlayNext ? '连播：开' : '连播：关'}
+              </Button>
+            )}
+
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {episodes.length > 1 && sourceId && itemId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={downloadingSeries}
+                  onClick={async () => {
+                    setDownloadingSeries(true)
+                    try {
+                      const res = await galleryApi.enqueueSeriesMediaTasks({
+                        source_id: sourceId,
+                        item_id: itemId,
+                        title,
+                        media_kind: mode,
+                        episodes: episodes.map((ep) => ({
+                          id: ep.id,
+                          title: ep.title,
+                          url: ep.url || '',
+                        })),
+                      })
+                      toast.success(`已将 ${res.count} 集加入离线缓存队列，可在「缓存任务」查看进度`)
+                      onOfflineSaved?.()
+                    } catch (err) {
+                      toast.error(getApiErrorMessage(err))
+                    } finally {
+                      setDownloadingSeries(false)
+                    }
+                  }}
+                  className="h-8 bg-app-surface"
+                >
+                  {downloadingSeries ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  整部离线 ({episodes.length}集)
+                </Button>
+              )}
               {selectedStreamUrl && /^https?:\/\//i.test(selectedStreamUrl) && (
                 <Button
                   type="button"

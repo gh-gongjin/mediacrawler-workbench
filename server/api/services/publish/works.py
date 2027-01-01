@@ -472,6 +472,71 @@ def _highlight_work(ref: str) -> Optional[Path]:
     return None
 
 
+BRIEFING_WORK_PREFIX = "bv_"
+
+
+def _briefing_work_pairs() -> List[Tuple[Dict[str, Any], Path, os.stat_result]]:
+    """AI 简报生成的竖屏短视频（data/briefing_videos/），并入发布中心待发布列表。"""
+    vdir = Path(paths.DATA_DIR) / "briefing_videos"
+    if not vdir.is_dir():
+        return []
+    rows: List[Tuple[Dict[str, Any], Path, os.stat_result]] = []
+    for meta_file in sorted(vdir.glob("*.json"), reverse=True):
+        bid = meta_file.stem
+        mp4 = vdir / f"{bid}.mp4"
+        try:
+            file_stat = mp4.stat()
+        except OSError:
+            continue
+        if not S_ISREG(file_stat.st_mode):
+            continue
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        work_id = f"{BRIEFING_WORK_PREFIX}{bid}"
+        cover_url = f"/api/briefing/briefings/{bid}/video/cover"
+        rows.append(
+            (
+                {
+                    "id": work_id,
+                    "title": str(meta.get("douyin_title") or bid),
+                    "author": "AI 简报",
+                    "source": "briefing",
+                    "platform_label": "AI 简报",
+                    "path": str(mp4),
+                    "size": int(meta.get("bytes") or 0) or int(file_stat.st_size),
+                    "duration": float(meta.get("duration") or 0),
+                    "width": int(meta.get("width") or 1080),
+                    "height": int(meta.get("height") or 1920),
+                    "fps": 30.0,
+                    "vcodec": "h264",
+                    "has_audio": True,
+                    "has_subtitle": True,
+                    "subtitle_langs": ["zh"],
+                    "cover": cover_url,
+                    "thumb_url": cover_url,
+                    "ready": True,
+                    "ratio": "tall",
+                    "duration_bucket": "s" if float(meta.get("duration") or 0) < 60 else "m",
+                    "probed": True,
+                    "published": False,
+                    "published_count": 0,
+                },
+                mp4,
+                file_stat,
+            )
+        )
+    return rows
+
+
+def _briefing_work(ref: str) -> Optional[Path]:
+    for item, path, _stat in _briefing_work_pairs():
+        if item["id"] == str(ref):
+            return path
+    return None
+
+
 # 字幕烧录成片：ID 是 ``bo_`` + data 相对路径的 base64url。
 # 成片在 burn/ 子目录、不进素材库索引，发布列表单独并进来，用户才能直接选去发布。
 BURN_WORK_PREFIX = "bo_"
@@ -643,6 +708,7 @@ def _build_catalog(
             continue
         prepared.append((material, path, file_stat))
     highlight_pairs = _highlight_work_pairs()
+    briefing_pairs = _briefing_work_pairs()
     material_titles = {
         str(material.get("local_path") or ""): str(material.get("title") or "")
         for material, _path, _stat in prepared
@@ -681,6 +747,8 @@ def _build_catalog(
             stamp = 0.0
         ranked.append((stamp, item, path))
     for item, path, file_stat in highlight_pairs:
+        ranked.append((float(file_stat.st_mtime), item, path))
+    for item, path, file_stat in briefing_pairs:
         ranked.append((float(file_stat.st_mtime), item, path))
     for material, path, file_stat in prepared:
         pair = _work_stub(material, path, file_stat)
@@ -734,6 +802,7 @@ def _catalog() -> Tuple[List[Dict[str, Any]], Dict[str, Path], Dict[str, int]]:
         published,
         library_router.collect_materials,
         _highlight_work_pairs,
+        _briefing_work_pairs,
         _burn_work_pairs,
         _probe,
     )
@@ -893,6 +962,11 @@ def work_file(ref: str) -> Path:
         return indexed
     if text.startswith(HIGHLIGHT_WORK_PREFIX):
         path = _highlight_work(text)
+        if path is None:
+            raise PublishError("作品文件已被移动或删除", status_code=404)
+        return path
+    if text.startswith(BRIEFING_WORK_PREFIX):
+        path = _briefing_work(text)
         if path is None:
             raise PublishError("作品文件已被移动或删除", status_code=404)
         return path

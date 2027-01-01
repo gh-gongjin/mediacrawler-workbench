@@ -47,6 +47,7 @@
     "batchAll": "All batches",
     "sort": "Sort",
     "sortTime": "Newest first",
+    "sortPublished": "Published newest",
     "sortLikes": "Most likes",
     "sortSize": "Largest file",
     "clear": "Clear filters"

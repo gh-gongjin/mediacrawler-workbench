@@ -13,6 +13,7 @@ import {
   Filter,
   GripVertical,
   Heart,
+  Link2,
   ListVideo,
   Loader2,
   MessageSquare,
@@ -30,6 +31,7 @@ import {
   X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Dialog,
   DialogContent,
@@ -48,6 +50,7 @@ import {
 } from '@/components/ui/select'
 import { DeleteNoteDialog } from '@/components/data/DeleteNoteDialog'
 import { DeleteCollectedDownloadDialog } from './DeleteCollectedDownloadDialog'
+import { RebindCreatorDialog } from './RebindCreatorDialog'
 import { SummaryEntry } from '@/components/summary/SummaryAction'
 import { WatermarkDrawer } from '@/components/download/WatermarkDrawer'
 import { NoteDetailDialog } from '@/components/data/RecordDetailDialog'
@@ -625,79 +628,30 @@ export function FavoritesPage({
           </div>
         </header>
 
-        {/* 顶部醒目双页签切换栏：默认选中「收藏的内容」，与「收藏的创作者」高对比并列展示 */}
-        <div
-          role="tablist"
-          aria-label={t('section.label')}
-          className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2"
-        >
-          {(['contents', 'creators'] as FavoriteSection[]).map((option) => {
-            const active = section === option
-            const isContents = option === 'contents'
-            const count = isContents
-              ? (contentFavoritesQuery.data?.length ?? 0)
-              : (favoritesQuery.data?.length ?? 0)
-            const Icon = isContents ? Star : Users
-            return (
-              <button
-                key={option}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setSection(option)
-                  writeLocal(SECTION_STORAGE_KEY, option)
-                }}
-                className={cn(
-                  'group flex items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left transition-all',
-                  active
-                    ? 'border-sky-500 bg-sky-500/12 text-ink shadow-card'
-                    : 'border-line bg-app-surface text-ink-secondary hover:border-line-strong hover:bg-app-surface-2 hover:text-ink',
-                )}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    className={cn(
-                      'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors',
-                      active
-                        ? 'border-sky-500/40 bg-sky-500 text-white'
-                        : 'border-line bg-app-surface-2 text-ink-muted group-hover:text-ink',
-                    )}
-                  >
-                    <Icon className={cn('h-4 w-4', isContents && active && 'fill-current')} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[14px] font-bold tracking-tight text-ink">
-                        {isContents ? '⭐ 收藏的内容' : '👤 收藏的创作者'}
-                      </span>
-                      {active && (
-                        <span className="rounded-md bg-sky-500/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-400">
-                          当前查看
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-[11.5px] text-ink-muted">
-                      {isContents
-                        ? '已收藏的视频、图文笔记与下载素材'
-                        : '已关注的创作者主页、作品列表与自动追更'}
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={cn(
-                    'num shrink-0 rounded-full px-2.5 py-1 text-[12.5px] font-bold',
-                    active
-                      ? 'bg-sky-500 text-white'
-                      : 'bg-app-surface-3 text-ink-secondary',
-                  )}
-                >
-                  {count}
-                </span>
-              </button>
-            )
-          })}
-        </div>
+        {/* 顶部统一双页签切换栏：默认选中「收藏的内容」，与「收藏的创作者」并列展示 */}
+        <PageTabs
+          className="mb-5"
+          ariaLabel={t('section.label')}
+          value={section}
+          onChange={(option) => {
+            setSection(option)
+            writeLocal(SECTION_STORAGE_KEY, option)
+          }}
+          items={[
+            {
+              id: 'contents',
+              label: '收藏的内容',
+              icon: Star,
+              count: contentFavoritesQuery.data?.length ?? 0,
+            },
+            {
+              id: 'creators',
+              label: '收藏的创作者',
+              icon: Users,
+              count: favoritesQuery.data?.length ?? 0,
+            },
+          ]}
+        />
 
         {trackingCurrent && (
           <div
@@ -963,6 +917,16 @@ export function FavoritesPage({
                                 {unread > 99 ? '99+' : unread}
                               </span>
                             )}
+                            {favorite.account_status === 'deactivated' && (
+                              <span className="inline-flex shrink-0 items-center rounded bg-bad-soft px-1 text-[9.5px] font-medium leading-[1.4] text-bad">
+                                已注销
+                              </span>
+                            )}
+                            {favorite.account_status === 'private' && (
+                              <span className="inline-flex shrink-0 items-center rounded bg-warn-soft px-1 text-[9.5px] font-medium leading-[1.4] text-warn">
+                                私密
+                              </span>
+                            )}
                           </span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10.5px] text-ink-faint">
                             <span className="shrink-0">{tc(`platform.${favorite.platform}`)}</span>
@@ -1047,6 +1011,13 @@ export function FavoritesPage({
                 trackingBusy={toggleTracked.isPending}
                 onToggleTrack={() => handleToggleTrack(selected)}
                 onUnfollow={() => void handleRemove(selected)}
+                onRebound={(updated) => {
+                  selectCreator(favoriteKey(updated))
+                  void queryClient.invalidateQueries({ queryKey: ['creatorFavorites'] })
+                  void queryClient.invalidateQueries({ queryKey: ['creatorCollected'] })
+                  void queryClient.invalidateQueries({ queryKey: ['creatorPosts'] })
+                  void queryClient.invalidateQueries({ queryKey: ['autoTracking'] })
+                }}
                 onGoPublish={onGoPublish}
               />
             )}
@@ -1096,6 +1067,7 @@ function CreatorPostsPane({
   trackingBusy,
   onToggleTrack,
   onUnfollow,
+  onRebound,
   onGoPublish,
 }: {
   favorite: CreatorFavorite
@@ -1110,6 +1082,7 @@ function CreatorPostsPane({
   onToggleTrack: () => void
   /** 详情里的「已关注」按钮：在收藏页它就是「取消关注这个创作者」 */
   onUnfollow: () => void
+  onRebound?: (updated: CreatorFavorite) => void
   onGoPublish?: () => void
 }) {
   const { t, i18n } = useTranslation('favorites')
@@ -1147,6 +1120,7 @@ function CreatorPostsPane({
   const [collectMode, setCollectMode] = useState<CollectAction>('latest')
   const [collectNotes, setCollectNotes] = useState<number | null>(null)
   const [collectComments, setCollectComments] = useState<number | null>(null)
+  const [rebindOpen, setRebindOpen] = useState(false)
   const supported = favorite.platform === 'dy'
 
   const {
@@ -1185,6 +1159,17 @@ function CreatorPostsPane({
     favorite.creator_hash || (postsData?.pages[0]?.creator_hash ?? '')
   // Only the first batch carries it; 0 means the profile call was refused.
   const awemeCount = postsData?.pages[0]?.aweme_count ?? 0
+  const fetchedAccountStatus = postsData?.pages[0]?.account_status ?? ''
+  const effectiveAccountStatus = fetchedAccountStatus || favorite.account_status || ''
+
+  useEffect(() => {
+    if (
+      (fetchedAccountStatus === 'deactivated' || fetchedAccountStatus === 'private') &&
+      fetchedAccountStatus !== favorite.account_status
+    ) {
+      void queryClient.invalidateQueries({ queryKey: ['creatorFavorites'] })
+    }
+  }, [fetchedAccountStatus, favorite.account_status, queryClient])
   const {
     data: collectedData,
     isLoading: collectedLoading,
@@ -1643,6 +1628,16 @@ function CreatorPostsPane({
             <span className="flex-shrink-0 rounded border border-line bg-app-surface-2 px-1.5 py-0.5 text-[10px] text-ink-muted">
               {tc(`platform.${favorite.platform}`)}
             </span>
+            {effectiveAccountStatus === 'deactivated' && (
+              <span className="flex-shrink-0 rounded bg-bad-soft px-1.5 py-0.5 text-[10px] font-medium text-bad">
+                已注销
+              </span>
+            )}
+            {effectiveAccountStatus === 'private' && (
+              <span className="flex-shrink-0 rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                私密
+              </span>
+            )}
             {awemeCount > 0 ? (
               <span
                 className="ml-1 flex-shrink-0 text-[11px] text-ink-faint"
@@ -1652,8 +1647,13 @@ function CreatorPostsPane({
               </span>
             ) : null}
           </div>
-          <p className="mt-0.5 truncate font-mono text-[10.5px] text-ink-faint">
-            {favorite.creator_id}
+          <p className="mt-0.5 flex items-center gap-1.5 truncate font-mono text-[10.5px] text-ink-faint">
+            <span className="truncate">{favorite.creator_id}</span>
+            {(favorite.legacy_creator_ids?.length ?? 0) > 0 && (
+              <span className="flex-shrink-0 rounded bg-app-surface-2 px-1.5 py-px font-sans text-[10px] text-ink-muted">
+                已关联 {favorite.legacy_creator_ids?.length} 个旧号
+              </span>
+            )}
           </p>
         </div>
         <div
@@ -1719,6 +1719,18 @@ function CreatorPostsPane({
             >
               {collecting !== null ? <Loader2 className="animate-spin" /> : <Download />}
               {t('collect.button')}
+            </Button>
+          )}
+          {supported && !selectMode && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 px-2 text-[11px] [&_svg]:size-3"
+              onClick={() => setRebindOpen(true)}
+            >
+              <Link2 />
+              衔接新号
             </Button>
           )}
           {homepage && (
@@ -1793,6 +1805,18 @@ function CreatorPostsPane({
         </div>
       )}
 
+      {effectiveAccountStatus === 'deactivated' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bad/20 bg-bad-soft px-4 py-2 text-[11.5px] text-bad sm:px-5">
+          <span>检测到该账号已在抖音注销或清空作品，本地已采集作品已安全保留。</span>
+          <button
+            type="button"
+            onClick={() => setRebindOpen(true)}
+            className="shrink-0 font-semibold underline underline-offset-2"
+          >
+            立即衔接新号
+          </button>
+        </div>
+      )}
       {!supported ? (
         <div className="flex h-[220px] items-center justify-center px-4 text-center text-[12px] text-ink-muted">
           {t('posts.unsupported')}
@@ -1823,8 +1847,18 @@ function CreatorPostsPane({
             </Button>
           </div>
         ) : posts.length === 0 ? (
-          <div className="flex h-[220px] items-center justify-center text-[12px] text-ink-muted">
-            {t('posts.empty')}
+          <div className="flex h-[220px] flex-col items-center justify-center gap-2.5 px-4 text-center text-[12px] text-ink-muted">
+            <span>{t('posts.empty')}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 px-2.5 text-[11.5px] [&_svg]:size-3.5"
+              onClick={() => setRebindOpen(true)}
+            >
+              <Link2 />
+              账号已换号或注销？衔接新账号
+            </Button>
           </div>
         ) : (
           <>
@@ -1914,7 +1948,7 @@ function CreatorPostsPane({
                     </span>
                     <span className="block px-2.5 py-2">
                       <span className="line-clamp-2 min-h-[2.6em] whitespace-normal break-words text-[12px] font-medium leading-[1.3] text-ink">
-                        {post.title || post.id}
+                        {post.title}
                       </span>
                       <span className="mt-1 flex items-center gap-2 pr-6 text-[10.5px] text-ink-faint">
                         <span className="inline-flex items-center gap-0.5">
@@ -2105,7 +2139,7 @@ function CreatorPostsPane({
                     </span>
                     <span className="block px-2.5 py-2">
                       <span className="line-clamp-2 min-h-[2.6em] whitespace-normal break-words text-[12px] font-medium leading-[1.3] text-ink">
-                        {item.title || item.id}
+                        {item.title}
                       </span>
                       <span className="mt-1 flex items-center gap-2 text-[10.5px] text-ink-faint">
                         <span className="inline-flex items-center gap-0.5">
@@ -2382,6 +2416,12 @@ function CreatorPostsPane({
         item={deleteDownload}
         onClose={() => setDeleteDownload(null)}
         onDeleted={handleCollectedDeleted}
+      />
+      <RebindCreatorDialog
+        open={rebindOpen}
+        onOpenChange={setRebindOpen}
+        favorite={favorite}
+        onRebound={(updated) => onRebound?.(updated)}
       />
     </section>
   )

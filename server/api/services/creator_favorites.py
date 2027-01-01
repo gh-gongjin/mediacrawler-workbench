@@ -279,6 +279,10 @@ def save_favorite(payload: dict) -> dict:
         "creator_hash": incoming_hash
         or (str(target.get("creator_hash") or "") if target else ""),
         "tags": merged_tags,
+        "legacy_creator_ids": list(target.get("legacy_creator_ids") or []) if target else [],
+        "legacy_creator_hashes": list(target.get("legacy_creator_hashes") or []) if target else [],
+        "account_status": str(payload.get("account_status") or "").strip()
+        or (str(target.get("account_status") or "").strip() if target else ""),
         "created_at": target.get("created_at") if target else now,
         "updated_at": now,
     }
@@ -388,3 +392,152 @@ def update_favorite_tags(platform: str, creator_id: str, tags: list[str]) -> Opt
         _write_all(favorites)
         return item
     return None
+
+
+def _unique_clean_ids(values: list[object], exclude: set[str] | None = None) -> list[str]:
+    blocked = exclude or set()
+    out: list[str] = []
+    seen: set[str] = set()
+    for val in values:
+        s = str(val or "").strip()
+        if not s or s in blocked or s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    return out
+
+
+def _unique_clean_hashes(values: list[object], exclude: set[str] | None = None) -> list[str]:
+    blocked = {h.lower() for h in (exclude or set()) if h}
+    out: list[str] = []
+    seen: set[str] = set()
+    for val in values:
+        h = str(val or "").strip().lower()
+        if not _CREATOR_HASH_RE.fullmatch(h) or h in blocked or h in seen:
+            continue
+        seen.add(h)
+        out.append(h)
+    return out
+
+
+def rebind_favorite(platform: str, old_creator_id: str, new_payload: dict) -> dict:
+    """Rebind an existing creator favorite to a new account while keeping legacy IDs/hashes."""
+    old_id = str(old_creator_id or "").strip()
+    new_id = str(new_payload.get("creator_id") or "").strip()
+    if not old_id:
+        raise ValueError("缺少原创作者 ID")
+    if not new_id:
+        raise ValueError("缺少新账号 ID")
+    if new_id == old_id:
+        raise ValueError("新账号不能与当前账号相同")
+
+    incoming_hash = str(new_payload.get("creator_hash") or "").strip().lower()
+    if incoming_hash and not _CREATOR_HASH_RE.fullmatch(incoming_hash):
+        raise ValueError("无效的创作者哈希")
+
+    favorites = _ordered(_read_all())
+    old_index = next(
+        (i for i, item in enumerate(favorites) if _key(item) == (platform, old_id)),
+        -1,
+    )
+    if old_index < 0:
+        raise ValueError("未找到原收藏创作者")
+
+    old_item = favorites[old_index]
+    existing_new = next(
+        (item for item in favorites if _key(item) == (platform, new_id)),
+        None,
+    )
+
+    new_hash = (
+        incoming_hash
+        or str((existing_new or {}).get("creator_hash") or "").strip().lower()
+        or (lookup_creator_hash(platform, new_id) or "").strip().lower()
+    )
+    if new_hash and not _CREATOR_HASH_RE.fullmatch(new_hash):
+        new_hash = ""
+
+    old_hash = (
+        str(old_item.get("creator_hash") or "").strip().lower()
+        or (lookup_creator_hash(platform, old_id) or "").strip().lower()
+    )
+    legacy_ids = _unique_clean_ids(
+        [
+            old_id,
+            *(old_item.get("legacy_creator_ids") or []),
+            *((existing_new or {}).get("legacy_creator_ids") or []),
+        ],
+        exclude={new_id},
+    )
+    legacy_hashes = _unique_clean_hashes(
+        [
+            old_hash,
+            *(old_item.get("legacy_creator_hashes") or []),
+            *((existing_new or {}).get("legacy_creator_hashes") or []),
+        ],
+        exclude={new_hash} if new_hash else set(),
+    )
+
+    merged_tags = _normalize_tags(
+        list(old_item.get("tags") or []) + list((existing_new or {}).get("tags") or [])
+    )
+    now = _now()
+    entry = {
+        "platform": platform,
+        "creator_id": new_id,
+        "nickname": str(new_payload.get("nickname") or "").strip()
+        or str((existing_new or {}).get("nickname") or "").strip()
+        or str(old_item.get("nickname") or "").strip(),
+        "unique_id": str(new_payload.get("unique_id") or "").strip()
+        or str((existing_new or {}).get("unique_id") or "").strip(),
+        "avatar": str(new_payload.get("avatar") or "").strip()
+        or str((existing_new or {}).get("avatar") or "").strip()
+        or str(old_item.get("avatar") or "").strip(),
+        "source": str(new_payload.get("source") or "").strip()
+        or str((existing_new or {}).get("source") or "").strip()
+        or (f"https://www.douyin.com/user/{new_id}" if platform == "dy" and new_id.startswith("MS4wLjABAAAA") else ""),
+        "creator_hash": new_hash,
+        "tags": merged_tags,
+        "legacy_creator_ids": legacy_ids,
+        "legacy_creator_hashes": legacy_hashes,
+        "account_status": "active",
+        "created_at": old_item.get("created_at") or now,
+        "updated_at": now,
+    }
+
+    drop_keys = {(platform, old_id), (platform, new_id)}
+    insert_at = sum(
+        1
+        for i, item in enumerate(favorites)
+        if i < old_index and _key(item) not in drop_keys
+    )
+    updated_list = [item for item in favorites if _key(item) not in drop_keys]
+    updated_list.insert(insert_at, entry)
+    for i, item in enumerate(updated_list):
+        item["position"] = i
+    _write_all(updated_list[:MAX_FAVORITES])
+    _migrate_tracking(platform, old_id, new_id)
+    return entry
+
+
+_VALID_ACCOUNT_STATUSES = ("", "active", "deactivated", "private")
+
+
+def set_account_status(platform: str, creator_id: str, account_status: str) -> bool:
+    """持久化标记创作者账号状态（active / deactivated / private）。"""
+    status = str(account_status or "").strip()
+    if status not in _VALID_ACCOUNT_STATUSES:
+        return False
+    cid = str(creator_id or "").strip()
+    if not cid:
+        return False
+    favorites = _ordered(_read_all())
+    for item in favorites:
+        if _key(item) != (platform, cid):
+            continue
+        if str(item.get("account_status") or "") == status:
+            return True
+        item["account_status"] = status
+        _write_all(favorites)
+        return True
+    return False

@@ -1293,6 +1293,7 @@ class DouYinCrawler(AbstractCrawler):
                 f"selected {len(all_video_list)} videos for {creator_url} (scope={scope})"
             )
             self._remember_creator_hash(user_id, all_video_list, creator_info)
+            self._sync_creator_account_status(user_id, creator_info, len(all_video_list))
 
             if skip_ids:
                 all_video_list = [
@@ -1413,6 +1414,28 @@ class DouYinCrawler(AbstractCrawler):
             uid = str((creator_info or {}).get("uid") or "").strip()
         if uid:
             remember_creator_hash("dy", user_id, anonymize_user_id(uid))
+
+    @staticmethod
+    def _sync_creator_account_status(
+        user_id: str, creator_info: Optional[Dict], posts_count: int
+    ) -> None:
+        """在采集/自动追更时顺手同步创作者账号状态（如已注销/清空），零额外请求。"""
+        if not user_id:
+            return
+        try:
+            from api.services import creator_favorites
+            from api.services.douyin_resolver import detect_account_status
+
+            status = detect_account_status(creator_info, posts_count=posts_count)
+            if not status:
+                return
+            creator_favorites.set_account_status("dy", user_id, status)
+            if status == "deactivated":
+                utils.logger.info(
+                    f"[DouYinCrawler] 检测到创作者账号已注销/清空，已自动标记：{user_id}"
+                )
+        except Exception:  # noqa: BLE001 - 状态打标失败不能阻断采集主流程
+            pass
 
     async def fetch_creator_video_detail(
         self, video_list: List[Dict], on_item: Optional[Callable[[Dict], Any]] = None

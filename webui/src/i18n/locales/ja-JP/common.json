@@ -36,7 +36,7 @@
     "platformConfig": "プラットフォーム設定",
     "publishSettings": "投稿設定",
     "models": "モデル設定",
-    "settings": "取得設定",
+    "settings": "一般設定",
     "queuePaused": "一時停止中",
     "queueFull": "上限",
     "queuedCount": "{{count}} 件待機",

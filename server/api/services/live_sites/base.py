@@ -161,10 +161,17 @@ class RoomSearch(Protocol):
 
 
 @runtime_checkable
+class CategoryProvider(Protocol):
+    """直播平台分类/分区列表，返回 ``[{"id": "...", "name": "..."}]``。"""
+
+    async def get_categories(self) -> List[Dict[str, str]]: ...
+
+
+@runtime_checkable
 class RecommendProvider(Protocol):
     """热门/推荐直播间列表，返回统一候选字典。"""
 
-    async def get_recommend_rooms(self, page: int = 1) -> List[Dict[str, Any]]: ...
+    async def get_recommend_rooms(self, page: int = 1, category_id: str = "") -> List[Dict[str, Any]]: ...
 
 
 CAPABILITY_PROTOCOLS: Dict[str, type] = {
@@ -177,6 +184,7 @@ CAPABILITY_PROTOCOLS: Dict[str, type] = {
     "record_room": RecordRoomResolver,
     "link_resolver": LinkResolver,
     "danmaku": DanmakuProvider,
+    "categories": CategoryProvider,
     "recommend": RecommendProvider,
 }
 

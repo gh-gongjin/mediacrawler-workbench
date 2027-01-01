@@ -37,6 +37,11 @@ class GalleryExportPayload(BaseModel):
     format: Literal["cbz", "pdf"] = "cbz"
 
 
+@router.get("/progress")
+def list_all_reading_progress():
+    return {"items": gallery_archive.list_all_progress()}
+
+
 @router.get("/progress/{item_key:path}")
 def get_reading_progress(item_key: str):
     return gallery_archive.get_progress(item_key)
@@ -332,11 +337,27 @@ class OfflineTaskCreatePayload(BaseModel):
     source_id: str = ""
     source_name: str = ""
     item_id: str = ""
+    episode_id: str = ""
     urls: list[str] = Field(default_factory=list)
     media_url: str = ""
     stream_headers: dict[str, str] = Field(default_factory=dict)
     max_pages: int = Field(default=80, ge=1, le=500)
     max_chapters: int = Field(default=50, ge=1, le=200)
+
+
+class SeriesMediaEpisode(BaseModel):
+    id: str = Field(..., min_length=1)
+    title: str = ""
+    url: str = ""
+
+
+class SeriesMediaTaskPayload(BaseModel):
+    source_id: str = Field(..., min_length=1)
+    source_name: str = ""
+    item_id: str = Field(..., min_length=1)
+    title: str = ""
+    media_kind: Literal["video", "audio"] = "video"
+    episodes: list[SeriesMediaEpisode] = Field(default_factory=list)
 
 
 @router.get("/tasks")
@@ -360,6 +381,7 @@ async def create_offline_task(body: OfflineTaskCreatePayload):
         source_id=body.source_id,
         source_name=body.source_name,
         item_id=body.item_id,
+        episode_id=body.episode_id,
         urls=body.urls,
         media_url=body.media_url,
         stream_headers=body.stream_headers or None,
@@ -367,6 +389,21 @@ async def create_offline_task(body: OfflineTaskCreatePayload):
         max_chapters=body.max_chapters,
     )
     return {"ok": True, "task": task}
+
+
+@router.post("/tasks/media-series")
+async def create_series_media_tasks(body: SeriesMediaTaskPayload):
+    if not body.episodes:
+        raise HTTPException(status_code=400, detail="请至少提供一个分集")
+    tasks = gallery_tasks.enqueue_series_media_tasks(
+        source_id=body.source_id.strip(),
+        source_name=body.source_name.strip(),
+        item_id=body.item_id.strip(),
+        title=body.title.strip(),
+        media_kind=body.media_kind,
+        episodes=[ep.model_dump() for ep in body.episodes],
+    )
+    return {"ok": True, "tasks": tasks, "count": len(tasks)}
 
 
 @router.post("/tasks/clear-finished")

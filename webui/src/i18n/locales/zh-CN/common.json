@@ -33,7 +33,7 @@
     "platformConfig": "平台配置",
     "publishSettings": "发布设置",
     "models": "模型设置",
-    "settings": "获取设置",
+    "settings": "通用设置",
     "queuePaused": "已暂停",
     "queueFull": "已满",
     "queuedCount": "{{count}} 排队",

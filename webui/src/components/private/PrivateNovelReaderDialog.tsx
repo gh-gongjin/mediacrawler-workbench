@@ -44,6 +44,7 @@ export { getSavedNovelProgress, type SavedNovelProgress }
 
 export interface NovelReaderState {
   progressKey?: string
+  fallbackProgressKey?: string
   title: string
   chapterTitle?: string
   content: string
@@ -209,6 +210,7 @@ export function PrivateNovelReaderDialog({
   const [prefs, setPrefs] = useState<ReaderPrefs>(loadPrefs)
   const [fullscreen, setFullscreen] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
   const [showToc, setShowToc] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   )
@@ -434,29 +436,48 @@ export function PrivateNovelReaderDialog({
     if (incognito || !reader.progressKey) {
       applySaved(null)
     } else {
-      const localSaved = getSavedNovelProgress(reader.progressKey)
-      galleryApi
-        .getProgress(reader.progressKey)
-        .then((remote) => {
-          if (remote && remote.updated_at && typeof remote.scroll_ratio === 'number') {
-            const remoteTs = Date.parse(remote.updated_at) || 0
-            if (!localSaved || remoteTs >= localSaved.updatedAt) {
-              applySaved({
-                chapterIndex: remote.chapter_index ?? remote.page ?? 0,
-                scrollRatio: remote.scroll_ratio,
-                updatedAt: remoteTs,
-              })
-              return
-            }
+      const candidateKeys = Array.from(
+        new Set([reader.progressKey, reader.fallbackProgressKey].filter(Boolean) as string[]),
+      )
+      const candidates: SavedNovelProgress[] = []
+      for (const key of candidateKeys) {
+        const localSaved = getSavedNovelProgress(key)
+        if (localSaved) candidates.push(localSaved)
+      }
+      Promise.all(
+        candidateKeys.map((key) =>
+          galleryApi
+            .getProgress(key)
+            .then((remote) => {
+              if (remote && remote.updated_at && typeof remote.scroll_ratio === 'number') {
+                const remoteTs = Date.parse(remote.updated_at) || 0
+                return {
+                  chapterIndex: remote.chapter_index ?? remote.page ?? 0,
+                  scrollRatio: remote.scroll_ratio,
+                  updatedAt: remoteTs,
+                } as SavedNovelProgress
+              }
+              return null
+            })
+            .catch(() => null),
+        ),
+      )
+        .then((remotes) => {
+          for (const r of remotes) {
+            if (r) candidates.push(r)
           }
-          applySaved(localSaved)
+          candidates.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+          applySaved(candidates[0] ?? null)
         })
-        .catch(() => applySaved(localSaved))
+        .catch(() => {
+          candidates.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+          applySaved(candidates[0] ?? null)
+        })
     }
     return () => {
       cancelled = true
     }
-  }, [reader?.progressKey, reader?.title, reader?.chapterIndex, reader?.content, reader?.loading, incognito, stopSpeech])
+  }, [reader?.progressKey, reader?.fallbackProgressKey, reader?.title, reader?.chapterIndex, reader?.content, reader?.loading, incognito, stopSpeech])
 
   useEffect(() => {
     if (!reader) {
@@ -796,7 +817,7 @@ export function PrivateNovelReaderDialog({
       >
         {/* 顶部工具栏 */}
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5"
+          className="relative flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5"
           style={{ backgroundColor: theme.barBg, borderColor: theme.border }}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -827,8 +848,27 @@ export function PrivateNovelReaderDialog({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* 繁简一键秒切 */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* 移动端折叠按钮 */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              className="h-7 px-2 text-[11.5px] sm:hidden"
+            >
+              {mobileMoreOpen ? '收起' : '更多'}
+            </Button>
+
+            {/* 桌面端完整工具栏 / 移动端展开 */}
+            <div
+              className={cn(
+                'items-center gap-1.5',
+                mobileMoreOpen
+                  ? 'absolute left-2 right-2 top-full z-30 mt-1 flex flex-wrap rounded-md border border-line bg-app-surface p-2 shadow-lg sm:static sm:mt-0 sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none'
+                  : 'hidden sm:flex sm:flex-wrap',
+              )}
+            >
+              {/* 繁简一键秒切 */}
             <div
               className="inline-flex overflow-hidden rounded-md border text-[11px]"
               style={{ borderColor: theme.border }}
@@ -967,6 +1007,7 @@ export function PrivateNovelReaderDialog({
                 <Maximize2 className="h-3.5 w-3.5" />
               )}
             </Button>
+            </div>
 
             <Button
               variant="outline"

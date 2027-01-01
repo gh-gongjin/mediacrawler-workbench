@@ -13,6 +13,7 @@ import { useAppVersion } from '@/hooks/useAppVersion'
 import { companionApi, musicApi } from '@/lib/api'
 import { isPrivateMenuVisible, setPrivateMenuVisible } from '@/lib/privatePrefs'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { EngineConsoleSection } from './EngineConsoleSection'
 import { SystemOpsSection } from './SystemOpsSection'
 import { Stepper } from '@/components/ui/stepper'
 import { cn } from '@/lib/utils'
@@ -797,6 +798,7 @@ export function SettingsPage({ onGoQueue }: SettingsPageProps) {
                 {appVersion ? <p>{t('foot.version', { version: 'v' + appVersion })}</p> : null}
               </div>
             </div>
+            <EngineConsoleSection />
             <SystemOpsSection />
           </>
         )}

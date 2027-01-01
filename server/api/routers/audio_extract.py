@@ -15,6 +15,9 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+import paths
 
 from ..schemas.audio_extract import (
     AudioExtractInspectResponse,
@@ -23,6 +26,7 @@ from ..schemas.audio_extract import (
     AudioExtractTask,
     AudioExtractTasksResponse,
 )
+from ..services import vocal_separator
 from ..services.audio_extract import AudioExtractError, audio_extract_manager
 
 router = APIRouter(prefix="/audio-extract", tags=["audio-extract"])
@@ -95,3 +99,27 @@ async def list_formats():
             {"id": "wav", "copy": "pcm", "fallback": "PCM 16-bit"},
         ]
     }
+
+
+class AudioSeparateRequest(BaseModel):
+    file_path: str
+    output_dir: Optional[str] = None
+    mode: str = "both"
+
+
+@router.post("/separate")
+async def separate_audio_endpoint(request: AudioSeparateRequest):
+    """人声 / 伴奏分离（优先 UVR MDX-NET ONNX，缺失时自动回退 FFmpeg DSP）。"""
+    try:
+        return vocal_separator.separate_audio(
+            request.file_path,
+            output_dir=request.output_dir,
+            mode=request.mode,
+            allowed_roots=(paths.DATA_DIR, paths.RUNTIME_DIR),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"分离失败: {exc}") from exc

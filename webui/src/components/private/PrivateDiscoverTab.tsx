@@ -49,6 +49,7 @@ interface PrivateDiscoverTabProps {
   visibleResults: SearchResultItem[]
   lastQuery: string | null
   currentPage: number
+  hasMore?: boolean
   blurCovers: boolean
   favoriteKeys: Set<string>
   downloadingKey: string | null
@@ -78,6 +79,7 @@ export function PrivateDiscoverTab({
   visibleResults,
   lastQuery,
   currentPage,
+  hasMore = true,
   blurCovers,
   favoriteKeys,
   downloadingKey,
@@ -694,10 +696,16 @@ export function PrivateDiscoverTab({
 
       {visibleResults.length > 0 && lastQuery !== null && (
         <div className="flex justify-center pt-2">
-          <Button variant="outline" size="sm" disabled={searching} onClick={onLoadNextPage}>
-            {searching && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-            加载下一页（第 {currentPage + 1} 页）
-          </Button>
+          {hasMore ? (
+            <Button variant="outline" size="sm" disabled={searching} onClick={onLoadNextPage}>
+              {searching && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              加载下一页（第 {currentPage + 1} 页）
+            </Button>
+          ) : (
+            <span className="text-[12px] text-ink-faint">
+              已加载全部内容（共 {visibleResults.length} 条）
+            </span>
+          )}
         </div>
       )}
     </div>

@@ -27,6 +27,27 @@ class ModelProvider(BaseModel):
     protocol: str = "openai"
 
 
+class SavedModelItem(BaseModel):
+    id: str
+    label: str = ""
+    provider: str = "deepseek"
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    has_api_key: bool = False
+    is_active: bool = False
+
+
+class SavedModelUpsertRequest(BaseModel):
+    id: Optional[str] = None
+    label: str = Field(default="", max_length=120)
+    provider: str = "deepseek"
+    base_url: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=200)
+    api_key: str = Field(default="", max_length=500)
+    activate: bool = False
+
+
 class ModelSettings(BaseModel):
     provider: str = "deepseek"
     base_url: str = ""
@@ -34,6 +55,7 @@ class ModelSettings(BaseModel):
     api_key: str = ""
     configured: bool = False
     providers: List[ModelProvider] = Field(default_factory=list)
+    saved_models: List[SavedModelItem] = Field(default_factory=list)
 
 
 class ModelSettingsUpdate(BaseModel):

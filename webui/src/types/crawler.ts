@@ -279,6 +279,9 @@ export interface CreatorFavorite {
   source: string
   creator_hash: string
   tags?: string[]
+  legacy_creator_ids?: string[]
+  legacy_creator_hashes?: string[]
+  account_status?: 'active' | 'deactivated' | 'private' | ''
   created_at: string
   updated_at: string
   position: number
@@ -356,6 +359,7 @@ export interface CreatorPostsResult {
   avatar: string
   creator_hash: string
   aweme_count: number
+  account_status?: 'active' | 'deactivated' | 'private' | ''
   posts: CreatorPost[]
   cursor: string
   has_more: boolean

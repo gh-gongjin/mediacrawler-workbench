@@ -137,3 +137,29 @@ async def websocket_status(websocket: WebSocket):
         pass
     except Exception:
         pass
+
+
+@router.websocket("/ws/events")
+async def websocket_events(websocket: WebSocket):
+    """Unified real-time event bus stream (topics: library/video_dub/semantic/engine)."""
+    from ..services.event_bus import event_bus
+
+    await event_bus.subscribe(websocket)
+    try:
+        await websocket.send_json({"topic": "system.connected", "data": {"ok": True}})
+        while True:
+            try:
+                msg = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+                if msg == "ping":
+                    await websocket.send_text("pong")
+            except asyncio.TimeoutError:
+                try:
+                    await websocket.send_json({"topic": "system.ping", "data": {}})
+                except Exception:
+                    break
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        event_bus.unsubscribe(websocket)

@@ -31,7 +31,7 @@
     "platformConfig": "Platform config",
     "publishSettings": "Publish settings",
     "models": "Model settings",
-    "settings": "Download settings",
+    "settings": "General Settings",
     "queuePaused": "Paused",
     "queueFull": "Full",
     "queuedCount": "{{count}} queued",

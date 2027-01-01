@@ -25,6 +25,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Select,
   SelectContent,
@@ -520,35 +521,18 @@ export function DataPage({ onGoToCrawl, initialRunId, embedded = false }: DataPa
             </div>
           )}
 
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 pt-3 sm:px-5">
-            <div className="flex items-center gap-1" role="tablist" aria-label={t('page.title')}>
-              {TABS.map((value) => {
-                const active = tab === value
-                const count = value === 'notes' ? summary?.notes : summary?.files
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => changeTab(value)}
-                    className={cn(
-                      '-mb-px border-b-2 px-2.5 pb-2.5 pt-2 text-[13px] transition-colors',
-                      active
-                        ? 'border-ink font-medium text-ink'
-                        : 'border-transparent text-ink-muted hover:text-ink',
-                    )}
-                  >
-                    {t(`tab.${value}`)}
-                    {count !== undefined && (
-                      <span className="num ml-1.5 text-[11px] font-normal text-ink-faint">{count}</span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pb-2.5">
+          <PageTabs
+            className="px-4 pt-3 sm:px-5"
+            ariaLabel={t('page.title')}
+            value={tab}
+            onChange={changeTab}
+            items={TABS.map((value) => ({
+              id: value,
+              label: t(`tab.${value}`),
+              count: value === 'notes' ? summary?.notes : summary?.files,
+            }))}
+            rightSlot={
+              <>
               {runId === 'all' && (
                 <Select value={platform} onValueChange={setPlatform}>
                   <SelectTrigger className="w-[132px]" aria-label={t('table.platform')}>
@@ -605,8 +589,9 @@ export function DataPage({ onGoToCrawl, initialRunId, embedded = false }: DataPa
                   )}
                 </>
               )}
-            </div>
-          </div>
+              </>
+            }
+          />
 
           {tab === 'files' ? (
             filesQuery.isLoading ? (

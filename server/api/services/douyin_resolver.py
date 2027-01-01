@@ -9,12 +9,14 @@ import contextlib
 import io
 import json
 import os
+import re
 import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
-from playwright.async_api import Page, async_playwright
+from playwright.async_api import Page
+from tools.stealth_playwright import async_playwright
 
 import config
 from media_platform.douyin import media as douyin_media
@@ -91,6 +93,43 @@ def _profile_dir() -> Path:
 # 抖音真正的登录证据是这三个 cookie；localStorage.HasUserLogin 只是页面 JS 事后写的标记，
 # 浏览器刚拉起来时可能还没写，拿它单独当判据会误报「请先扫码登录」。
 _LOGIN_COOKIE_NAMES = ("sessionid", "sid_guard", "sessionid_ss")
+_UIFID_COOKIE_NAMES = ("UIFID", "UIFID_TEMP")
+_UIFID_WAIT_TIMEOUT = 6.0
+_UIFID_POLL_INTERVAL = 0.4
+
+
+def _has_uifid_cookie(cookie_dict: Dict[str, str]) -> bool:
+    return any(cookie_dict.get(name) for name in _UIFID_COOKIE_NAMES)
+
+
+async def _wait_for_uifid_cookie(
+    page: Page,
+    context: Any,
+    cookie_dict: Dict[str, str],
+    cookie_str: str,
+    timeout: float = _UIFID_WAIT_TIMEOUT,
+) -> Tuple[Dict[str, str], str]:
+    """等抖音主页把 UIFID / UIFID_TEMP cookie 写出来，避免首个接口就被 Argus 拦截。"""
+    if _has_uifid_cookie(cookie_dict):
+        return cookie_dict, cookie_str
+    if not hasattr(page, "wait_for_load_state") or context is None:
+        return cookie_dict, cookie_str
+
+    with contextlib.suppress(Exception):
+        await page.wait_for_load_state("load", timeout=min(4000, int(timeout * 1000)))
+
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        with contextlib.suppress(Exception):
+            cookies = await context.cookies()
+            next_dict = {cookie["name"]: cookie["value"] for cookie in cookies}
+            if _has_uifid_cookie(next_dict):
+                next_str = "; ".join(f"{cookie['name']}={cookie['value']}" for cookie in cookies)
+                return next_dict, next_str
+        if asyncio.get_running_loop().time() >= deadline:
+            break
+        await asyncio.sleep(_UIFID_POLL_INTERVAL)
+    return cookie_dict, cookie_str
 
 
 def _has_login_cookie(cookie_dict: Dict[str, str]) -> bool:
@@ -243,6 +282,9 @@ async def open_douyin_client() -> AsyncIterator[DouYinClient]:
                     timeout=60000,
                 )
                 cookie_dict, cookie_str = await _login_cookies(page, context)
+                cookie_dict, cookie_str = await _wait_for_uifid_cookie(
+                    page, context, cookie_dict, cookie_str
+                )
 
                 user_agent = await page.evaluate("() => navigator.userAgent")
                 client = DouYinClient(
@@ -491,7 +533,7 @@ async def search_users_by_page(page: Page, keyword: str) -> List[Dict[str, Any]]
             "抖音搜索触发了安全验证，请稍后再试，或直接粘贴主页链接 / sec_uid"
             f"（{block_reason}）"
         )
-    return extract_douyin_user_candidates(payload, limit=8)
+    return extract_douyin_user_candidates(payload, limit=20)
 
 
 def _sort_candidates(candidates: List[Dict[str, Any]], query: str) -> List[Dict[str, Any]]:
@@ -689,6 +731,12 @@ async def _page_aweme_json(page: Page, uri: str, params: Dict[str, Any]) -> Dict
         result = await page.evaluate(_PAGE_FETCH_SCRIPT, url) or {}
         body = result.get("body") or ""
         if attempt == 0 and body.strip() and _ARGUS_BLOCK_MARKER in body:
+            if (
+                "Uifid Not Found" in body
+                and hasattr(page, "context")
+                and hasattr(page, "wait_for_load_state")
+            ):
+                await _wait_for_uifid_cookie(page, page.context, {}, "", timeout=3.0)
             await asyncio.sleep(_ARGUS_RETRY_DELAY)
             continue
         break
@@ -699,6 +747,26 @@ async def _page_aweme_json(page: Page, uri: str, params: Dict[str, Any]) -> Dict
     try:
         payload = json.loads(body)
     except json.JSONDecodeError as exc:
+        if _ARGUS_BLOCK_MARKER in body and hasattr(page, "context"):
+            try:
+                from . import platform_auth
+
+                cookies = await page.context.cookies()
+                cookie_dict = (
+                    {c["name"]: c["value"] for c in cookies if isinstance(c, dict) and "name" in c}
+                    if isinstance(cookies, list)
+                    else dict(cookies or {})
+                )
+                expired_res = platform_auth.sid_guard_expired(cookie_dict)
+                is_expired = expired_res[0] if isinstance(expired_res, tuple) else bool(expired_res)
+                if is_expired:
+                    reason = f"抖音登录态已过期，请重新扫码登录（{body[:100]}）"
+                    _mark_api_result(False, reason)
+                    raise DataFetchError(reason) from exc
+            except DataFetchError:
+                raise
+            except Exception:
+                pass
         _mark_api_result(False, "抖音接口返回的不是 JSON")
         raise DataFetchError(f"抖音接口返回的不是 JSON：{body[:120]}") from exc
     _mark_api_result(True)
@@ -741,20 +809,33 @@ async def _collect_creator_posts(
         # 一次只请求还差的条数：抖音返回的 max_cursor 指向「本批最后一条之后」，
         # 若固定取 18 条而只用其中 6 条，剩余 12 条会随 cursor 跳过，前端翻页就会缺内容。
         want = max(1, min(limit - len(collected), 18))
-        payload = await asyncio.wait_for(
-            _page_aweme_json(
-                page,
-                "/aweme/v1/web/aweme/post/",
-                {
-                    "sec_user_id": sec_uid,
-                    "count": want,
-                    "max_cursor": cursor or "0",
-                    "locate_query": "false",
-                    "publish_video_strategy_type": 2,
-                },
-            ),
-            timeout=30,
-        )
+        req_params = {
+            "sec_user_id": sec_uid,
+            "count": want,
+            "max_cursor": cursor or "0",
+            "locate_query": "false",
+            "publish_video_strategy_type": 2,
+        }
+        try:
+            payload = await asyncio.wait_for(
+                _page_aweme_json(page, "/aweme/v1/web/aweme/post/", req_params),
+                timeout=30,
+            )
+        except DataFetchError as exc:
+            if _ARGUS_BLOCK_MARKER in str(exc) and hasattr(client, "get"):
+                utils.logger.warning(
+                    "[DouyinResolver] page fetch blocked by ArgusSecurityPlugin; falling back to signed client.get"
+                )
+                payload = await asyncio.wait_for(
+                    client.get("/aweme/v1/web/aweme/post/", req_params),
+                    timeout=30,
+                )
+                if isinstance(payload, dict) and payload:
+                    _mark_api_result(True)
+                else:
+                    raise
+            else:
+                raise
         raw_list = payload.get("aweme_list") or []
         for item in raw_list:
             if not isinstance(item, dict):
@@ -781,23 +862,72 @@ def _first_url(value: Any) -> str:
     return str(value or "")
 
 
-async def _fetch_aweme_count(page: Page, sec_uid: str) -> int:
-    """The platform's public work count, or 0 when the profile call is refused."""
+_DEACTIVATED_NICK_RE = re.compile(r"^\d{8,}$")
+_DEACTIVATED_KEYWORDS = ("已注销", "已重置", "违规")
+
+
+def detect_account_status(
+    profile_info: Optional[Dict[str, Any]], *, posts_count: int = 0
+) -> str:
+    """基于抖音 profile 返回与实际作品数判定账号状态（仅在零作品时判异常）。"""
+    if posts_count > 0:
+        return "active"
+    if not isinstance(profile_info, dict) or not profile_info:
+        return ""
+    aweme_count = extract_aweme_count(profile_info)
+    if aweme_count > 0:
+        return "active"
+    user = profile_info.get("user")
+    if not isinstance(user, dict) or not user:
+        return "deactivated" if profile_info.get("status_code") == 0 else ""
+    if user.get("is_ban") or user.get("is_blocked"):
+        return "deactivated"
+    nickname = str(user.get("nickname") or "").strip()
+    signature = str(user.get("signature") or "").strip()
+    if (
+        (_DEACTIVATED_NICK_RE.fullmatch(nickname) or any(k in nickname for k in _DEACTIVATED_KEYWORDS))
+        and not signature
+    ):
+        return "deactivated"
+    if int(user.get("secret") or 0) == 1:
+        return "private"
+    return "active"
+
+
+async def _fetch_creator_profile(
+    page: Page, sec_uid: str, client: Optional[DouYinClient] = None
+) -> Dict[str, Any]:
+    req_params = {
+        "sec_user_id": sec_uid,
+        "publish_video_strategy_type": 2,
+        "personal_center_strategy": 1,
+    }
     try:
         info = await asyncio.wait_for(
-            _page_aweme_json(
-                page,
-                "/aweme/v1/web/user/profile/other/",
-                {
-                    "sec_user_id": sec_uid,
-                    "publish_video_strategy_type": 2,
-                    "personal_center_strategy": 1,
-                },
-            ),
+            _page_aweme_json(page, "/aweme/v1/web/user/profile/other/", req_params),
             timeout=30,
         )
+        if isinstance(info, dict):
+            return info
     except Exception:
-        return 0
+        if client is not None and hasattr(client, "get"):
+            try:
+                info = await asyncio.wait_for(
+                    client.get("/aweme/v1/web/user/profile/other/", req_params),
+                    timeout=30,
+                )
+                if isinstance(info, dict):
+                    return info
+            except Exception:
+                return {}
+    return {}
+
+
+async def _fetch_aweme_count(
+    page: Page, sec_uid: str, client: Optional[DouYinClient] = None
+) -> int:
+    """The platform's public work count, or 0 when the profile call is refused."""
+    info = await _fetch_creator_profile(page, sec_uid, client=client)
     return extract_aweme_count(info)
 
 
@@ -839,7 +969,24 @@ async def fetch_douyin_creator_posts(
         )
         # Only the first batch pays for the profile call; later pages reuse it.
         # It runs after the list call so a refused profile cannot empty the list.
-        aweme_count = 0 if cursor else await _fetch_aweme_count(client.playwright_page, sec_uid)
+        profile_info: Dict[str, Any] = {}
+        if not cursor:
+            profile_info = await _fetch_creator_profile(
+                client.playwright_page, sec_uid, client=client
+            )
+        aweme_count = extract_aweme_count(profile_info) if profile_info else 0
+        account_status = (
+            detect_account_status(profile_info, posts_count=len(items))
+            if not cursor
+            else ("active" if items else "")
+        )
+        if account_status:
+            try:
+                from . import creator_favorites
+
+                creator_favorites.set_account_status("dy", sec_uid, account_status)
+            except Exception:  # noqa: BLE001 - 状态打标失败不能阻断主返回
+                pass
 
     posts = []
     avatar = ""
@@ -866,6 +1013,7 @@ async def fetch_douyin_creator_posts(
         "avatar": avatar,
         "creator_hash": creator_hash,
         "aweme_count": aweme_count,
+        "account_status": account_status,
         "posts": posts,
         "cursor": next_cursor,
         "has_more": has_more,
@@ -893,7 +1041,9 @@ async def _aweme_id_from_input(client: DouYinClient, raw: str) -> str:
     return info.aweme_id
 
 
-async def _read_aweme_detail(page: Page, aweme_id: str) -> Dict[str, Any]:
+async def _read_aweme_detail(
+    page: Page, aweme_id: str, client: Optional[DouYinClient] = None
+) -> Dict[str, Any]:
     """读单条作品详情，失败重试一次。
 
     浏览器刚拉起来的那一下，页面里的 secsdk 往往还没装好，第一次 detail 请求会被
@@ -908,6 +1058,17 @@ async def _read_aweme_detail(page: Page, aweme_id: str) -> Dict[str, Any]:
             raise
         except Exception as exc:  # noqa: BLE001 - 交给调用方转成可展示的原因
             last_error = exc
+            if (
+                _ARGUS_BLOCK_MARKER in str(exc)
+                and client is not None
+                and hasattr(client, "get_video_by_id")
+            ):
+                try:
+                    return await client.get_video_by_id(aweme_id)
+                except DouYinAwemeUnavailable:
+                    raise
+                except Exception as fb_exc:  # noqa: BLE001
+                    last_error = fb_exc
             if attempt == 1:
                 await asyncio.sleep(1.2)
     raise last_error or DataFetchError(f"读取作品详情失败：{aweme_id}")
@@ -921,7 +1082,7 @@ async def resolve_douyin_creator_from_note(note_id: str) -> Dict[str, Any]:
     async with open_douyin_client() as client:
         aweme_id = await _aweme_id_from_input(client, raw)
         try:
-            detail = await _read_aweme_detail(client.playwright_page, aweme_id)
+            detail = await _read_aweme_detail(client.playwright_page, aweme_id, client=client)
         except DouYinAwemeUnavailable as exc:
             raise CreatorResolveError(exc.detail_msg or "作品已删除或无权限观看", 422) from exc
         except Exception as exc:  # noqa: BLE001 - 统一转成可展示的失败原因

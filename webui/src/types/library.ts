@@ -4,7 +4,7 @@ export type MaterialType = 'video' | 'gallery' | 'article' | 'audio'
 
 export type MaterialLocalFilter = 'all' | 'yes' | 'no'
 
-export type MaterialSort = 'time' | 'likes' | 'size'
+export type MaterialSort = 'time' | 'published' | 'likes' | 'size'
 
 export interface MaterialStats {
   likes: number

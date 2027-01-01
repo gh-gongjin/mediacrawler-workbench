@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from typing import Any, Dict, List, Optional
 
 from .. import quality_label, signing
@@ -43,6 +44,7 @@ class DouyinSite:
         self._transport = transport
         self._rng = rng or random.Random()
         self._cookie = ""
+        self._categories_cache: List[Dict[str, str]] = []
 
     @property
     def transport(self) -> AsyncTransport:
@@ -193,3 +195,122 @@ class DouyinSite:
         from ...douyin_resolver import search_douyin_live_rooms
 
         return await search_douyin_live_rooms(keyword)
+
+    async def get_categories(self) -> List[Dict[str, str]]:
+        """获取抖音直播热门分区分类列表（满足 CategoryProvider 协议）。"""
+        if self._categories_cache:
+            return list(self._categories_cache)
+        fallback = [
+            {"id": "4:103", "name": "游戏"},
+            {"id": "4:101", "name": "聊天"},
+            {"id": "4:102", "name": "音乐"},
+            {"id": "4:105", "name": "舞蹈"},
+            {"id": "4:104", "name": "二次元"},
+            {"id": "1:1010045", "name": "王者荣耀"},
+            {"id": "1:1010032", "name": "和平精英"},
+            {"id": "1:1010014", "name": "英雄联盟"},
+        ]
+        try:
+            response = await self.transport.get(
+                signing.DOUYIN_HOME_PAGE, headers=self._headers(self._cookie)
+            )
+            if response.status_code < 400:
+                if not self._cookie:
+                    self._cookie = signing.anonymous_cookie(
+                        {"set-cookie": "\n".join(response.headers.get_list("set-cookie"))}
+                        if hasattr(response.headers, "get_list")
+                        else {"set-cookie": str(response.headers.get("set-cookie", ""))}
+                    )
+                matches = re.findall(
+                    r'\\"partition\\":\{\\"id_str\\":\\"(\d+)\\",\\"type\\":(\d+),\\"title\\":\\"([^\\"]+)\\"',
+                    response.text or "",
+                )
+                seen: set[str] = set()
+                top_cats: List[Dict[str, str]] = []
+                sub_cats: List[Dict[str, str]] = []
+                for part_id, part_type, title in matches:
+                    cid = f"{part_type}:{part_id}"
+                    name = title.strip()
+                    if not name or cid in seen:
+                        continue
+                    seen.add(cid)
+                    item = {"id": cid, "name": name}
+                    if part_type == "4":
+                        top_cats.append(item)
+                    elif part_type == "1":
+                        sub_cats.append(item)
+                merged = (top_cats + sub_cats)[:20]
+                if merged:
+                    self._categories_cache = merged
+                    return list(merged)
+        except Exception:
+            pass
+        self._categories_cache = fallback
+        return list(fallback)
+
+    async def get_recommend_rooms(self, page: int = 1, category_id: str = "") -> List[Dict[str, Any]]:
+        """获取抖音当前热门分区直播间列表（满足 RecommendProvider 协议）。"""
+        count = 15
+        offset = (max(1, int(page)) - 1) * count
+        params = dict(signing.DOUYIN_PARTITION_PARAMS)
+        params["count"] = str(count)
+        params["offset"] = str(offset)
+        cat = str(category_id or "").strip()
+        if ":" in cat:
+            part_type, part_id = cat.split(":", 1)
+            if part_type.isdigit() and part_id.isdigit():
+                params["partition_type"] = part_type
+                params["partition"] = part_id
+        cat_name = next((c["name"] for c in self._categories_cache if c["id"] == cat), "")
+        url = signing.signed_url(
+            signing.DOUYIN_PARTITION_API,
+            params,
+            user_agent=signing.DOUYIN_UA,
+            rng=self._rng,
+        )
+        response = await self.transport.get(url, headers=self._headers(await self._anonymous_cookie()))
+        if response.status_code >= 500:
+            raise NetworkFailure(f"douyin recommend HTTP {response.status_code}")
+        if response.status_code >= 400:
+            raise ApiChanged(f"douyin recommend HTTP {response.status_code}")
+        try:
+            payload = json.loads(response.text)
+        except (ValueError, TypeError) as exc:
+            raise ApiChanged(f"douyin recommend 返回非 JSON: {type(exc).__name__}") from exc
+        if not isinstance(payload, dict):
+            raise ApiChanged("douyin recommend 响应不是对象")
+
+        entries = (payload.get("data") or {}).get("data") or []
+        result: List[Dict[str, Any]] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            room = entry.get("room") if isinstance(entry.get("room"), dict) else {}
+            owner = room.get("owner") if isinstance(room.get("owner"), dict) else {}
+            rid = str(entry.get("web_rid") or owner.get("web_rid") or "").strip()
+            if not rid:
+                continue
+            cover_obj = room.get("cover") if isinstance(room.get("cover"), dict) else {}
+            cover_urls = cover_obj.get("url_list") if isinstance(cover_obj.get("url_list"), list) else []
+            cover = str(cover_urls[0] if cover_urls else "").strip()
+            view_stats = room.get("room_view_stats") if isinstance(room.get("room_view_stats"), dict) else {}
+            raw_online = view_stats.get("display_value") or room.get("user_count") or 0
+            try:
+                online = int(raw_online)
+            except (TypeError, ValueError):
+                online = 0
+            sub_part = entry.get("sub_partition") if isinstance(entry.get("sub_partition"), dict) else {}
+            main_part = entry.get("partition") if isinstance(entry.get("partition"), dict) else {}
+            area = str(sub_part.get("title") or main_part.get("title") or cat_name or "").strip()
+            result.append(
+                {
+                    "platform": self.id,
+                    "room_id": rid,
+                    "anchor_name": str(owner.get("nickname") or "").strip(),
+                    "title": str(room.get("title") or "").strip(),
+                    "cover": cover,
+                    "online": online,
+                    "area": area,
+                }
+            )
+        return result

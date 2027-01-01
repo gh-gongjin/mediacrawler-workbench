@@ -137,3 +137,21 @@ def test_sync_from_disk_is_incremental_and_direct_queries_skip_full_scan(monkeyp
         "creator_boundary": 1700000300,
         "creator_boundary_id": "103",
     }
+
+    # query_from_disk 与 get_creator_published_seconds 均复用增量索引、零文件解析
+    parsed_files.clear()
+    rows = content_index.query_from_disk("dy", creator_hash="hash_a")
+    assert [r["id"] for r in rows] == ["103", "102"]
+    timeline = content_index.get_creator_published_seconds()
+    assert timeline[("dy", "hash_a")] == [1700000200.0, 1700000300.0]
+    assert parsed_files == []
+
+    # extra_hashes 合并旧号与新号作品
+    file_b.write_text(
+        '{"aweme_id":"102","title":"新作品","creator_hash":"hash_a","create_time":1700000200}\n'
+        '{"aweme_id":"103","title":"最新作品","creator_hash":"hash_a","create_time":1700000300}\n'
+        '{"aweme_id":"201","title":"新号作品","creator_hash":"hash_new","create_time":1700000400}\n',
+        encoding="utf-8",
+    )
+    merged = content_index.query_from_disk("dy", creator_hash="hash_new", extra_hashes=["hash_a"])
+    assert [r["id"] for r in merged] == ["201", "103", "102"]

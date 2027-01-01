@@ -428,3 +428,93 @@ def test_collected_does_not_duplicate_download_for_collected_note(monkeypatch):
 
     assert body["total"] == 1
     assert body["items"][0]["source_file"].startswith("douyin/")
+
+
+def test_rebind_favorite_preserves_history_merges_collected_and_migrates_tracking(
+    tmp_path, monkeypatch
+):
+    from api.services import creator_favorites
+
+    fav_file = tmp_path / "creator_favorites.json"
+    monkeypatch.setattr(creator_favorites, "FAVORITES_PATH", fav_file)
+
+    migrated_calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        creator_favorites,
+        "_migrate_tracking",
+        lambda platform, old_id, new_id: migrated_calls.append((platform, old_id, new_id)),
+    )
+
+    old_hash = "aaaaaaaaaaaaaaaa"
+    new_hash = "bbbbbbbbbbbbbbbb"
+    old_id = "MS4wLjABAAAA_OLD_ACCOUNT"
+    new_id = "MS4wLjABAAAA_NEW_ACCOUNT"
+
+    creator_favorites.save_favorite(
+        {
+            "platform": "dy",
+            "creator_id": old_id,
+            "nickname": "抑郁鱼",
+            "creator_hash": old_hash,
+            "tags": ["重点关注"],
+        }
+    )
+    # 模拟新号之前被单独收藏过，换绑后应自动合并去重并保留标签
+    creator_favorites.save_favorite(
+        {
+            "platform": "dy",
+            "creator_id": new_id,
+            "nickname": "抑郁鱼小号",
+            "creator_hash": new_hash,
+            "tags": ["新号"],
+        }
+    )
+
+    resp = TestClient(app).post(
+        "/api/creators/favorites/rebind",
+        json={
+            "platform": "dy",
+            "old_creator_id": old_id,
+            "new_creator_id": f"https://www.douyin.com/user/{new_id}",
+            "nickname": "抑郁鱼新号",
+            "creator_hash": new_hash,
+        },
+    )
+    assert resp.status_code == 200
+    rebound = resp.json()
+    assert rebound["creator_id"] == new_id
+    assert old_id in rebound["legacy_creator_ids"]
+    assert old_hash in rebound["legacy_creator_hashes"]
+    assert set(rebound["tags"]) == {"重点关注", "新号"}
+    assert len(creator_favorites.load_favorites("dy")) == 1
+    assert migrated_calls == [("dy", old_id, new_id)]
+
+    # 查新号已采集时，应自动合并旧号 + 新号的作品
+    _patch(
+        monkeypatch,
+        {
+            "dy:1": _note("1", creator_hash=old_hash, published_at=1_700_000_000_000),
+            "dy:2": _note("2", creator_hash=new_hash, published_at=1_700_000_500_000),
+        },
+    )
+    collected_resp = _get_by_id("dy", new_id)
+    assert collected_resp.status_code == 200
+    items = collected_resp.json()["items"]
+    assert [it["id"] for it in items] == ["2", "1"]
+    assert rebound["account_status"] == "active"
+
+
+def test_set_account_status_persists_and_rebind_resets(tmp_path, monkeypatch):
+    from api.services import creator_favorites
+
+    monkeypatch.setattr(creator_favorites, "FAVORITES_PATH", tmp_path / "favs.json")
+    monkeypatch.setattr(creator_favorites, "_migrate_tracking", lambda *a: None)
+    creator_favorites.save_favorite({"platform": "dy", "creator_id": "MS4wLjABAAAA_OLD", "nickname": "抑郁鱼"})
+    assert creator_favorites.set_account_status("dy", "MS4wLjABAAAA_OLD", "deactivated") is True
+    loaded = creator_favorites.load_favorites("dy")
+    assert loaded[0]["account_status"] == "deactivated"
+
+    rebound = creator_favorites.rebind_favorite(
+        "dy", "MS4wLjABAAAA_OLD", {"creator_id": "MS4wLjABAAAA_NEW", "nickname": "抑郁鱼新号"}
+    )
+    assert rebound["account_status"] == "active"

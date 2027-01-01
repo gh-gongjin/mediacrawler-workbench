@@ -258,6 +258,7 @@ class BilibiliSite:
     def __init__(self, transport: Optional[AsyncTransport] = None, now: Any = None) -> None:
         self._transport = transport
         self._now = now
+        self._categories_cache: List[Dict[str, str]] = []
 
     @property
     def transport(self) -> AsyncTransport:
@@ -361,8 +362,28 @@ class BilibiliSite:
         """返回哔哩哔哩聊天频道的实时弹幕异步迭代器（满足 DanmakuProvider）。"""
         return stream_bilibili_danmaku(room_id, stop_event=stop_event)
 
-    async def get_recommend_rooms(self, page: int = 1) -> List[Dict[str, Any]]:
-        """获取哔哩哔哩当前热门直播间列表（按在线人气排序）。"""
+    async def get_categories(self) -> List[Dict[str, str]]:
+        """获取哔哩哔哩直播一级分区列表（满足 CategoryProvider 协议）。"""
+        if self._categories_cache:
+            return list(self._categories_cache)
+        payload = await self._get_json(
+            "https://api.live.bilibili.com/xlive/web-interface/v1/index/getWebAreaList",
+            {"source_id": 2},
+            referer="https://live.bilibili.com/",
+        )
+        items = (payload.get("data") or {}).get("data") or []
+        result = [
+            {"id": str(item.get("id")), "name": str(item.get("name") or "").strip()}
+            for item in items
+            if isinstance(item, dict) and item.get("id") and item.get("name")
+        ]
+        self._categories_cache = result
+        return list(result)
+
+    async def get_recommend_rooms(self, page: int = 1, category_id: str = "") -> List[Dict[str, Any]]:
+        """获取哔哩哔哩当前热门直播间列表（按在线人气排序），支持按一级分区筛选。"""
+        cat = str(category_id or "").strip()
+        parent_area_id = int(cat) if cat.isdigit() else 0
         payload = await self._get_json(
             "https://api.live.bilibili.com/xlive/web-interface/v1/second/getListByArea",
             {
@@ -370,7 +391,7 @@ class BilibiliSite:
                 "sort_type": "online",
                 "page_size": 20,
                 "page": max(1, int(page)),
-                "parent_area_id": 0,
+                "parent_area_id": parent_area_id,
                 "area_id": 0,
             },
             referer="https://live.bilibili.com/",

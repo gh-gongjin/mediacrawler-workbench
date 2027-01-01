@@ -103,6 +103,14 @@
     "publishFailed": {
       "title": "{{platform}} 게시 실패",
       "body": "{{title}} · {{reason}}"
+    },
+    "briefingReady": {
+      "title": "「{{name}}」 브리핑 생성 완료",
+      "body": "엄선 {{count}}건"
+    },
+    "briefingVideoReady": {
+      "title": "「{{name}}」 숏폼 영상 생성 완료",
+      "body": "총 {{count}}개 씬"
     }
   },
   "panel": {

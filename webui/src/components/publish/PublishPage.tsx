@@ -26,6 +26,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { PageTabs } from '@/components/ui/page-tabs'
 import { Switch } from '@/components/ui/switch'
 import { publishApi, summaryApi } from '@/lib/api'
 import {
@@ -686,28 +687,15 @@ export function PublishPage({ onGoSettings, onGoLibrary }: PublishPageProps) {
         </div>
       )}
 
-      <div className="mt-3 flex flex-none items-center gap-1 border-b border-line">
-        {(['works', 'records'] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setView(key)}
-            aria-selected={view === key}
-            className={cn(
-              'relative flex items-center gap-1.5 px-3 py-2 text-[12.5px] transition-colors',
-              view === key
-                ? 'font-semibold text-ink after:absolute after:inset-x-2 after:-bottom-px after:h-[2px] after:bg-ink'
-                : 'text-ink-muted hover:text-ink-secondary',
-            )}
-          >
-            {t(`tabs.${key}`)}
-            <em className="rounded-full bg-app-surface-2 px-1.5 py-[1px] font-mono text-[10px] not-italic text-ink-muted">
-              {/* 待发布只统计没发过的；已发布的算进「发布记录」 */}
-              {key === 'works' ? counts.todo ?? 0 : taskCounts.all ?? 0}
-            </em>
-          </button>
-        ))}
-      </div>
+      <PageTabs
+        className="mt-3 flex-none"
+        value={view}
+        onChange={setView}
+        items={[
+          { id: 'works', label: t('tabs.works'), count: counts.todo ?? 0 },
+          { id: 'records', label: t('tabs.records'), count: taskCounts.all ?? 0 },
+        ]}
+      />
 
       {view === 'works' ? (
         <div className="mt-3 grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto lg:grid-cols-[334px_minmax(0,1fr)] lg:overflow-hidden">

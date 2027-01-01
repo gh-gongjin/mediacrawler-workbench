@@ -230,6 +230,7 @@ def retry_task(task_id: str) -> Optional[dict[str, Any]]:
             "source_id": source_id,
             "source_name": str(row.get("source_name") or ""),
             "item_id": item_id,
+            "episode_id": str(launch.get("episode_id") or ""),
             "urls": list(launch.get("urls") or []),
             "media_url": media_url,
             "stream_headers": launch.get("stream_headers") or None,
@@ -715,12 +716,21 @@ async def _resolve_media_stream(
     item_key: str,
     media_kind: Literal["video", "audio"],
     allowed: list[str],
+    *,
+    item_id: str = "",
+    episode_id: str = "",
 ) -> tuple[str, dict[str, str]]:
-    item_id = item_key.split(":", 1)[1] if ":" in item_key else item_key
+    resolved_item_id = (item_id or "").strip() or (item_key.split(":", 1)[1] if ":" in item_key else item_key)
+    if ":ep:" in resolved_item_id:
+        resolved_item_id = resolved_item_id.split(":ep:", 1)[0]
+    invoke_params: dict[str, Any] = {"id": resolved_item_id}
+    if episode_id:
+        invoke_params["episodeId"] = episode_id
+        invoke_params["chapterId"] = episode_id
     media_res = await source_runtime.invoke_plugin(
         source_id,
         "media",
-        {"id": item_id},
+        invoke_params,
         allowed_domains=allowed,
         timeout_sec=30.0,
     )
@@ -763,6 +773,8 @@ async def _run_media_task(
     url: str,
     media_kind: Literal["video", "audio"],
     source_id: str,
+    item_id: str = "",
+    episode_id: str = "",
     stream_headers: Optional[dict[str, str]] = None,
 ) -> Optional[str]:
     allowed: list[str] = []
@@ -779,7 +791,14 @@ async def _run_media_task(
     target_url = str(url or "").strip()
     if not target_url and source_id:
         _update(task_id, stage="正在解析媒体播放地址...", percent=10)
-        target_url, picked_headers = await _resolve_media_stream(source_id, item_key, media_kind, allowed)
+        target_url, picked_headers = await _resolve_media_stream(
+            source_id,
+            item_key,
+            media_kind,
+            allowed,
+            item_id=item_id,
+            episode_id=episode_id,
+        )
         initial_headers.update(picked_headers)
     if not target_url:
         raise ValueError("未获取到可播放的媒体地址")
@@ -796,7 +815,14 @@ async def _run_media_task(
                 break
             _update(task_id, stage="播放地址失效，正在重新解析...", percent=15)
             try:
-                fresh_url, fresh_headers = await _resolve_media_stream(source_id, item_key, media_kind, allowed)
+                fresh_url, fresh_headers = await _resolve_media_stream(
+                    source_id,
+                    item_key,
+                    media_kind,
+                    allowed,
+                    item_id=item_id,
+                    episode_id=episode_id,
+                )
             except Exception:
                 fresh_url, fresh_headers = "", {}
             if fresh_url:
@@ -864,6 +890,7 @@ def enqueue_task(
     source_id: str = "",
     source_name: str = "",
     item_id: str = "",
+    episode_id: str = "",
     urls: Optional[list[str]] = None,
     media_url: str = "",
     stream_headers: Optional[dict[str, str]] = None,
@@ -904,6 +931,7 @@ def enqueue_task(
             "finished_at": "",
             "_seq": _SEQ_COUNTER,
             "_launch": {
+                "episode_id": episode_id,
                 "urls": list(urls or []),
                 "media_url": media_url,
                 "stream_headers": dict(stream_headers or {}),
@@ -950,6 +978,8 @@ def enqueue_task(
                         url=media_url,
                         media_kind="audio" if kind == "audio" else "video",
                         source_id=source_id,
+                        item_id=item_id,
+                        episode_id=episode_id,
                         stream_headers=stream_headers,
                     )
                 with _LOCK:
@@ -996,3 +1026,35 @@ def enqueue_task(
         snap = _snapshot(_TASKS[task_id])
     snap.pop("_seq", None)
     return snap
+
+
+def enqueue_series_media_tasks(
+    *,
+    source_id: str,
+    source_name: str = "",
+    item_id: str,
+    title: str = "",
+    media_kind: Literal["video", "audio"] = "video",
+    episodes: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Enqueue individual offline download tasks for each episode of a series."""
+    created: list[dict[str, Any]] = []
+    base_title = str(title or item_id or "合集").strip()
+    for idx, ep in enumerate(episodes[:100], start=1):
+        ep_id = str(ep.get("id") or "").strip()
+        if not ep_id:
+            continue
+        ep_title = str(ep.get("title") or f"第{idx}集").strip()
+        ep_url = str(ep.get("url") or "").strip()
+        task = enqueue_task(
+            kind=media_kind,
+            title=f"{base_title} · {ep_title}",
+            item_key=f"{source_id}:{item_id}:ep:{ep_id}",
+            source_id=source_id,
+            source_name=source_name or source_id,
+            item_id=item_id,
+            episode_id=ep_id,
+            media_url=ep_url,
+        )
+        created.append(task)
+    return created

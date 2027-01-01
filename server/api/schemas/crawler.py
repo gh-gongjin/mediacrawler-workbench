@@ -257,12 +257,27 @@ class CreatorFavorite(BaseModel):
     source: str = ""
     creator_hash: str = ""
     tags: list[str] = Field(default_factory=list)
+    legacy_creator_ids: list[str] = Field(default_factory=list)
+    legacy_creator_hashes: list[str] = Field(default_factory=list)
+    account_status: str = ""
     created_at: str = ""
     updated_at: str = ""
     position: int = 0
     # 未读角标：比上次查看更新的作品数与其中最新一条的时间（秒）
     unread_count: int = 0
     latest_unread_at: int = 0
+
+
+class CreatorFavoriteRebindRequest(BaseModel):
+    """Link a creator favorite to its new account while preserving legacy collected works."""
+    platform: PlatformEnum = PlatformEnum.DOUYIN
+    old_creator_id: str = Field(..., min_length=1, max_length=300)
+    new_creator_id: str = Field(..., min_length=1, max_length=2048)
+    nickname: str = ""
+    unique_id: str = ""
+    avatar: str = ""
+    source: str = ""
+    creator_hash: str = ""
 
 
 class CreatorFavoriteTagsRequest(BaseModel):
@@ -393,6 +408,7 @@ class CreatorPostsResponse(BaseModel):
     avatar: str = ""
     creator_hash: str = ""
     aweme_count: int = 0
+    account_status: str = ""
     posts: list[CreatorPost] = Field(default_factory=list)
     cursor: str = ""
     has_more: bool = False

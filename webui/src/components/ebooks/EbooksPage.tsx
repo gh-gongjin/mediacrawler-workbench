@@ -18,6 +18,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Select,
   SelectContent,
@@ -384,41 +385,19 @@ export function EbooksPage({ onGoVoices }: { onGoVoices?: () => void } = {}) {
         </div>
 
         {/* 顶栏主视图切换：我的书架（默认看书） vs 全网搜书 */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-lg border border-line bg-app-surface-2 p-0.5">
-            <button
-              type="button"
-              onClick={() => setWorkspaceTab('shelf')}
-              className={cn(
-                'flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12.5px] transition-colors',
-                workspaceTab === 'shelf'
-                  ? 'bg-ink font-medium text-app-surface'
-                  : 'text-ink-muted hover:text-ink',
-              )}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              我的书架 ({total})
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorkspaceTab('search')}
-              className={cn(
-                'flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12.5px] transition-colors',
-                workspaceTab === 'search'
-                  ? 'bg-ink font-medium text-app-surface'
-                  : 'text-ink-muted hover:text-ink',
-              )}
-            >
-              <Search className="h-3.5 w-3.5" />
-              全网搜书
-              {onlineResult && (
-                <span className="ml-0.5 rounded bg-app-surface-3 px-1.5 py-0.2 text-[10.5px] text-ink">
-                  {onlineResult.total}
-                </span>
-              )}
-            </button>
-          </div>
-        </div>
+        <PageTabs
+          value={workspaceTab}
+          onChange={setWorkspaceTab}
+          items={[
+            { id: 'shelf', label: '我的书架', icon: BookOpen, count: total },
+            {
+              id: 'search',
+              label: '全网搜书',
+              icon: Search,
+              count: onlineResult?.total,
+            },
+          ]}
+        />
       </header>
 
       {/* 双栏主工作区：与音乐内容完全一致的内边距与卡片间距 */}

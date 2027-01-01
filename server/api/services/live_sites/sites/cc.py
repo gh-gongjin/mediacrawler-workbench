@@ -57,6 +57,7 @@ class CcSite:
 
     def __init__(self, transport: Optional[AsyncTransport] = None) -> None:
         self._transport = transport
+        self._categories_cache: List[Dict[str, str]] = []
 
     @property
     def transport(self) -> AsyncTransport:
@@ -137,3 +138,57 @@ class CcSite:
             applied_quality_id=applied,
             quality_unconfirmed=bool(quality_id) and applied != quality_id,
         )
+
+    async def get_categories(self) -> List[Dict[str, str]]:
+        """获取网易 CC 游戏分类列表（满足 CategoryProvider 协议）。"""
+        if self._categories_cache:
+            return list(self._categories_cache)
+        try:
+            payload = await self._get("https://api.cc.163.com/v1/wapcc/gamecategory?catetype=1")
+            items = (
+                (payload.get("data") or {}).get("category_info", {}).get("game_list") or []
+            )
+            result = [
+                {"id": str(item.get("gametype")), "name": str(item.get("name") or "").strip()}
+                for item in items
+                if isinstance(item, dict) and item.get("gametype") is not None and item.get("name")
+            ][:20]
+            self._categories_cache = result
+            return list(result)
+        except Exception:
+            return []
+
+    async def get_recommend_rooms(self, page: int = 1, category_id: str = "") -> List[Dict[str, Any]]:
+        """获取网易 CC 当前热门直播间列表（满足 RecommendProvider 协议）。"""
+        size = 20
+        start = (max(1, int(page)) - 1) * size
+        params: Dict[str, Any] = {"format": "json", "start": start, "size": size}
+        cat = str(category_id or "").strip()
+        if cat:
+            params["gametype"] = cat
+        url = f"{signing.CC_CATEGORY_LIVE_API}?{urlencode(params)}"
+        payload = await self._get(url)
+        items = payload.get("lives") or []
+        result: List[Dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            rid = str(item.get("ccid") or item.get("cuteid") or "").strip()
+            if not rid:
+                continue
+            try:
+                online = int(item.get("visitor") or item.get("hot_score") or 0)
+            except (TypeError, ValueError):
+                online = 0
+            result.append(
+                {
+                    "platform": self.id,
+                    "room_id": rid,
+                    "anchor_name": str(item.get("nickname") or "").strip(),
+                    "title": str(item.get("title") or "").strip(),
+                    "cover": str(item.get("cover") or item.get("poster") or "").strip(),
+                    "online": online,
+                    "area": str(item.get("gamename") or "").strip(),
+                }
+            )
+        return result

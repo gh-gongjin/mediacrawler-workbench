@@ -186,6 +186,13 @@ export function PrivateComicReaderDialog({
     originX: number
     originY: number
   }>({ active: false, moved: false, startX: 0, startY: 0, originX: 0, originY: 0 })
+  const touchRef = useRef<{
+    startX: number
+    startY: number
+    pinchStartDist: number
+    pinchStartZoom: number
+    isPinching: boolean
+  }>({ startX: 0, startY: 0, pinchStartDist: 0, pinchStartZoom: 100, isPinching: false })
 
   const [showHud, setShowHud] = useState(true)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -1079,6 +1086,57 @@ export function PrivateComicReaderDialog({
               }}
               onMouseLeave={() => {
                 dragRef.current.active = false
+              }}
+              onTouchStart={(e) => {
+                if (e.touches.length === 2) {
+                  const dx = e.touches[0].clientX - e.touches[1].clientX
+                  const dy = e.touches[0].clientY - e.touches[1].clientY
+                  touchRef.current = {
+                    startX: 0,
+                    startY: 0,
+                    pinchStartDist: Math.hypot(dx, dy),
+                    pinchStartZoom: zoom,
+                    isPinching: true,
+                  }
+                } else if (e.touches.length === 1) {
+                  touchRef.current = {
+                    startX: e.touches[0].clientX,
+                    startY: e.touches[0].clientY,
+                    pinchStartDist: 0,
+                    pinchStartZoom: zoom,
+                    isPinching: false,
+                  }
+                }
+              }}
+              onTouchMove={(e) => {
+                if (touchRef.current.isPinching && e.touches.length === 2) {
+                  const dx = e.touches[0].clientX - e.touches[1].clientX
+                  const dy = e.touches[0].clientY - e.touches[1].clientY
+                  const dist = Math.hypot(dx, dy)
+                  if (touchRef.current.pinchStartDist > 10) {
+                    const scale = dist / touchRef.current.pinchStartDist
+                    const nextZoom = Math.round(
+                      Math.max(60, Math.min(300, touchRef.current.pinchStartZoom * scale)),
+                    )
+                    setZoom(nextZoom)
+                    if (nextZoom <= 100) setPan({ x: 0, y: 0 })
+                  }
+                }
+              }}
+              onTouchEnd={(e) => {
+                if (touchRef.current.isPinching) {
+                  if (e.touches.length < 2) {
+                    touchRef.current.isPinching = false
+                  }
+                  return
+                }
+                if (zoom > 105 || !e.changedTouches.length) return
+                const dx = e.changedTouches[0].clientX - touchRef.current.startX
+                const dy = e.changedTouches[0].clientY - touchRef.current.startY
+                if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                  const delta = dx < 0 ? (prefs.rtl ? -1 : 1) : prefs.rtl ? 1 : -1
+                  stepPage(delta)
+                }
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation()

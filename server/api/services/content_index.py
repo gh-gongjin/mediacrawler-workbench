@@ -405,18 +405,18 @@ def ensure_index(records: dict) -> Path:
         return path
 
 
-def query(
-    records: dict,
+def _query_db(
+    path: Path,
     platform: str,
     creator_hash: str = "",
     creator_id: str = "",
     nickname: str = "",
     unique_id: str = "",
+    extra_hashes: list[str] | None = None,
+    extra_creator_ids: list[str] | None = None,
 ) -> list[dict]:
-    """按创作者查已采集作品，返回按发布时间倒序的索引行。"""
-    path = ensure_index(records)
     key_values: list[str] = []
-    for value in (creator_id, nickname, unique_id):
+    for value in (creator_id, *(extra_creator_ids or []), nickname, unique_id):
         text = str(value or "").strip().lstrip("@")
         if not text:
             continue
@@ -425,16 +425,51 @@ def query(
         if lower != text:
             key_values.append(lower)
     key_values = list(dict.fromkeys(key_values))
-    hash_value = str(creator_hash or "").strip().lower()
+    all_hashes = list(
+        dict.fromkeys(
+            h
+            for h in (
+                str(v or "").strip().lower()
+                for v in (creator_hash, *(extra_hashes or []))
+            )
+            if h
+        )
+    )
+    extra_id_keys = list(
+        dict.fromkeys(
+            t
+            for value in (extra_creator_ids or [])
+            for t in (
+                str(value or "").strip().lstrip("@"),
+                str(value or "").strip().lstrip("@").lower(),
+            )
+            if t
+        )
+    )
 
-    if hash_value:
+    if all_hashes and extra_id_keys:
+        h_placeholders = ",".join("?" for _ in all_hashes)
+        k_placeholders = ",".join("?" for _ in extra_id_keys)
         sql = (
             "SELECT n.note_id, n.title, n.url, n.likes, n.comments, n.published_at, "
             "n.source_file, n.remote_media, n.creator_hash "
-            "FROM notes n WHERE n.platform = ? AND n.creator_hash = ? "
+            f"FROM notes n WHERE n.platform = ? AND (n.creator_hash IN ({h_placeholders}) "
+            "OR EXISTS ("
+            "SELECT 1 FROM note_keys k WHERE k.platform = n.platform "
+            "AND k.note_id = n.note_id "
+            f"AND k.key_value IN ({k_placeholders}))) "
             "ORDER BY n.sort_ts DESC, n.note_id DESC"
         )
-        params: list[object] = [platform, hash_value]
+        params: list[object] = [platform, *all_hashes, *extra_id_keys]
+    elif all_hashes:
+        placeholders = ",".join("?" for _ in all_hashes)
+        sql = (
+            "SELECT n.note_id, n.title, n.url, n.likes, n.comments, n.published_at, "
+            "n.source_file, n.remote_media, n.creator_hash "
+            f"FROM notes n WHERE n.platform = ? AND n.creator_hash IN ({placeholders}) "
+            "ORDER BY n.sort_ts DESC, n.note_id DESC"
+        )
+        params = [platform, *all_hashes]
     elif key_values:
         placeholders = ",".join("?" for _ in key_values)
         sql = (
@@ -468,6 +503,72 @@ def query(
         }
         for row in rows
     ]
+
+
+def query(
+    records: dict,
+    platform: str,
+    creator_hash: str = "",
+    creator_id: str = "",
+    nickname: str = "",
+    unique_id: str = "",
+    extra_hashes: list[str] | None = None,
+    extra_creator_ids: list[str] | None = None,
+) -> list[dict]:
+    """按创作者查已采集作品，返回按发布时间倒序的索引行。"""
+    path = ensure_index(records)
+    return _query_db(
+        path,
+        platform,
+        creator_hash=creator_hash,
+        creator_id=creator_id,
+        nickname=nickname,
+        unique_id=unique_id,
+        extra_hashes=extra_hashes,
+        extra_creator_ids=extra_creator_ids,
+    )
+
+
+def query_from_disk(
+    platform: str,
+    creator_hash: str = "",
+    creator_id: str = "",
+    nickname: str = "",
+    unique_id: str = "",
+    extra_hashes: list[str] | None = None,
+    extra_creator_ids: list[str] | None = None,
+) -> list[dict]:
+    """直接基于磁盘增量索引按创作者查已采集作品，避免 _COLLECT_LOCK 与整表重建。"""
+    path = sync_from_disk()
+    return _query_db(
+        path,
+        platform,
+        creator_hash=creator_hash,
+        creator_id=creator_id,
+        nickname=nickname,
+        unique_id=unique_id,
+        extra_hashes=extra_hashes,
+        extra_creator_ids=extra_creator_ids,
+    )
+
+
+def get_creator_published_seconds() -> dict[tuple[str, str], list[float]]:
+    """直接从增量 SQLite 索引聚合各创作者作品发布时间轴，供未读角标秒级查询。"""
+    path = sync_from_disk()
+    grouped: dict[tuple[str, str], list[float]] = {}
+    conn = sqlite3.connect(path, timeout=10)
+    try:
+        rows = conn.execute(
+            "SELECT platform, creator_hash, published_at FROM notes "
+            "WHERE creator_hash != '' AND published_at > 0"
+        ).fetchall()
+    finally:
+        conn.close()
+    for platform, creator_hash, published_at in rows:
+        grouped.setdefault((str(platform), str(creator_hash).strip().lower()), []).append(
+            float(published_at)
+        )
+    return grouped
 
 
 def get_collected_note_ids(platform: str, creator_hashes: set[str]) -> set[str]:

@@ -9,9 +9,11 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  Radio,
   RefreshCw,
   Scissors,
   Search,
+  Settings2,
   Square,
   Subtitles,
   Trash2,
@@ -47,9 +49,11 @@ import {
 import { liveApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { formatBytes } from '@/lib/format'
+import { LiveDiscoverPanel } from './LiveDiscoverPanel'
 import { PlatformStatusPanel } from './PlatformStatusPanel'
 import { LivePlayer } from './LivePlayer'
 import { activeQualityId, shouldSwitchQuality } from './qualitySelection'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Dialog,
   DialogContent,
@@ -71,7 +75,6 @@ import { isLiveSessionOpen } from '@/types/live'
 import type {
   LiveDanmakuDensity,
   LiveM3uChannel,
-  LiveRecommendItem,
   LiveRoom,
   LiveRoomSearchCandidate,
   LiveSession,
@@ -82,7 +85,7 @@ interface LivePageProps {
   onGoHighlights?: () => void
 }
 
-type ViewKey = 'workbench' | 'platforms'
+type ViewKey = 'workbench' | 'discover' | 'platforms'
 
 // 能按昵称搜直播间的平台。**后端按能力探测**决定支不支持，
 // 这里只决定「要不要显示搜索框」——两边任一不认，就是不显示搜索框。
@@ -125,11 +128,6 @@ export function LivePage({ onGoLiveSettings, onGoHighlights }: LivePageProps) {
   const [multiFullscreen, setMultiFullscreen] = useState(false)
   const [soloSid, setSoloSid] = useState('')
   const [densityMap, setDensityMap] = useState<Record<string, LiveDanmakuDensity>>({})
-  const [discoverOpen, setDiscoverOpen] = useState(false)
-  const [discoverPlatform, setDiscoverPlatform] = useState('bilibili')
-  const [discoverItems, setDiscoverItems] = useState<LiveRecommendItem[]>([])
-  const [discoverLoading, setDiscoverLoading] = useState(false)
-  const [discoverError, setDiscoverError] = useState('')
   const [iptvOpen, setIptvOpen] = useState(false)
   const [m3uUrl, setM3uUrl] = useState('')
   const [m3uText, setM3uText] = useState('')
@@ -769,78 +767,55 @@ export function LivePage({ onGoLiveSettings, onGoHighlights }: LivePageProps) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-app-bg">
-      <div className="flex h-[46px] shrink-0 items-center gap-2 border-b border-line bg-app-surface px-4">
-        <span className="mr-2 text-[11px] text-ink-faint">{t('workbench.protoLabel')}</span>
-        <button
-          type="button"
-          onClick={() => setView('workbench')}
-          className={
-            'rounded-md px-3 py-1.5 text-[11.5px] ' +
-            (view === 'workbench'
-              ? 'bg-app-surface-3 font-semibold text-ink'
-              : 'text-ink-muted hover:text-ink')
-          }
-        >
-          {t('workbench.tabWorkbench')}
-        </button>
-        <button
-          type="button"
-          onClick={() => setView('platforms')}
-          className={
-            'rounded-md px-3 py-1.5 text-[11.5px] ' +
-            (view === 'platforms'
-              ? 'bg-app-surface-3 font-semibold text-ink'
-              : 'text-ink-muted hover:text-ink')
-          }
-        >
-          {t('workbench.tabPlatforms')}
-        </button>
-        <button
-          type="button"
-          onClick={onGoLiveSettings}
-          className="rounded-md px-3 py-1.5 text-[11.5px] text-ink-muted hover:text-ink"
-        >
-          {t('settings.title')}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setDiscoverOpen(true)
-            if (discoverItems.length === 0) {
-              setDiscoverLoading(true)
-              setDiscoverError('')
-              void liveApi
-                .getRecommend(discoverPlatform)
-                .then((res) => setDiscoverItems(res.data.items))
-                .catch((err) => setDiscoverError(getApiErrorMessage(err)))
-                .finally(() => setDiscoverLoading(false))
-            }
-          }}
-          className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11.5px] text-ink-muted hover:bg-app-surface-2 hover:text-ink"
-        >
-          <Flame className="h-3.5 w-3.5 text-warn" />
-          热门发现
-        </button>
-        <button
-          type="button"
-          onClick={() => setIptvOpen(true)}
-          className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11.5px] text-ink-muted hover:bg-app-surface-2 hover:text-ink"
-        >
-          <Tv className="h-3.5 w-3.5 text-info" />
-          IPTV 导入
-        </button>
-        <span
-          className={
-            'ml-auto rounded px-2 py-1 text-[10.5px] ' +
-            (p0Pending
-              ? 'border border-info/30 bg-info-soft text-info'
-              : 'border border-good/30 bg-good-soft text-good')
-          }
-        >
-          {p0Pending ? t('common.p0Pending') : t('common.readyTag')}
-        </span>
-      </div>
+    <div className="flex h-full min-h-0 w-full flex-col bg-app-bg">
+      <header className="mb-4 flex flex-none flex-col gap-3 px-5 pt-6 lg:px-7 lg:pt-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-[20px] font-semibold tracking-tight text-ink">直播</h1>
+            <p className="mt-1 text-[12.5px] text-ink-muted">
+              浏览多平台热门直播，支持一键观看、实时弹幕、关注巡检与自动录制。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIptvOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-app-surface px-3 text-[12px] font-medium text-ink transition-colors hover:bg-app-surface-2"
+            >
+              <Tv className="h-3.5 w-3.5 text-info" />
+              IPTV 导入
+            </button>
+            <button
+              type="button"
+              onClick={onGoLiveSettings}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-app-surface px-3 text-[12px] font-medium text-ink transition-colors hover:bg-app-surface-2"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-ink-muted" />
+              {t('settings.title')}
+            </button>
+            <span
+              className={
+                'rounded-md px-2 py-1 text-[11px] font-medium ' +
+                (p0Pending
+                  ? 'border border-info/30 bg-info-soft text-info'
+                  : 'border border-good/30 bg-good-soft text-good')
+              }
+            >
+              {p0Pending ? t('common.p0Pending') : t('common.readyTag')}
+            </span>
+          </div>
+        </div>
+
+        <PageTabs
+          value={view}
+          onChange={setView}
+          items={[
+            { id: 'discover', label: '热门发现', icon: Flame },
+            { id: 'workbench', label: t('workbench.tabWorkbench'), icon: LayoutGrid },
+            { id: 'platforms', label: t('workbench.tabPlatforms'), icon: Radio },
+          ]}
+        />
+      </header>
 
       {apiError && (
         <div className="mx-4 mt-3 rounded-lg border border-bad/30 bg-bad-soft px-3 py-2 text-[11.5px] text-bad">
@@ -850,12 +825,57 @@ export function LivePage({ onGoLiveSettings, onGoHighlights }: LivePageProps) {
 
       {view === 'platforms' ? (
         <PlatformStatusPanel />
+      ) : view === 'discover' ? (
+        <LiveDiscoverPanel
+          platforms={platformsQuery.data?.items ?? []}
+          rooms={rooms}
+          addingRoom={addRoom.isPending}
+          onFollow={(item) =>
+            addRoom.mutate(
+              {
+                platform: item.platform,
+                room_id: item.room_id,
+                name: item.anchor_name || item.title,
+              },
+              {
+                onSuccess: (room) => {
+                  setSelectedRoomId(room.id)
+                  setNote(`已关注「${room.name}」`)
+                },
+                onError: (err) => setNote(getApiErrorMessage(err)),
+              },
+            )
+          }
+          onWatchNow={(item) => {
+            const existing = rooms.find(
+              (r) => r.platform === item.platform && r.room_id === item.room_id,
+            )
+            if (existing) {
+              setSelectedRoomId(existing.id)
+              setView('workbench')
+              startSession.mutate({ roomId: existing.id, record: false })
+              return
+            }
+            addRoom.mutate(
+              {
+                platform: item.platform,
+                room_id: item.room_id,
+                name: item.anchor_name || item.title,
+              },
+              {
+                onSuccess: (room) => {
+                  setSelectedRoomId(room.id)
+                  setView('workbench')
+                  startSession.mutate({ roomId: room.id, record: false })
+                  setNote(`正在打开「${room.name}」`)
+                },
+                onError: (err) => setNote(getApiErrorMessage(err)),
+              },
+            )
+          }}
+        />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-          <div className="shrink-0">
-            <h1 className="text-[17px] font-semibold text-ink">{t('workbench.title')}</h1>
-          </div>
-
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-6 lg:px-7 lg:pb-7">
           <div className="grid shrink-0 grid-cols-5 gap-px overflow-hidden rounded-xl border border-line bg-line">
             {stats.map((stat) => (
               <div key={stat.label} className="bg-app-surface px-3.5 py-3">
@@ -1961,132 +1981,6 @@ export function LivePage({ onGoLiveSettings, onGoHighlights }: LivePageProps) {
               {t('workbench.confirmAdd')}
             </button>
           </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
-        <DialogContent className="flex max-h-[82vh] max-w-[680px] flex-col">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Flame className="h-4 w-4 text-warn" />
-              热门直播发现
-            </DialogTitle>
-            <DialogDescription>
-              浏览 B站、斗鱼、虎牙当前热门直播间，一键加入关注列表。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex items-center gap-2">
-            {(
-              [
-                { id: 'bilibili', label: '哔哩哔哩' },
-                { id: 'douyu', label: '斗鱼' },
-                { id: 'huya', label: '虎牙' },
-              ] as const
-            ).map((plat) => (
-              <button
-                key={plat.id}
-                type="button"
-                onClick={() => {
-                  setDiscoverPlatform(plat.id)
-                  setDiscoverLoading(true)
-                  setDiscoverError('')
-                  void liveApi
-                    .getRecommend(plat.id)
-                    .then((res) => setDiscoverItems(res.data.items))
-                    .catch((err) => setDiscoverError(getApiErrorMessage(err)))
-                    .finally(() => setDiscoverLoading(false))
-                }}
-                className={
-                  'rounded-lg border px-3 py-1 text-[11.5px] transition-colors ' +
-                  (discoverPlatform === plat.id
-                    ? 'border-ink bg-ink text-app-surface'
-                    : 'border-line bg-app-surface text-ink-muted hover:text-ink')
-                }
-              >
-                {plat.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={discoverLoading}
-              onClick={() => {
-                setDiscoverLoading(true)
-                setDiscoverError('')
-                void liveApi
-                  .getRecommend(discoverPlatform)
-                  .then((res) => setDiscoverItems(res.data.items))
-                  .catch((err) => setDiscoverError(getApiErrorMessage(err)))
-                  .finally(() => setDiscoverLoading(false))
-              }}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-line bg-app-surface px-2.5 py-1 text-[11px] text-ink-muted hover:text-ink"
-            >
-              <RefreshCw className={discoverLoading ? 'h-3 w-3 animate-spin' : 'h-3 w-3'} />
-              刷新
-            </button>
-          </div>
-          {discoverError && (
-            <p className="rounded-lg bg-bad-soft px-3 py-2 text-[11.5px] text-bad">
-              {discoverError}
-            </p>
-          )}
-          <div className="grid min-h-[200px] flex-1 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-            {discoverLoading ? (
-              <div className="col-span-2 flex items-center justify-center py-12 text-[12px] text-ink-muted">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                正在加载热门直播间…
-              </div>
-            ) : (
-              discoverItems.map((item) => {
-                const exists = rooms.some(
-                  (r) => r.platform === item.platform && r.room_id === item.room_id,
-                )
-                return (
-                  <div
-                    key={`${item.platform}-${item.room_id}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-line bg-app-surface-2 p-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[12px] font-semibold text-ink">
-                        {item.title || item.room_id}
-                      </div>
-                      <div className="mt-0.5 truncate text-[10.5px] text-ink-muted">
-                        {item.anchor_name || item.room_id}
-                        {item.area ? ` · ${item.area}` : ''}
-                        {item.online > 0 ? ` · ${item.online} 人气` : ''}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={exists || addRoom.isPending}
-                      onClick={() =>
-                        addRoom.mutate(
-                          {
-                            platform: item.platform,
-                            room_id: item.room_id,
-                            name: item.anchor_name || item.title,
-                          },
-                          {
-                            onSuccess: (room) => {
-                              setSelectedRoomId(room.id)
-                              setNote(`已关注「${room.name}」`)
-                            },
-                          },
-                        )
-                      }
-                      className={
-                        'shrink-0 rounded-md px-2.5 py-1 text-[11px] ' +
-                        (exists
-                          ? 'bg-app-surface-3 text-ink-faint'
-                          : 'bg-ink text-app-surface hover:opacity-90')
-                      }
-                    >
-                      {exists ? '已关注' : '+ 关注'}
-                    </button>
-                  </div>
-                )
-              })
-            )}
-          </div>
         </DialogContent>
       </Dialog>
 

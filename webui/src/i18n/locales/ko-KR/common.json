@@ -30,7 +30,7 @@
     "platformConfig": "플랫폼 인증 설정",
     "publishSettings": "게시 설정",
     "models": "모델 설정",
-    "settings": "가져오기 설정",
+    "settings": "일반 설정",
     "queuePaused": "일시중지",
     "queueFull": "가득 참",
     "queuedCount": "{{count}} 대기",

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Dialog,
   DialogContent,
@@ -870,41 +871,23 @@ export function MusicPage() {
             <p className="mt-0.5 text-[11.5px] text-ink-muted">{t('page.description')}</p>
           </div>
         </div>
-        <div
-          className="inline-flex max-w-full flex-wrap self-start rounded-lg border border-line bg-app-surface-2 p-0.5 lg:flex-nowrap"
-          role="tablist"
-          aria-label={t('tab.label')}
-        >
-          {PLATFORMS.map((id) => {
-            const active = platform === id
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => switchPlatform(id)}
-                className={cn(
-                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-3 py-1.5 text-[12.5px] transition-colors',
-                  active
-                    ? 'bg-app-surface-3 font-medium text-ink'
-                    : 'text-ink-muted hover:text-ink',
-                )}
-              >
-                <span
-                  className={cn(
-                    'h-1.5 w-1.5 rounded-full',
-                    PLATFORM_DOT[id],
-                  )}
-                />
-                {/* 窄面板里放不下六个全名：换短名 + 换行，别让「酷我」被挤到横向滚动外面 */}
+        <PageTabs
+          ariaLabel={t('tab.label')}
+          value={platform}
+          onChange={switchPlatform}
+          items={PLATFORMS.map((id) => ({
+            id,
+            prefix: <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', PLATFORM_DOT[id])} />,
+            label: (
+              <>
                 <span className="hidden sm:inline">{t(`tab.${id}`)}</span>
                 <span className="sm:hidden">
                   {id === 'all' ? t('browse.all') : t(`source.short.${id}`)}
-                </span>              </button>
-            )
-          })}
-        </div>
+                </span>
+              </>
+            ),
+          }))}
+        />
       </header>
 
       {/* 宽屏下页面本身不滚：结果列表在 panel 内独立滚动；窄屏仍保留整页滚动兜底 */}

@@ -38,7 +38,17 @@ const vendorChunks: Record<string, string[]> = {
   'vendor-markdown': [
     '/node_modules/react-markdown/',
     '/node_modules/remark-gfm/',
+    '/node_modules/micromark',
+    '/node_modules/mdast-',
+    '/node_modules/hast-',
+    '/node_modules/unified/',
+    '/node_modules/unist-',
+    '/node_modules/remark-',
+    '/node_modules/rehype-',
+    '/node_modules/vfile',
   ],
+  'vendor-opencc': ['/node_modules/opencc-js/'],
+  'vendor-qrcode': ['/node_modules/qrcode/'],
   // epubjs 连同它自己的解析依赖单独成包，只在打开电子书阅读器时加载
   'vendor-ebook': [
     '/node_modules/epubjs/',

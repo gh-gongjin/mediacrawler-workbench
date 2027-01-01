@@ -1151,6 +1151,109 @@ def delete_record(payload: DeleteRecordRequest):
         _DELETE_LOCK.release()
 
 
+def _record_target_id(record: dict, kind: str, platform: str) -> str:
+    if kind == "comment":
+        return str(_first(record, COMMENT_NOTE_KEYS)).strip()
+    return _normalize_note(record, platform, "")["id"]
+
+
+def delete_records_batch(items: list[tuple[str, str, str]]) -> tuple[int, list[dict]]:
+    """Single-pass batch delete for social records and their local media.
+
+    ``items`` is a list of ``(material_id, platform, record_id)`` tuples.
+    Walks ``DATA_DIR`` once, rewrites each matching record file once, and
+    invalidates caches once instead of O(N * files).
+    """
+    if not items:
+        return 0, []
+
+    _ensure_delete_allowed()
+    failed: list[dict] = []
+    # platform -> { record_id: [material_id, ...] }
+    grouped: dict[str, dict[str, list[str]]] = {}
+    for material_id, platform, record_id in items:
+        try:
+            normalized, clean_id = _normalize_delete_target(platform, record_id)
+        except HTTPException as exc:
+            failed.append({"id": material_id, "reason": str(exc.detail)})
+            continue
+        grouped.setdefault(normalized, {}).setdefault(clean_id, []).append(material_id)
+
+    if not grouped:
+        return 0, failed
+
+    if not _DELETE_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="另一个删除操作正在进行，请稍后重试")
+
+    deleted = 0
+    try:
+        _ensure_delete_allowed()
+        matched_by_platform: dict[str, set[str]] = {p: set() for p in grouped}
+
+        if DATA_DIR.exists():
+            # 只遍历一次磁盘，按平台分组收集命中文件
+            files_to_rewrite: list[tuple[Path, str, str]] = []
+            for root, _dirs, filenames in os.walk(DATA_DIR):
+                for filename in filenames:
+                    file_path = Path(root) / filename
+                    if not _is_record_file(file_path):
+                        continue
+                    try:
+                        kind, file_platform, records = _cached_records(file_path)
+                    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                        continue
+                    wanted_ids = grouped.get(file_platform)
+                    if not wanted_ids:
+                        continue
+                    file_hit = False
+                    for record in records:
+                        rid = _record_target_id(record, kind, file_platform)
+                        if rid in wanted_ids:
+                            matched_by_platform[file_platform].add(rid)
+                            file_hit = True
+                    if file_hit:
+                        files_to_rewrite.append((file_path, kind, file_platform))
+
+            for file_path, kind, file_platform in files_to_rewrite:
+                wanted_set = set(grouped[file_platform].keys())
+
+                def _batch_matcher(
+                    record: dict,
+                    _kind: str = kind,
+                    _plat: str = file_platform,
+                    _wanted: set[str] = wanted_set,
+                ) -> bool:
+                    return _record_target_id(record, _kind, _plat) in _wanted
+
+                _rewrite_record_file(file_path, _batch_matcher)
+
+        notify_ids: list[str] = []
+        for platform, id_map in grouped.items():
+            matched_ids = matched_by_platform.get(platform, set())
+            for record_id, material_ids in id_map.items():
+                if record_id not in matched_ids:
+                    for mid in material_ids:
+                        failed.append({"id": mid, "reason": "记录不存在或已被删除"})
+                    continue
+                _remove_media_dirs(_media_target_dirs(platform, record_id))
+                deleted += len(material_ids)
+                notify_ids.extend([f"{platform}_{record_id}", record_id])
+            if matched_ids:
+                content_favorites.remove_contents(platform, matched_ids)
+
+        if deleted > 0:
+            _invalidate_caches()
+            try:
+                from .companion import notify_vault_changed
+
+                notify_vault_changed(notify_ids)
+            except Exception:
+                pass
+        return deleted, failed
+    finally:
+        _DELETE_LOCK.release()
+
+
 RUN_START_BUFFER_MS = 5_000
 RUN_END_BUFFER_MS = 10_000
 UNFINISHED_RUN_MAX_MS = 6 * 60 * 60 * 1000

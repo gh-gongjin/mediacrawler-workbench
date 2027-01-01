@@ -78,3 +78,19 @@ def test_video_cover_endpoint_404_without_local_video(tmp_path, monkeypatch):
     response = TestClient(app).get("/api/data/video-cover/dy/404")
 
     assert response.status_code == 404
+
+
+def test_is_blank_cover_skips_decode_for_large_compressed_file(tmp_path, monkeypatch):
+    large = tmp_path / "large.jpg"
+    large.write_bytes(b"\xff\xd8" + b"\x00" * (video_cover.BLANK_MAX_BYTES + 1024))
+    called = False
+
+    def fail_if_called(source):
+        nonlocal called
+        called = True
+        return True
+
+    monkeypatch.setattr(video_cover, "analyse_blank", fail_if_called)
+
+    assert video_cover.is_blank_cover(large) is False
+    assert called is False

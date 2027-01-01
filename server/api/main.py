@@ -41,6 +41,7 @@ bootstrap_runtime_env()
 PROJECT_ROOT = REPO_ROOT
 from .routers import (
     audio_extract_router,
+    briefing_router,
     cloud_protocol_router,
     companion_router,
     content_favorites_router,
@@ -50,6 +51,7 @@ from .routers import (
     data_router,
     discover_router,
     ebooks_router,
+    engines_router,
     extension_router,
     gallery_router,
     highlights_router,
@@ -58,6 +60,8 @@ from .routers import (
     knowledge_router,
     link_download_router,
     live_router,
+    mcp_http_router,
+    mcp_router,
     media_outputs_router,
     model_settings_router,
     music_router,
@@ -67,6 +71,7 @@ from .routers import (
     pan_router,
     platform_auth_router,
     publish_router,
+    semantic_router,
     source_plugins_router,
     subtitle_router,
     summary_router,
@@ -87,6 +92,7 @@ from .routers.cloud_protocol import LOCAL_ACCESS_TOKEN
 from .app_version import APP_VERSION
 from .services import auto_tracking
 from .services import keyword_radar
+from .services.briefing import scheduler as briefing_scheduler
 from .services import private_access
 
 from .services import live_patrol
@@ -158,6 +164,8 @@ class SelectiveGZipMiddleware:
         self._gzip = GZipMiddleware(app, minimum_size=1024, compresslevel=5)
 
     def _should_compress(self, path: str) -> bool:
+        if path.startswith("/mcp"):
+            return False
         if path.startswith("/api/"):
             lowered = path.lower()
             return not any(marker in lowered for marker in self._SKIP_API_MARKERS)
@@ -224,6 +232,7 @@ app.include_router(video_site_router, prefix="/api")
 app.include_router(watermark_router, prefix="/api")
 app.include_router(media_outputs_router, prefix="/api")
 app.include_router(audio_extract_router, prefix="/api")
+app.include_router(briefing_router, prefix="/api")
 app.include_router(text_extract_router, prefix="/api")
 app.include_router(publish_router, prefix="/api")
 app.include_router(source_plugins_router, prefix="/api")
@@ -238,6 +247,10 @@ app.include_router(image_maker_router, prefix="/api")
 app.include_router(websocket_router, prefix="/api")
 app.include_router(library_router, prefix="/api")
 app.include_router(knowledge_router, prefix="/api")
+app.include_router(semantic_router, prefix="/api")
+app.include_router(engines_router, prefix="/api")
+app.include_router(mcp_router, prefix="/api")
+app.include_router(mcp_http_router)
 app.include_router(companion_router, prefix="/api")
 app.include_router(wordcloud_router, prefix="/api")
 app.include_router(workflows_router, prefix="/api")
@@ -377,33 +390,45 @@ def _warm_startup_caches() -> None:
     _warm_library_cache()
 
 
+async def _start_deferred_schedulers() -> None:
+    """错峰启动非核心后台巡检任务，避免启动瞬间争抢 CPU 与磁盘 I/O。"""
+    await asyncio.sleep(2.0)
+    try:
+        keyword_radar.start_scheduler()
+        briefing_scheduler.start_scheduler()
+        live_patrol.start_scheduler()
+        live_probe_patrol.start_scheduler()
+        youtube_insights.start_reach_scheduler()
+        youtube_insights.start_sync_scheduler()
+        from .services import source_runtime
+
+        source_runtime.start_health_scheduler()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @app.on_event("startup")
 async def start_auto_tracking():
     """自动跟踪与平台登录凭证每 10 分钟定时嗅探在本服务运行期间自动生效。"""
-    notification_store.bind_loop(asyncio.get_running_loop())
-    highlights_manager.bind_loop(asyncio.get_running_loop())
-    highlights_render_manager.bind_loop(asyncio.get_running_loop())
-    highlights_auto_manager.bind_loop(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    from .services.event_bus import event_bus
+
+    event_bus.bind_loop(loop)
+    notification_store.bind_loop(loop)
+    highlights_manager.bind_loop(loop)
+    highlights_render_manager.bind_loop(loop)
+    highlights_auto_manager.bind_loop(loop)
     try:
         run_history.sweep_superseded()
     except OSError:
         pass
     auto_tracking.start_scheduler()
-    keyword_radar.start_scheduler()
-    # 开播自动录巡检：只在本服务运行期间生效，关服务即停（不做跨进程常驻）
-    live_patrol.start_scheduler()
-    # 平台探针巡检：只读验证取流链路，与开播巡检各自独立调度（§25）
-    live_probe_patrol.start_scheduler()
     from .services.obs import obs_service
 
     obs_service.start()
     platform_auth.start_periodic_sniff_scheduler()
-    youtube_insights.start_reach_scheduler()
-    youtube_insights.start_sync_scheduler()
     music_manager.start()
-    from .services import source_runtime
-
-    source_runtime.start_health_scheduler()
+    asyncio.create_task(_start_deferred_schedulers())
     threading.Thread(target=_warm_startup_caches, name="startup-cache-warmup", daemon=True).start()
 
 
@@ -415,6 +440,7 @@ async def shutdown_background_tasks():
     await youtube_insights.stop_sync_scheduler()
     await auto_tracking.stop_scheduler()
     await keyword_radar.stop_scheduler()
+    await briefing_scheduler.stop_scheduler()
     await live_patrol.stop_scheduler()
     await live_probe_patrol.stop_scheduler()
     from .services import source_runtime

@@ -536,3 +536,172 @@ async def test_page_json_gives_up_after_argus_retry(monkeypatch):
     assert page.calls == 2
     assert "ArgusSecurityPlugin" in str(excinfo.value)
     assert marked == [False]
+
+
+@pytest.mark.asyncio
+async def test_wait_for_uifid_cookie_fast_path_and_polling(monkeypatch):
+    async def fake_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(douyin_resolver.asyncio, "sleep", fake_sleep)
+
+    # 已有 UIFID 时直接返回，不调用 wait_for_load_state 或 context.cookies
+    class _NoCallPage:
+        async def wait_for_load_state(self, *args, **kwargs):
+            raise AssertionError("should not wait when UIFID already exists")
+
+    d, s = await douyin_resolver._wait_for_uifid_cookie(
+        _NoCallPage(), None, {"UIFID": "abc"}, "UIFID=abc"
+    )
+    assert d == {"UIFID": "abc"}
+    assert s == "UIFID=abc"
+
+    # 缺失 UIFID 时轮询等待页面写入 UIFID_TEMP
+    class _Ctx:
+        def __init__(self):
+            self.calls = 0
+
+        async def cookies(self):
+            self.calls += 1
+            if self.calls == 1:
+                return [{"name": "sessionid", "value": "s1"}]
+            return [
+                {"name": "sessionid", "value": "s1"},
+                {"name": "UIFID_TEMP", "value": "tmp_uifid"},
+            ]
+
+    class _Page:
+        async def wait_for_load_state(self, *args, **kwargs):
+            return None
+
+    ctx = _Ctx()
+    d2, s2 = await douyin_resolver._wait_for_uifid_cookie(
+        _Page(), ctx, {"sessionid": "s1"}, "sessionid=s1", timeout=2.0
+    )
+    assert ctx.calls == 2
+    assert d2["UIFID_TEMP"] == "tmp_uifid"
+    assert "UIFID_TEMP=tmp_uifid" in s2
+
+
+@pytest.mark.asyncio
+async def test_page_json_uifid_expired_vs_valid_session_message(monkeypatch):
+    async def fake_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(douyin_resolver.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(douyin_resolver, "_mark_api_result", lambda ok, reason="": None)
+
+    from api.services import platform_auth
+
+    class _Ctx:
+        async def cookies(self):
+            return [{"name": "sessionid", "value": "s1"}]
+
+    class _Page:
+        context = _Ctx()
+
+        async def evaluate(self, script, arg):
+            return {
+                "status": 403,
+                "body": "Blocked by ArgusSecurityPlugin Uifid Not Found",
+            }
+
+    # 登录态已过期：明确引导重新扫码（sid_guard_expired 接收 dict 并返回 (bool, str)）
+    seen_args = []
+
+    def _expired(cookie_dict):
+        seen_args.append(cookie_dict)
+        return (True, "expired")
+
+    monkeypatch.setattr(platform_auth, "sid_guard_expired", _expired)
+    with pytest.raises(DataFetchError) as exc_expired:
+        await douyin_resolver._page_aweme_json(
+            _Page(), "/aweme/v1/web/aweme/post/", {"sec_user_id": SEC_UID}
+        )
+    assert isinstance(seen_args[0], dict) and seen_args[0]["sessionid"] == "s1"
+    assert "重新扫码" in str(exc_expired.value)
+
+    # 登录态未过期：保留原始网关错误，不引导白扫码
+    monkeypatch.setattr(platform_auth, "sid_guard_expired", lambda cookie_dict: (False, ""))
+    with pytest.raises(DataFetchError) as exc_valid:
+        await douyin_resolver._page_aweme_json(
+            _Page(), "/aweme/v1/web/aweme/post/", {"sec_user_id": SEC_UID}
+        )
+    assert "重新扫码" not in str(exc_valid.value)
+    assert "有效期" not in str(exc_valid.value)
+    assert "Uifid Not Found" in str(exc_valid.value)
+
+
+@pytest.mark.asyncio
+async def test_collect_creator_posts_falls_back_to_signed_client_on_argus_block(monkeypatch):
+    async def fail_argus(*args, **kwargs):
+        raise DataFetchError("抖音接口返回的不是 JSON：Blocked by ArgusSecurityPlugin Uifid Not Found")
+
+    monkeypatch.setattr(douyin_resolver, "_page_aweme_json", fail_argus)
+    marked = []
+    monkeypatch.setattr(douyin_resolver, "_mark_api_result", lambda ok, reason="": marked.append(ok))
+
+    class _FakeClient:
+        playwright_page = object()
+
+        async def get(self, uri, params):
+            assert uri == "/aweme/v1/web/aweme/post/"
+            assert params["sec_user_id"] == SEC_UID
+            return {
+                "aweme_list": [{"aweme_id": "999", "desc": "ok"}],
+                "max_cursor": "123",
+                "has_more": False,
+            }
+
+    items, next_cursor, has_more = await douyin_resolver._collect_creator_posts(
+        _FakeClient(), SEC_UID, limit=6, cursor=""
+    )
+    assert [it["aweme_id"] for it in items] == ["999"]
+    assert next_cursor == ""
+    assert has_more is False
+    assert marked == [True]
+
+
+def test_detect_account_status_deactivated_private_and_active():
+    # 实测注销/重置特征：纯数字昵称 + 空简介 + 0 作品
+    assert (
+        douyin_resolver.detect_account_status(
+            {"status_code": 0, "user": {"nickname": "75431736919", "aweme_count": 0, "signature": "", "secret": 0}},
+            posts_count=0,
+        )
+        == "deactivated"
+    )
+    # 正常有作品的纯数字昵称不能误判为注销
+    assert (
+        douyin_resolver.detect_account_status(
+            {"status_code": 0, "user": {"nickname": "75431736919", "aweme_count": 12, "signature": ""}},
+            posts_count=0,
+        )
+        == "active"
+    )
+    assert (
+        douyin_resolver.detect_account_status(
+            {"status_code": 0, "user": {"nickname": "普通昵称", "aweme_count": 0, "secret": 1, "signature": "hi"}},
+            posts_count=0,
+        )
+        == "private"
+    )
+    assert douyin_resolver.detect_account_status({"status_code": 0}, posts_count=0) == "deactivated"
+    assert douyin_resolver.detect_account_status({}, posts_count=3) == "active"
+
+
+def test_douyin_crawler_sync_account_status_marks_deactivated(tmp_path, monkeypatch):
+    from api.services import creator_favorites
+    from media_platform.douyin.core import DouYinCrawler
+
+    monkeypatch.setattr(creator_favorites, "FAVORITES_PATH", tmp_path / "favs.json")
+    creator_favorites.save_favorite(
+        {"platform": "dy", "creator_id": SEC_UID, "nickname": "抑郁鱼"}
+    )
+    DouYinCrawler._sync_creator_account_status(
+        SEC_UID,
+        {"status_code": 0, "user": {"nickname": "75431736919", "aweme_count": 0, "signature": ""}},
+        posts_count=0,
+    )
+    loaded = creator_favorites.load_favorites("dy")
+    assert loaded[0]["account_status"] == "deactivated"

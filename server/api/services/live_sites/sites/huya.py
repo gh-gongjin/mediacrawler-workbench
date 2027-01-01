@@ -76,6 +76,7 @@ class HuyaSite:
         self._transport = transport
         self._now_ms_fn = now_ms
         self._last_ms = 0
+        self._categories_cache: List[Dict[str, str]] = []
 
     @property
     def transport(self) -> AsyncTransport:
@@ -274,11 +275,50 @@ class HuyaSite:
             quality_unconfirmed=bool(quality_id),
         )
 
-    async def get_recommend_rooms(self, page: int = 1) -> List[Dict[str, Any]]:
-        """获取虎牙热门直播间列表。"""
+    async def get_categories(self) -> List[Dict[str, str]]:
+        """获取虎牙热门游戏与娱乐分类列表（满足 CategoryProvider 协议）。"""
+        if self._categories_cache:
+            return list(self._categories_cache)
+        seen: set[str] = set()
+        result: List[Dict[str, str]] = []
+        for buss_type in (1, 8, 3):
+            if len(result) >= 20:
+                break
+            url = f"https://live.cdn.huya.com/liveconfig/game/bussLive?bussType={buss_type}"
+            try:
+                response = await self.transport.get(url, headers=signing.huya_search_headers())
+                if response.status_code >= 400:
+                    continue
+                payload = json.loads(response.text)
+            except Exception:
+                continue
+            for item in payload.get("data") or []:
+                if not isinstance(item, dict):
+                    continue
+                raw_gid = item.get("gid")
+                name = str(item.get("gameFullName") or "").strip()
+                if raw_gid is None or not name:
+                    continue
+                try:
+                    gid = str(int(raw_gid))
+                except (TypeError, ValueError):
+                    continue
+                if gid in seen:
+                    continue
+                seen.add(gid)
+                result.append({"id": gid, "name": name})
+                if len(result) >= 20:
+                    break
+        self._categories_cache = result
+        return list(result)
+
+    async def get_recommend_rooms(self, page: int = 1, category_id: str = "") -> List[Dict[str, Any]]:
+        """获取虎牙热门直播间列表，支持按游戏/分区 ID 筛选。"""
+        cat = str(category_id or "").strip()
+        game_param = f"&gameId={cat}" if cat.isdigit() else ""
         url = (
             "https://www.huya.com/cache.php?m=LiveList&do=getLiveListByPage"
-            f"&tagAll=0&page={max(1, int(page))}"
+            f"{game_param}&tagAll=0&page={max(1, int(page))}"
         )
         response = await self.transport.get(url, headers=signing.huya_search_headers())
         if response.status_code >= 500:

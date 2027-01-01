@@ -203,3 +203,58 @@ class AcfunSite:
             applied_quality_id=applied,
             quality_unconfirmed=bool(quality_id) and not applied,
         )
+
+    async def get_categories(self) -> list[Dict[str, str]]:
+        """获取 AcFun 直播分区列表（满足 CategoryProvider 协议）。"""
+        return [
+            {"id": "1", "name": "游戏"},
+            {"id": "2", "name": "娱乐"},
+            {"id": "3", "name": "虚拟偶像"},
+            {"id": "4", "name": "才艺"},
+            {"id": "5", "name": "户外"},
+            {"id": "6", "name": "二次元"},
+        ]
+
+    async def get_recommend_rooms(self, page: int = 1, category_id: str = "") -> list[Dict[str, Any]]:
+        """获取 AcFun 当前热门直播间列表（满足 RecommendProvider 协议）。"""
+        count = 20
+        pcursor = (max(1, int(page)) - 1) * count
+        params: Dict[str, Any] = {"count": count, "pcursor": pcursor}
+        cat = str(category_id or "").strip()
+        if cat.isdigit():
+            params["filters"] = json.dumps([{"filterType": 1, "filterId": int(cat)}], separators=(",", ":"))
+        url = f"{signing.ACFUN_CHANNEL_API}?{urlencode(params)}"
+        response = await self.transport.get(url, headers=_HEADERS)
+        if response.status_code >= 500:
+            raise NetworkFailure(f"acfun recommend HTTP {response.status_code}")
+        if response.status_code >= 400:
+            raise ApiChanged(f"acfun recommend HTTP {response.status_code}")
+        payload = _payload(response)
+        items = payload.get("liveList") or []
+        result: list[Dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            user = item.get("user") if isinstance(item.get("user"), dict) else {}
+            rid = str(item.get("authorId") or user.get("id") or "").strip()
+            if not rid:
+                continue
+            cover_urls = item.get("coverUrls") if isinstance(item.get("coverUrls"), list) else []
+            cover = str(cover_urls[0] if cover_urls else "").strip()
+            type_info = item.get("type") if isinstance(item.get("type"), dict) else {}
+            try:
+                online = int(item.get("onlineCount") or 0)
+            except (TypeError, ValueError):
+                online = 0
+            result.append(
+                {
+                    "platform": self.id,
+                    "room_id": rid,
+                    "anchor_name": str(user.get("name") or "").strip(),
+                    "title": str(item.get("title") or "").strip(),
+                    "cover": cover,
+                    "online": online,
+                    "area": str(type_info.get("name") or "").strip(),
+                }
+            )
+        return result

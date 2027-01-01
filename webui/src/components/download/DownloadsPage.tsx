@@ -2,6 +2,7 @@ import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { PageTabs } from '@/components/ui/page-tabs'
 import { useDataSummary } from '@/hooks/useCrawler'
 import { useLinkDownloads } from '@/hooks/useDownloads'
 import { useNavTabsStore, type DownloadsTab } from '@/store/navTabsStore'
@@ -128,33 +129,17 @@ export function DownloadsPage({
           </Button>
         </header>
 
-        <div
-          className="mb-4 inline-flex flex-none items-center gap-0.5 rounded-lg bg-app-surface-3 p-0.5"
-          role="tablist"
-          aria-label={t('tabs.label')}
-        >
-          {DOWNLOAD_TABS.map(({ id, labelKey }) => {
-            const active = tab === id
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setDownloadsTab(id)}
-                className={cn(
-                  'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12.5px] transition-colors',
-                  active
-                    ? 'bg-app-surface font-medium text-ink shadow-sm'
-                    : 'text-ink-muted hover:text-ink',
-                )}
-              >
-                {t(labelKey)}
-                <span className="num text-[11px] text-ink-faint">{counts[id]}</span>
-              </button>
-            )
-          })}
-        </div>
+        <PageTabs
+          className="mb-4 flex-none"
+          ariaLabel={t('tabs.label')}
+          value={tab}
+          onChange={setDownloadsTab}
+          items={DOWNLOAD_TABS.map(({ id, labelKey }) => ({
+            id,
+            label: t(labelKey),
+            count: counts[id],
+          }))}
+        />
 
         {tab === 'social' && (
           <SocialLibrary

@@ -47,6 +47,7 @@
     "batchAll": "すべてのバッチ",
     "sort": "並び替え",
     "sortTime": "収集日時が新しい順",
+    "sortPublished": "公開日時が新しい順",
     "sortLikes": "いいねが多い順",
     "sortSize": "サイズが大きい順",
     "clear": "フィルターを解除"

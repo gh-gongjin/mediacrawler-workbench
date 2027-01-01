@@ -9,9 +9,10 @@ import fs from 'node:fs'
 import readline from 'node:readline'
 import vm from 'node:vm'
 
-const [, , pluginPath, action, paramsJson] = process.argv
+const isWorkerMode = process.argv[2] === '--worker'
+const [, , pluginPath, action, paramsJson] = isWorkerMode ? [] : process.argv
 
-if (!pluginPath || !action) {
+if (!isWorkerMode && (!pluginPath || !action)) {
   process.stdout.write(JSON.stringify({ type: 'error', error: 'Missing pluginPath or action' }) + '\n')
   process.exit(1)
 }
@@ -44,6 +45,14 @@ try {
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
 const pending = new Map()
 let nextReqId = 1
+let activeRunId = null
+
+function rejectPendingRpcs(reason) {
+  for (const [, entry] of pending) {
+    entry.reject(new Error(reason))
+  }
+  pending.clear()
+}
 
 rl.on('line', (line) => {
   if (!line.trim()) return
@@ -54,6 +63,10 @@ rl.on('line', (line) => {
       pending.delete(msg.id)
       if (msg.error) reject(new Error(msg.error))
       else resolve(msg.result)
+    } else if (isWorkerMode && msg.type === 'run') {
+      void handleWorkerRun(msg)
+    } else if (isWorkerMode && msg.type === 'shutdown') {
+      process.exit(0)
     }
   } catch {
     // Ignore malformed host lines
@@ -64,7 +77,9 @@ function rpcCall(method, args) {
   const id = nextReqId++
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject })
-    process.stdout.write(JSON.stringify({ type: 'rpc', id, method, args }) + '\n')
+    const payload = { type: 'rpc', id, method, args }
+    if (activeRunId !== null) payload.runId = activeRunId
+    process.stdout.write(JSON.stringify(payload) + '\n')
   })
 }
 
@@ -838,7 +853,7 @@ const ParkCompat = {
       const alg = key.length === 16 ? 'aes-128-gcm' : key.length === 24 ? 'aes-192-gcm' : 'aes-256-gcm'
       const cipher = crypto.createCipheriv(alg, key, toHexOrBytes(ivBytes))
       if (aad !== undefined && aad !== null && aad !== '') {
-        cipher.setAAD(typeof aad === 'string' ? Buffer.from(aad, 'utf8') : Buffer.from(aad))
+        cipher.setAAD(toHexOrBytes(aad))
       }
       const enc = Buffer.concat([cipher.update(toHexOrBytes(plainBytes)), cipher.final()])
       return new Uint8Array(Buffer.concat([enc, cipher.getAuthTag()]))
@@ -855,7 +870,7 @@ const ParkCompat = {
       const alg = key.length === 16 ? 'aes-128-gcm' : key.length === 24 ? 'aes-192-gcm' : 'aes-256-gcm'
       const decipher = crypto.createDecipheriv(alg, key, toHexOrBytes(ivBytes))
       if (aad !== undefined && aad !== null && aad !== '') {
-        decipher.setAAD(typeof aad === 'string' ? Buffer.from(aad, 'utf8') : Buffer.from(aad))
+        decipher.setAAD(toHexOrBytes(aad))
       }
       decipher.setAuthTag(buf.subarray(buf.length - 16))
       return new Uint8Array(Buffer.concat([decipher.update(buf.subarray(0, buf.length - 16)), decipher.final()]))
@@ -1053,28 +1068,29 @@ const ParkCompat = {
   },
 }
 
-const moduleObj = { exports: {} }
-const context = vm.createContext(
-  {
-    module: moduleObj,
-    exports: moduleObj.exports,
-    host: hostBridge,
-    Park: ParkCompat,
-    console: sandboxConsole,
-    JSON,
-    Math,
-    Date,
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    TextDecoder,
-    atob,
-    btoa,
-    setTimeout,
-    clearTimeout,
-  },
-  { name: 'source-plugin-sandbox' },
-)
+function createSandboxContext(moduleObj) {
+  return vm.createContext(
+    {
+      module: moduleObj,
+      exports: moduleObj.exports,
+      host: hostBridge,
+      Park: ParkCompat,
+      console: sandboxConsole,
+      JSON,
+      Math,
+      Date,
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      TextDecoder,
+      atob,
+      btoa,
+      setTimeout,
+      clearTimeout,
+    },
+    { name: 'source-plugin-sandbox' },
+  )
+}
 
 function normalizeParkItems(rawItems, def) {
   if (!Array.isArray(rawItems)) return []
@@ -1104,9 +1120,13 @@ function normalizeParkItems(rawItems, def) {
   })
 }
 
-async function main() {
-  const code = fs.readFileSync(pluginPath, 'utf-8')
-  const script = new vm.Script(code, { filename: pluginPath })
+async function executePlugin({ code, filename, action, params }) {
+  registeredParkDef = null
+  memoryStore.clear()
+  cookieStore.clear()
+  const moduleObj = { exports: {} }
+  const context = createSandboxContext(moduleObj)
+  const script = new vm.Script(code, { filename: filename || 'plugin.js' })
   script.runInContext(context, { timeout: 5000 })
 
   // 1) Park.register(...) plugin
@@ -1130,6 +1150,7 @@ async function main() {
         homepage: typeof def.homepage === 'string' ? def.homepage : '',
         metadataOnly: Boolean(def.metadataOnly),
         networkMode: String(def?.network?.mode || 'native').toLowerCase(),
+        vpnHint: Boolean(def?.network?.vpnHint),
         hasMedia: Boolean(
           typeof def.videos === 'function' ||
             typeof def.audios === 'function' ||
@@ -1157,15 +1178,13 @@ async function main() {
         defaultFeed: typeof def.defaultFeed === 'string' ? def.defaultFeed.trim() : '',
         format: 'park',
       }
-      process.stdout.write(JSON.stringify({ type: 'done', result: manifest }) + '\n')
-      process.exit(0)
+      return manifest
     }
 
     if (typeof def.init === 'function') {
       await def.init()
     }
 
-    const params = paramsJson ? JSON.parse(paramsJson) : {}
     if (action === 'search') {
       const keyword = String(params.query || '').trim()
       const page = Number(params.page || 1)
@@ -1196,8 +1215,7 @@ async function main() {
         throw new Error('Park plugin does not implement search or feed')
       }
       const items = normalizeParkItems(res?.items || [], def)
-      process.stdout.write(JSON.stringify({ type: 'done', result: { items, page } }) + '\n')
-      process.exit(0)
+      return { items, page }
     }
 
     if (action === 'detail') {
@@ -1289,10 +1307,7 @@ async function main() {
         }
       }
       const gameUrl = String(d?.gameUrl || d?.playUrl || '')
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: {
+      return {
             ...d,
             pages,
             flatTags,
@@ -1318,10 +1333,7 @@ async function main() {
             hasGameResources: typeof def.gameResources === 'function',
             hasResolveGameResource: typeof def.resolveGameResource === 'function',
             hasTavernAsset: typeof def.tavernAsset === 'function',
-          },
-        }) + '\n',
-      )
-      process.exit(0)
+          }
     }
 
     if (action === 'chapter') {
@@ -1352,18 +1364,12 @@ async function main() {
         }
       })
       const pages = pageItems.map((p) => p.url).filter(Boolean)
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: {
+      return {
             pages,
             pageItems,
             totalPages: pageItems.length,
             hasResolveImage: typeof def.resolveImage === 'function',
-          },
-        }) + '\n',
-      )
-      process.exit(0)
+          }
     }
 
     if (action === 'resolveImage') {
@@ -1379,16 +1385,10 @@ async function main() {
         retry: Number(params.retry ?? 0),
       })
       const url = typeof res === 'string' ? res : String(res?.url || res?.src || '')
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: {
+      return {
             url,
             headers: res && typeof res === 'object' && res.headers ? res.headers : {},
-          },
-        }) + '\n',
-      )
-      process.exit(0)
+          }
     }
 
     if (action === 'onlineGame') {
@@ -1417,17 +1417,11 @@ async function main() {
       const url = normalizeOnlineGameUrl(rawUrl)
       const player =
         typeof res === 'object' && res ? normalizeOnlineGameUrl(res.player || '') : ''
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: {
+      return {
             kind: String(res?.kind || 'html'),
             url,
             ...(player ? { player } : {}),
-          },
-        }) + '\n',
-      )
-      process.exit(0)
+          }
     }
 
     if (action === 'tavernAsset') {
@@ -1435,13 +1429,7 @@ async function main() {
         throw new Error('Plugin does not implement tavernAsset')
       }
       const res = await def.tavernAsset.call(def, params.id)
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: res ?? {},
-        }) + '\n',
-      )
-      process.exit(0)
+      return res ?? {}
     }
 
     if (action === 'gameResources') {
@@ -1471,13 +1459,7 @@ async function main() {
           channels,
         }
       })
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: { items },
-        }) + '\n',
-      )
-      process.exit(0)
+      return { items }
     }
 
     if (action === 'resolveGameResource') {
@@ -1490,19 +1472,13 @@ async function main() {
         : res?.url
           ? [String(res.url)]
           : []
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: {
+      return {
             url: urls[0] || String(res?.url || ''),
             urls,
             kind: String(res?.kind || 'external'),
             extractionCode: String(res?.extractionCode || res?.code || res?.password || ''),
             archivePassword: String(res?.archivePassword || res?.extractPassword || ''),
-          },
-        }) + '\n',
-      )
-      process.exit(0)
+          }
     }
 
     if (action === 'textChapter') {
@@ -1520,27 +1496,19 @@ async function main() {
         const rawText = String(res.text || res.content || res.body || '')
         paragraphs = rawText.split(/\r?\n+/).map((s) => s.trim()).filter(Boolean)
       }
-      process.stdout.write(
-        JSON.stringify({
-          type: 'done',
-          result: {
+      return {
             title: String(res?.title || ''),
             paragraphs,
             text: paragraphs.join('\n\n'),
-          },
-        }) + '\n',
-      )
-      process.exit(0)
+          }
     }
 
     if (action === 'comments') {
       if (typeof def.comments !== 'function') {
-        process.stdout.write(JSON.stringify({ type: 'done', result: { items: [], hasNext: false } }) + '\n')
-        process.exit(0)
+        return { items: [], hasNext: false }
       }
       const res = await def.comments(params.id, { page: Number(params.page || 1) })
-      process.stdout.write(JSON.stringify({ type: 'done', result: res ?? { items: [], hasNext: false } }) + '\n')
-      process.exit(0)
+      return res ?? { items: [], hasNext: false }
     }
 
     if (action === 'reverseSearch') {
@@ -1552,8 +1520,7 @@ async function main() {
         mimeType: String(params.mimeType || 'image/jpeg'),
         fileName: String(params.fileName || 'query.jpg'),
       })
-      process.stdout.write(JSON.stringify({ type: 'done', result: res ?? { items: [] } }) + '\n')
-      process.exit(0)
+      return res ?? { items: [] }
     }
 
     if (action === 'media') {
@@ -1654,13 +1621,7 @@ async function main() {
             }
           }
           if (streams.length > 0) {
-            process.stdout.write(
-              JSON.stringify({
-                type: 'done',
-                result: { url: streams[0]?.url || '', streams, episodes: voiceEpisodes, pages: [] },
-              }) + '\n',
-            )
-            process.exit(0)
+            return { url: streams[0]?.url || '', streams, episodes: voiceEpisodes, pages: [] }
           }
         } catch (_) {
           // fall through to standard mediaFn
@@ -1677,25 +1638,13 @@ async function main() {
         const pages = Array.isArray(res?.pages)
           ? res.pages.map((p) => (typeof p === 'string' ? p : String(p?.url || ''))).filter(Boolean)
           : []
-        process.stdout.write(
-          JSON.stringify({
-            type: 'done',
-            result: { url: streams[0]?.url || '', streams, pages },
-          }) + '\n',
-        )
-        process.exit(0)
+        return { url: streams[0]?.url || '', streams, pages }
       }
       if (typeof def.voiceResource === 'function' && epId) {
         const r = await def.voiceResource.call(def, workId, epId)
         const u = typeof r === 'string' ? r : String(r?.url || r?.src || '')
         if (u) addUrl(String(r?.name || '默认音轨'), u)
-        process.stdout.write(
-          JSON.stringify({
-            type: 'done',
-            result: { url: streams[0]?.url || '', streams, pages: [] },
-          }) + '\n',
-        )
-        process.exit(0)
+        return { url: streams[0]?.url || '', streams, pages: [] }
       }
     }
 
@@ -1704,8 +1653,7 @@ async function main() {
       throw new Error(`Park plugin does not implement action: ${action}`)
     }
     const val = await fn.call(def, params)
-    process.stdout.write(JSON.stringify({ type: 'done', result: val ?? null }) + '\n')
-    process.exit(0)
+    return val ?? null
   }
 
   // 2) Native CommonJS plugin
@@ -1716,8 +1664,7 @@ async function main() {
 
   if (action === '__manifest__') {
     const manifest = plugin.manifest || {}
-    process.stdout.write(JSON.stringify({ type: 'done', result: manifest }) + '\n')
-    process.exit(0)
+    return manifest
   }
 
   const fn = plugin[action]
@@ -1725,15 +1672,43 @@ async function main() {
     throw new Error(`Plugin does not implement action: ${action}`)
   }
 
-  const params = paramsJson ? JSON.parse(paramsJson) : {}
   const result = await fn(params, hostBridge)
-  process.stdout.write(JSON.stringify({ type: 'done', result: result ?? null }) + '\n')
-  process.exit(0)
+  return result ?? null
 }
 
-main().catch((err) => {
-  process.stdout.write(
-    JSON.stringify({ type: 'error', error: err?.message || String(err) }) + '\n',
-  )
-  process.exit(1)
-})
+async function handleWorkerRun(msg) {
+  const runId = msg.runId ?? 0
+  activeRunId = runId
+  try {
+    const result = await executePlugin({
+      code: String(msg.code || ''),
+      filename: String(msg.filename || 'plugin.js'),
+      action: String(msg.action || ''),
+      params: msg.params && typeof msg.params === 'object' ? msg.params : {},
+    })
+    process.stdout.write(JSON.stringify({ type: 'done', runId, result: result ?? null }) + '\n')
+  } catch (err) {
+    rejectPendingRpcs(err?.message || String(err))
+    process.stdout.write(
+      JSON.stringify({ type: 'error', runId, error: err?.message || String(err) }) + '\n',
+    )
+  } finally {
+    activeRunId = null
+  }
+}
+
+if (!isWorkerMode) {
+  const code = fs.readFileSync(pluginPath, 'utf-8')
+  const params = paramsJson ? JSON.parse(paramsJson) : {}
+  executePlugin({ code, filename: pluginPath, action, params })
+    .then((result) => {
+      process.stdout.write(JSON.stringify({ type: 'done', result: result ?? null }) + '\n')
+      process.exit(0)
+    })
+    .catch((err) => {
+      process.stdout.write(
+        JSON.stringify({ type: 'error', error: err?.message || String(err) }) + '\n',
+      )
+      process.exit(1)
+    })
+}

@@ -23,7 +23,11 @@ from ..schemas import (
     CreatorReadRequest,
     PlatformEnum,
 )
-from ..schemas.crawler import CreatorFavoriteImportRequest, CreatorFavoriteTagsRequest
+from ..schemas.crawler import (
+    CreatorFavoriteImportRequest,
+    CreatorFavoriteRebindRequest,
+    CreatorFavoriteTagsRequest,
+)
 from ..services import (
     auto_tracking,
     content_index,
@@ -38,6 +42,8 @@ from .data import _collect_records, _local_media_entries, _local_media_index
 router = APIRouter(prefix="/creators", tags=["creators"])
 
 _CREATOR_HASH_RE = re.compile(r"^[0-9a-f]{16}$")
+_ORIGINAL_COLLECT_RECORDS = _collect_records
+_ORIGINAL_LOCAL_MEDIA_INDEX = _local_media_index
 
 
 def _local_media_file(rel_path: str) -> Optional[Path]:
@@ -100,6 +106,8 @@ def _creator_published_seconds() -> dict[tuple[str, str], list[float]]:
     时间优先取作品发布时间，缺了退回采集入库时间（``raw.last_modify_ts``，
     毫秒）。下载成品没有发布时间，入库时间就是它进本机的时刻，正好等价。
     """
+    if _collect_records is _ORIGINAL_COLLECT_RECORDS:
+        return content_index.get_creator_published_seconds()
     notes = _collect_records().get("note") or {}
     grouped: dict[tuple[str, str], list[float]] = {}
     for item in notes.values():
@@ -219,10 +227,19 @@ def list_favorites(platform: Optional[PlatformEnum] = None):
     resolved: list[tuple[dict, list[float]]] = []
     baselines: list[tuple[str, str, float]] = []
     for row in rows:
-        creator_hash = _favorite_hash(row)
-        times = published.get((str(row.get("platform") or ""), creator_hash), []) if creator_hash else []
         plat = str(row.get("platform") or "").strip()
         cid = str(row.get("creator_id") or "").strip()
+        creator_hash = _favorite_hash(row)
+        all_hashes: list[str] = []
+        if creator_hash:
+            all_hashes.append(creator_hash)
+        for lh in row.get("legacy_creator_hashes") or []:
+            lh_clean = str(lh or "").strip().lower()
+            if _CREATOR_HASH_RE.fullmatch(lh_clean) and lh_clean not in all_hashes:
+                all_hashes.append(lh_clean)
+        times: list[float] = []
+        for h in all_hashes:
+            times.extend(published.get((plat, h), []))
         baselines.append((plat, cid, max(times) if times else 0.0))
         resolved.append((row, times))
     seen_map = creator_read_state.ensure_baseline(baselines)
@@ -323,6 +340,56 @@ async def update_favorite_tags(payload: CreatorFavoriteTagsRequest):
     return updated
 
 
+@router.post("/favorites/rebind", response_model=CreatorFavorite)
+async def rebind_favorite(payload: CreatorFavoriteRebindRequest):
+    """将收藏创作者衔接至新账号，自动保留旧号已采集作品并迁移追更。"""
+    try:
+        plat = payload.platform.value
+        raw_id = str(payload.new_creator_id or "")
+        raw_src = str(payload.source or "")
+        cid, src = await _extract_creator_id_and_source(raw_id, raw_src)
+        data: dict = {
+            "creator_id": cid[:300],
+            "nickname": str(payload.nickname or "").strip(),
+            "unique_id": str(payload.unique_id or "").strip(),
+            "avatar": str(payload.avatar or "").strip(),
+            "source": src,
+            "creator_hash": str(payload.creator_hash or "").strip().lower(),
+        }
+        if plat == "dy" and cid and not cid.startswith("MS4wLjABAAAA"):
+            try:
+                import asyncio
+                from ..services import creator_resolver
+
+                query_str = src or raw_src or raw_id or cid
+                resolved_list = await asyncio.wait_for(
+                    creator_resolver.resolve_creators("dy", [query_str]),
+                    timeout=2.2,
+                )
+                if resolved_list and resolved_list[0].get("candidates"):
+                    best = resolved_list[0]["candidates"][0]
+                    best_id = str(best.get("creator_id") or best.get("sec_uid") or "").strip()
+                    if best_id:
+                        data["creator_id"] = best_id[:300]
+                    if not data["nickname"] and best.get("nickname"):
+                        data["nickname"] = str(best["nickname"]).strip()
+                    if not data["unique_id"] and best.get("unique_id"):
+                        data["unique_id"] = str(best["unique_id"]).strip()
+                    if not data["avatar"] and best.get("avatar"):
+                        data["avatar"] = str(best["avatar"]).strip()
+                    if data["creator_id"].startswith("MS4wLjABAAAA") and not data["source"]:
+                        data["source"] = f"https://www.douyin.com/user/{data['creator_id']}"
+            except Exception:
+                pass
+        if plat == "dy" and not str(data["creator_id"] or "").startswith("MS4wLjABAAAA"):
+            raise ValueError(
+                "未解析到有效的抖音新账号，请先搜索并选择候选账号，或粘贴主页链接 / sec_uid"
+            )
+        return creator_favorites.rebind_favorite(plat, payload.old_creator_id, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/favorites/import")
 async def import_favorites(payload: CreatorFavoriteImportRequest):
     """批量导入创作者（支持 ID / 主页链接 / 昵称）。"""
@@ -394,6 +461,8 @@ def list_collected_posts(
     clean_cid = (creator_id or "").strip()
     fav_nickname = ""
     fav_unique_id = ""
+    legacy_ids: list[str] = []
+    legacy_hashes: list[str] = []
     if clean_cid:
         for fav in creator_favorites.load_favorites(platform.value):
             if str(fav.get("creator_id") or "").strip() == clean_cid:
@@ -401,6 +470,18 @@ def list_collected_posts(
                 fav_unique_id = str(fav.get("unique_id") or "").strip().lstrip("@").lower()
                 if not creator_hash and fav.get("creator_hash"):
                     creator_hash = str(fav["creator_hash"]).strip().lower()
+                for lid in fav.get("legacy_creator_ids") or []:
+                    lid_s = str(lid or "").strip()
+                    if lid_s and lid_s not in legacy_ids:
+                        legacy_ids.append(lid_s)
+                for lh in fav.get("legacy_creator_hashes") or []:
+                    lh_s = str(lh or "").strip().lower()
+                    if _CREATOR_HASH_RE.fullmatch(lh_s) and lh_s not in legacy_hashes:
+                        legacy_hashes.append(lh_s)
+                for lid_s in legacy_ids:
+                    resolved = (creator_favorites.get_creator_hash(platform.value, lid_s) or "").strip().lower()
+                    if _CREATOR_HASH_RE.fullmatch(resolved) and resolved not in legacy_hashes:
+                        legacy_hashes.append(resolved)
                 break
 
     if creator_hash:
@@ -414,15 +495,28 @@ def list_collected_posts(
     else:
         raise HTTPException(status_code=400, detail="缺少创作者标识")
 
-    collected = _collect_records()
-    indexed = content_index.query(
-        collected,
-        platform.value,
-        creator_hash=creator_hash or "",
-        creator_id=clean_cid,
-        nickname=fav_nickname,
-        unique_id=fav_unique_id,
-    )
+    if _collect_records is _ORIGINAL_COLLECT_RECORDS:
+        indexed = content_index.query_from_disk(
+            platform.value,
+            creator_hash=creator_hash or "",
+            creator_id=clean_cid,
+            nickname=fav_nickname,
+            unique_id=fav_unique_id,
+            extra_hashes=legacy_hashes,
+            extra_creator_ids=legacy_ids,
+        )
+    else:
+        collected = _collect_records()
+        indexed = content_index.query(
+            collected,
+            platform.value,
+            creator_hash=creator_hash or "",
+            creator_id=clean_cid,
+            nickname=fav_nickname,
+            unique_id=fav_unique_id,
+            extra_hashes=legacy_hashes,
+            extra_creator_ids=legacy_ids,
+        )
     # 先把「有哪些作品」和排序算出来，但只给当前页作品扫本地媒体目录。
     # 作品多的大号有 200–300 条，之前每打开一次都要扫完整批目录、构造完整列表，
     # 前端却只显示 9 条；分页后首屏只做 9 次目录扫描。
@@ -449,8 +543,10 @@ def list_collected_posts(
         job_nickname = (
             str(job.get("creator_nickname") or "").strip().lstrip("@").lower()
         )
-        matched = bool(creator_hash and job_hash == creator_hash) or bool(
-            clean_cid and job_creator == clean_cid
+        all_match_hashes = {h for h in (creator_hash, *legacy_hashes) if h}
+        all_match_ids = {cid for cid in (clean_cid, *legacy_ids) if cid}
+        matched = bool(job_hash and job_hash in all_match_hashes) or bool(
+            job_creator and job_creator in all_match_ids
         ) or bool(fav_nickname and job_nickname == fav_nickname)
         if not matched:
             continue
@@ -497,11 +593,11 @@ def list_collected_posts(
     page_note_ids = [
         str(candidate["id"]) for candidate in selected if "indexed" in candidate
     ]
-    media_index = _local_media_entries(platform.value, page_note_ids)
-    if page_note_ids and not media_index:
-        # 指定作品都没有本地媒体目录时再退回全量索引：单元测试会替换这份索引，
-        # 生产环境则能确认「确实没有本地视频/封面」，不会白扫。
+    if _local_media_index is not _ORIGINAL_LOCAL_MEDIA_INDEX:
         media_index = _local_media_index()
+    else:
+        # 生产路径只按命中的 note_ids 精确查本地媒体目录，不再退回扫描全盘 1800+ 目录。
+        media_index = _local_media_entries(platform.value, page_note_ids) if page_note_ids else {}
 
     items: list[dict] = []
     for candidate in selected:

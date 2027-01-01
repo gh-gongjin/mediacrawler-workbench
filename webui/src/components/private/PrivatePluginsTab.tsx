@@ -1,4 +1,5 @@
-import { ExternalLink, Loader2, Plus, RefreshCw, Settings2, Star, Trash2 } from 'lucide-react'
+import { useRef } from 'react'
+import { Download, ExternalLink, Loader2, Plus, RefreshCw, Settings2, Star, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -54,6 +55,10 @@ interface PrivatePluginsTabProps {
   onOpenPluginConfig: (plugin: SourcePluginInfo) => void
   onTestPlugin: (plugin: SourcePluginInfo) => void
   onDeletePlugin: (plugin: SourcePluginInfo) => void
+  exportingBundle?: boolean
+  importingBundle?: boolean
+  onExportBundle?: () => void
+  onImportBundle?: (file: File) => void
 }
 
 export function PrivatePluginsTab({
@@ -90,7 +95,12 @@ export function PrivatePluginsTab({
   onOpenPluginConfig,
   onTestPlugin,
   onDeletePlugin,
+  exportingBundle = false,
+  importingBundle = false,
+  onExportBundle,
+  onImportBundle,
 }: PrivatePluginsTabProps) {
+  const bundleInputRef = useRef<HTMLInputElement>(null)
   const isBatchChecking = checkingAllHealth || Boolean(healthStatus?.checking_now)
   const totalCount = healthStatus?.total || 0
   const completedCount = healthStatus?.completed || 0
@@ -128,6 +138,49 @@ export function PrivatePluginsTab({
                 : '检测中...'
               : '立即检测全部'}
           </Button>
+          {onExportBundle && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exportingBundle || plugins.length === 0}
+              onClick={onExportBundle}
+            >
+              {exportingBundle ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              导出插件包
+            </Button>
+          )}
+          {onImportBundle && (
+            <>
+              <input
+                ref={bundleInputRef}
+                type="file"
+                accept=".zip"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) onImportBundle(file)
+                  e.target.value = ''
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={importingBundle}
+                onClick={() => bundleInputRef.current?.click()}
+              >
+                {importingBundle ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                导入插件包
+              </Button>
+            </>
+          )}
           <Button variant="outline" size="sm" onClick={onOpenManifestImport}>
             从清单 URL 批量导入
           </Button>

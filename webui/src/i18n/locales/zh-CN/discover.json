@@ -81,6 +81,7 @@
     "likes": "{{count}} 赞",
     "previewNote": "预览只取标题与封面，未勾选的作品不会入库",
     "lastRunLabel": "上次预览 {{time}} · {{count}} 条",
+    "coverExpiredHint": "有 {{count}} 条预览封面已失效（可能为历史快照），请重新点击「拉取推荐」获取最新封面",
     "goLibrary": "查看素材库 ↗",
     "emptyPreview": "还没有预览。先点「拉取推荐」看看这一轮有什么，再勾选要采集的作品。",
     "notSupported": "待接入",

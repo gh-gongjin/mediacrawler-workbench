@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import {
   BookOpen,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   FileText,
   FolderOpen,
   Images,
+  Languages,
   Loader2,
   Maximize2,
   Music2,
@@ -27,6 +29,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ArticleBody } from './ArticleBody'
+import { VideoLocalizeDialog } from './VideoLocalizeDialog'
 import {
   Dialog,
   DialogContent,
@@ -43,6 +46,7 @@ import { useRecords } from '@/hooks/useCrawler'
 import { useVideoSubtitles } from '@/hooks/useVideoSubtitles'
 import { formatBytes, formatNumber, formatRecordDate } from '@/lib/format'
 import { materialDate } from '@/lib/materialTime'
+import { semanticApi, triggerBlobDownload } from '@/lib/semanticMcpApi'
 import { cn } from '@/lib/utils'
 import { toggleVideoFullscreen } from '@/lib/videoFullscreen'
 import { ExpandableCommentThreadList } from '@/components/data/RecordDetailDialog'
@@ -508,9 +512,11 @@ export function MaterialDetailPanel({
   const [galleryIndex, setGalleryIndex] = useState(0)
   // 摘要就地铺满详情弹窗，不另起一层弹窗；换素材时复位
   const [summaryOpen, setSummaryOpen] = useState(false)
+  const [localizeOpen, setLocalizeOpen] = useState(false)
   useEffect(() => {
     setGalleryIndex(0)
     setSummaryOpen(false)
+    setLocalizeOpen(false)
   }, [material?.id])
   const open = material !== null
   const preview = material ? materialPreviewUrl(material) : null
@@ -1062,6 +1068,37 @@ export function MaterialDetailPanel({
                     {t('detail.openFolder')}
                   </Button>
                 )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={async () => {
+                    try {
+                      const { blob, filename } = await semanticApi.exportMarkdown({
+                        items: [material as unknown as Record<string, unknown>],
+                        include_frontmatter: true,
+                      })
+                      triggerBlobDownload(blob, filename)
+                      toast.success(`已导出 ${filename}`)
+                    } catch {
+                      toast.error('导出 Markdown 失败')
+                    }
+                  }}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  导出 MD
+                </Button>
+                {material.local && isVideoFile(material.local_path) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setLocalizeOpen(true)}
+                  >
+                    <Languages className="h-3.5 w-3.5" />
+                    一键译制
+                  </Button>
+                )}
                 {!material.local && Boolean(material.url) && (
                   <Button
                     size="sm"
@@ -1160,6 +1197,12 @@ export function MaterialDetailPanel({
           </>
         )}
       </DialogContent>
+      <VideoLocalizeDialog
+        open={localizeOpen}
+        onOpenChange={setLocalizeOpen}
+        mediaPath={localPath}
+        title={material?.title ?? ''}
+      />
     </Dialog>
   )
 }

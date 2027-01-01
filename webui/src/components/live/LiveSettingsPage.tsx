@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useDownloadSettings } from '@/hooks/useDownloads'
 import { useLiveSettings, useSaveLiveSettings } from '@/hooks/useLive'
 import { liveApi } from '@/lib/api'
+import { PageTabs } from '@/components/ui/page-tabs'
 import { Stepper } from '@/components/ui/stepper'
 import { ObsControlPanel } from './ObsControlPanel'
 import {
@@ -152,30 +153,15 @@ export function LiveSettingsPage({ onGoLive }: LiveSettingsPageProps) {
         </button>
       </div>
 
-      <div className="mt-3 flex items-center gap-2 border-b border-line pb-2.5">
-        <button
-          type="button"
-          onClick={() => setActiveTab('recording')}
-          className={
-            activeTab === 'recording'
-              ? 'rounded-md bg-ink px-3 py-1.5 text-[12px] font-medium text-app-surface'
-              : 'rounded-md border border-line bg-app-surface px-3 py-1.5 text-[12px] text-ink-muted hover:text-ink'
-          }
-        >
-          直播录制设置
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('obs')}
-          className={
-            activeTab === 'obs'
-              ? 'rounded-md bg-ink px-3 py-1.5 text-[12px] font-medium text-app-surface'
-              : 'rounded-md border border-line bg-app-surface px-3 py-1.5 text-[12px] text-ink-muted hover:text-ink'
-          }
-        >
-          OBS Studio 联动
-        </button>
-      </div>
+      <PageTabs
+        className="mt-3"
+        value={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: 'recording', label: '直播录制设置' },
+          { id: 'obs', label: 'OBS Studio 联动' },
+        ]}
+      />
 
       {activeTab === 'obs' ? (
         <div className="mt-4">

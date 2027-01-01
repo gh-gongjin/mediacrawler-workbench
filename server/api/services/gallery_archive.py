@@ -59,6 +59,10 @@ def _write_all_progress(data: dict[str, dict[str, Any]]) -> None:
         os.replace(tmp, target)
 
 
+def list_all_progress() -> dict[str, dict[str, Any]]:
+    return _read_all_progress()
+
+
 def get_progress(item_key: str) -> dict[str, Any]:
     key = str(item_key or "").strip()
     all_prog = _read_all_progress()

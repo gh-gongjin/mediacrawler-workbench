@@ -7,6 +7,27 @@ export interface ModelProvider {
   protocol?: 'openai' | 'anthropic' | string
 }
 
+export interface SavedModelItem {
+  id: string
+  label: string
+  provider: string
+  base_url: string
+  model: string
+  api_key: string
+  has_api_key: boolean
+  is_active: boolean
+}
+
+export interface SavedModelUpsert {
+  id?: string
+  label?: string
+  provider: string
+  base_url: string
+  model: string
+  api_key: string
+  activate?: boolean
+}
+
 export interface ModelSettings {
   provider: string
   base_url: string
@@ -14,6 +35,7 @@ export interface ModelSettings {
   api_key: string
   configured: boolean
   providers: ModelProvider[]
+  saved_models?: SavedModelItem[]
 }
 
 export interface ModelSettingsUpdate {

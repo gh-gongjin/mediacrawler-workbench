@@ -95,8 +95,14 @@ export function DuplicatesDialog({
                     disabled={cleanupMutation.isPending}
                     onClick={() => cleanupMutation.mutate(allDuplicateIds)}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    一键清理全部副本 ({allDuplicateIds.length})
+                    {cleanupMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
+                    {cleanupMutation.isPending
+                      ? '正在清理…'
+                      : `一键清理全部副本 (${allDuplicateIds.length})`}
                   </Button>
                 )}
               </div>

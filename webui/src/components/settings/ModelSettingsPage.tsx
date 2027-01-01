@@ -6,8 +6,10 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Plus,
   ShieldCheck,
   Sparkles,
+  Trash2,
   XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -24,6 +26,7 @@ import type {
   ModelSettings,
   ModelSettingsTestResponse,
   ModelSettingsUpdate,
+  SavedModelItem,
 } from '@/types/modelSettings'
 
 function toDraft(value: ModelSettings): ModelSettingsUpdate {
@@ -98,6 +101,48 @@ export function ModelSettingsPage() {
         model: '',
       }),
   })
+
+  const upsertSaved = useMutation({
+    mutationFn: async (payload: ModelSettingsUpdate & { activate?: boolean }) =>
+      (await modelSettingsApi.upsertSaved(payload)).data,
+    onSuccess: (data) => {
+      queryClient.setQueryData(['modelSettings'], data)
+      toast.success('已加入多模型池（不影响当前默认模型）')
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error) || '加入多模型池失败'),
+  })
+
+  const activateSaved = useMutation({
+    mutationFn: async (modelId: string) => (await modelSettingsApi.activateSaved(modelId)).data,
+    onSuccess: (data) => {
+      queryClient.setQueryData(['modelSettings'], data)
+      toast.success(`已切换默认模型为 ${data.model}`)
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error) || '切换默认模型失败'),
+  })
+
+  const deleteSaved = useMutation({
+    mutationFn: async (modelId: string) => (await modelSettingsApi.deleteSaved(modelId)).data,
+    onSuccess: (data) => {
+      queryClient.setQueryData(['modelSettings'], data)
+      toast.success('已从多模型池移除')
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error) || '移除失败'),
+  })
+
+  const loadSavedIntoDraft = (item: SavedModelItem) => {
+    setShowKey(false)
+    setKeyByProvider((current) => ({ ...current, [item.provider]: item.api_key }))
+    setDraft({
+      provider: item.provider,
+      base_url: item.base_url,
+      model: item.model,
+      api_key: item.api_key,
+    })
+    setTestResult(null)
+  }
+
+  const savedModels = saved?.saved_models ?? []
 
   const dirty = saved ? !isSameDraft(draft, toDraft(saved)) : false
   const configured = Boolean(saved?.configured)
@@ -313,6 +358,17 @@ export function ModelSettingsPage() {
                 {testing && <Loader2 className="animate-spin" />}
                 {testing ? t('models.testing') : t('models.test')}
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={upsertSaved.isPending || !draft.base_url.trim() || !draft.model.trim()}
+                onClick={() => upsertSaved.mutate({ ...draft, activate: false })}
+                className="gap-1.5"
+              >
+                {upsertSaved.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                加入多模型池
+              </Button>
               {testResult && (
                 <span
                   className={cn(
@@ -340,6 +396,81 @@ export function ModelSettingsPage() {
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 flex-none text-ink-faint" />
               <div>{t('models.privacy')}</div>
             </div>
+
+            {savedModels.length > 0 && (
+              <div className="mt-4 rounded-xl border border-line bg-app-surface-2/60 p-3.5">
+                <div className="mb-2 flex items-center justify-between">
+                  <div className="text-[12.5px] font-semibold text-ink">
+                    已保存的模型（多模型池 · {savedModels.length}）
+                  </div>
+                  <span className="text-[11px] text-ink-faint">
+                    可在「AI 简报 → 主题档案」里为评分与撰写分别指定不同模型
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                  {savedModels.map((item) => (
+                    <div
+                      key={item.id}
+                      className={cn(
+                        'flex items-center justify-between gap-2 rounded-lg border px-3 py-2',
+                        item.is_active
+                          ? 'border-good/30 bg-good-soft/50'
+                          : 'border-line bg-app-surface',
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[12.5px] font-medium text-ink">
+                            {item.label || item.model}
+                          </span>
+                          {item.is_active && (
+                            <span className="shrink-0 rounded bg-good-soft px-1.5 py-0.5 text-[10px] font-medium text-good">
+                              当前默认
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate font-mono text-[10.5px] text-ink-faint">
+                          {item.model}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {!item.is_active && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={activateSaved.isPending}
+                            onClick={() => activateSaved.mutate(item.id)}
+                            className="h-7 px-2 text-[11px]"
+                          >
+                            设为默认
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => loadSavedIntoDraft(item)}
+                          className="h-7 px-2 text-[11px]"
+                        >
+                          载入
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={deleteSaved.isPending}
+                          onClick={() => deleteSaved.mutate(item.id)}
+                          className="h-7 px-2 text-ink-muted hover:text-bad"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 

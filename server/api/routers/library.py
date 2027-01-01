@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -48,6 +49,7 @@ from .data import (
     _local_media_index,
     _media_signature,
     delete_record,
+    delete_records_batch,
 )
 
 router = APIRouter(prefix="/library", tags=["library"])
@@ -343,6 +345,17 @@ def _material_time(material: dict) -> float:
         if isinstance(value, (int, float)):
             return float(value)
     return 0.0
+
+
+def _publish_time(material: dict) -> float:
+    """作品发布时间；缺失时退回整理/下载落库时间。"""
+    value = material.get("published_at")
+    if isinstance(value, (int, float)):
+        return float(value)
+    return _material_time(material)
+
+
+_BATCH_BURST_GAP_SEC = 300.0
 
 
 def _social_materials() -> list[dict]:
@@ -1422,35 +1435,83 @@ def _sorted_materials(materials: list[dict], sort: str) -> list[dict]:
     def likes(material: dict) -> int:
         return int((material.get("stats") or {}).get("likes") or 0)
 
+    if sort == "published":
+        return sorted(
+            materials,
+            key=lambda m: (-_publish_time(m), -_material_time(m), str(m.get("id") or "")),
+        )
     if sort == "likes":
         return sorted(materials, key=likes, reverse=True)
     if sort == "size":
         return sorted(materials, key=size, reverse=True)
-    # sort=time 对应界面上的「最新整理」：
-    # 针对多集短剧/分集视频，并发下载完成的时间往往是乱序的。
-    # 因此同一剧集分组（batch_id 或同剧名分集）整体按该组最新的整理时间排序，但组内各集按集数正序（第1集、第2集...）排列。
+    # sort=time 对应界面上的「最新采集」：
+    # 1. 多集短剧/分集视频：同一剧集分组整体按该组最新采集时间排前，组内按集数正序排列。
+    # 2. 创作者批量采集（同 batch_id + platform + creator，采集时间间隔 <= _BATCH_BURST_GAP_SEC）：
+    #    平台接口按「最新→最老」逐页抓，导致最老作品最后落库、collected_at 最大。
+    #    这里把同一次连续采集聚成一个簇，簇整体按簇内最大采集时间排前，簇内按发布时间倒序。
 
-    group_max_time: dict[str, int] = {}
+    group_max_time: dict[str, float] = {}
     group_has_episodes: set[str] = set()
     for item in materials:
         gkey = _series_group_key(item)
         if not gkey:
             continue
         t = _material_time(item)
-        if t > group_max_time.get(gkey, 0):
+        if t > group_max_time.get(gkey, 0.0):
             group_max_time[gkey] = t
         if item.get("episode_index") is not None:
             group_has_episodes.add(gkey)
 
-    def _time_and_episode_key(material: dict) -> tuple[int, str, int, int, str]:
+    burst_buckets: dict[tuple[str, str, str], list[dict]] = {}
+    for item in materials:
+        gkey = _series_group_key(item)
+        if gkey and gkey in group_has_episodes:
+            continue
+        bid = str(item.get("batch_id") or "").strip()
+        creator_key = str(item.get("creator_hash") or item.get("author") or "").strip().lower()
+        if not bid or not creator_key:
+            continue
+        platform = str(item.get("platform") or "").strip().lower()
+        burst_buckets.setdefault((bid, platform, creator_key), []).append(item)
+
+    item_burst_info: dict[int, tuple[float, str]] = {}
+    for (bid, platform, creator_key), bucket in burst_buckets.items():
+        if len(bucket) < 2:
+            continue
+        ordered = sorted(bucket, key=_material_time)
+        clusters: list[list[dict]] = []
+        current: list[dict] = [ordered[0]]
+        prev_t = _material_time(ordered[0])
+        for x in ordered[1:]:
+            curr_t = _material_time(x)
+            if curr_t - prev_t > _BATCH_BURST_GAP_SEC:
+                clusters.append(current)
+                current = [x]
+            else:
+                current.append(x)
+            prev_t = curr_t
+        clusters.append(current)
+        for idx, cluster in enumerate(clusters):
+            if len(cluster) < 2:
+                continue
+            anchor = max(_material_time(x) for x in cluster)
+            ckey = f"burst::{bid}::{platform}::{creator_key}::{idx}"
+            for x in cluster:
+                item_burst_info[id(x)] = (anchor, ckey)
+
+    def _time_and_episode_key(material: dict) -> tuple[float, str, int, int, float, str]:
         gkey = _series_group_key(material)
         ep = material.get("episode_index")
         if gkey and gkey in group_has_episodes:
             anchor_time = group_max_time.get(gkey, _material_time(material))
             has_ep_rank = 0 if isinstance(ep, int) else 1
             ep_num = int(ep) if isinstance(ep, int) else 999999
-            return (-anchor_time, gkey, has_ep_rank, ep_num, str(material.get("title") or ""))
-        return (-_material_time(material), "", 0, 0, str(material.get("id") or ""))
+            return (-anchor_time, gkey, has_ep_rank, ep_num, 0.0, str(material.get("title") or ""))
+        burst = item_burst_info.get(id(material))
+        if burst is not None:
+            cluster_anchor, cluster_key = burst
+            return (-cluster_anchor, cluster_key, 0, 0, -_publish_time(material), str(material.get("id") or ""))
+        return (-_material_time(material), "", 0, 0, -_publish_time(material), str(material.get("id") or ""))
 
     return sorted(materials, key=_time_and_episode_key)
 
@@ -1823,7 +1884,7 @@ async def list_materials(
     path: Optional[str] = None,
     since: Optional[str] = None,
     until: Optional[str] = None,
-    sort: str = Query("time", pattern="^(time|likes|size)$"),
+    sort: str = Query("time", pattern="^(time|published|likes|size)$"),
     page: int = Query(1, ge=1),
     page_size: int = Query(24, ge=1, le=2000),
 ):
@@ -1934,6 +1995,7 @@ async def delete_materials(payload: DeleteRequest):
 
     deleted = 0
     failed: list[dict] = []
+    social_batch: list[tuple[str, str, str]] = []
     for material_id in payload.ids:
         source, _, remainder = str(material_id).partition(":")
         try:
@@ -1944,7 +2006,8 @@ async def delete_materials(payload: DeleteRequest):
                     await link_download_manager.delete(remainder, delete_file=True)
                 else:
                     platform, _, note_id = remainder.partition(":")
-                    delete_record(DeleteRecordRequest(platform=platform, id=note_id))
+                    social_batch.append((material_id, platform, note_id))
+                    continue
             elif source in (SOURCE_VIDEO, SOURCE_WEB):
                 job_id = remainder.partition(":")[2] or remainder
                 await link_download_manager.delete(job_id, delete_file=True)
@@ -1994,8 +2057,24 @@ async def delete_materials(payload: DeleteRequest):
             )
         except LinkDownloadError as exc:
             failed.append({"id": material_id, "reason": exc.message})
+    if social_batch:
+        try:
+            batch_deleted, batch_failed = await asyncio.to_thread(
+                delete_records_batch, social_batch
+            )
+            deleted += batch_deleted
+            failed.extend(batch_failed)
+        except HTTPException as exc:
+            for mid, _p, _rid in social_batch:
+                failed.append({"id": mid, "reason": str(exc.detail)})
     if deleted > 0:
         invalidate_materials_cache()
+        try:
+            from ..services.event_bus import event_bus
+
+            event_bus.publish("library.changed", {"deleted": deleted})
+        except Exception:
+            pass
         try:
             from .companion import notify_vault_changed
 

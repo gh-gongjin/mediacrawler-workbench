@@ -34,6 +34,9 @@ _FRAME_SEMAPHORE = threading.Semaphore(FRAME_WORKERS)
 # 正常画面哪怕偏暗也会有一批亮像素，两个条件同时满足才判黑。
 BLANK_LUMA = 28
 BLANK_BRIGHT_RATIO = 0.01
+# 纯黑图在有损/无损压缩格式下通常只有几 KB；超过该阈值直接判定非黑，免去批量列表的 Pillow 解码开销
+BLANK_MAX_BYTES = 48 * 1024
+_COMPRESSED_COVER_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 _BLANK_CACHE: dict[tuple[str, int, int], bool] = {}
 _BLANK_CACHE_MAX = 4096
 _BLANK_LOCK = threading.Lock()
@@ -64,6 +67,11 @@ def is_blank_cover(source: Path) -> bool:
         if not source.is_file():
             return False
     except OSError:
+        return False
+    if (
+        source.suffix.lower() in _COMPRESSED_COVER_EXTS
+        and stat_result.st_size > BLANK_MAX_BYTES
+    ):
         return False
     key = (str(source), stat_result.st_mtime_ns, stat_result.st_size)
     cached = _BLANK_CACHE.get(key)

@@ -47,6 +47,7 @@
     "batchAll": "전체 배치",
     "sort": "정렬",
     "sortTime": "최신순",
+    "sortPublished": "최신 게시순",
     "sortLikes": "좋아요순",
     "sortSize": "파일 크기순",
     "clear": "필터 초기화"

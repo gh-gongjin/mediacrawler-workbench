@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Clapperboard, FolderOpen, ImagePlus, Layers, Loader2, Monitor, Music, Play, RefreshCw, Smartphone, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Dialog,
   DialogContent,
@@ -1115,29 +1116,15 @@ const RESOLUTIONS = ['auto', 'source', '1920x1080', '1280x720', '1080x1920', '38
         </div>
       </header>
 
-      <div className="mt-3 flex flex-none items-center gap-1 border-b border-line">
-        {(['studio', 'library'] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setView(key)}
-            aria-selected={view === key}
-            className={cn(
-              'relative flex items-center gap-1.5 px-3 py-2 text-[12.5px] transition-colors',
-              view === key
-                ? 'font-semibold text-ink after:absolute after:inset-x-2 after:-bottom-px after:h-[2px] after:bg-ink'
-                : 'text-ink-muted hover:text-ink-secondary',
-            )}
-          >
-            {t(`tabs.${key}`)}
-            {key === 'library' && (
-              <em className="rounded-full bg-app-surface-2 px-1.5 py-[1px] font-mono text-[10px] not-italic text-ink-muted">
-                {completedCount}
-              </em>
-            )}
-          </button>
-        ))}
-      </div>
+      <PageTabs
+        className="mt-3 flex-none"
+        value={view}
+        onChange={setView}
+        items={[
+          { id: 'studio', label: t('tabs.studio') },
+          { id: 'library', label: t('tabs.library'), count: completedCount },
+        ]}
+      />
 
       {doneTask && (
         <div className="mt-3 flex flex-none items-center gap-2.5 rounded-lg border border-good/25 bg-good-soft px-3 py-2">

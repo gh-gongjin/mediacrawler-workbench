@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { cn } from '@/lib/utils'
+import { PageTabs } from '@/components/ui/page-tabs'
 import { useDownloadParseStore } from '@/store/downloadStore'
 import { ContentExtractPage } from './ContentExtractPage'
 import { LinkDownloadPage } from './LinkDownloadPage'
@@ -17,36 +17,16 @@ export function WebCrawlPage({ onGoLibrary }: { onGoLibrary: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="mb-4 flex flex-none flex-wrap items-center justify-between gap-3 px-5 pt-6 lg:px-7 lg:pt-7">
+      <header className="mb-4 flex flex-none flex-col gap-3 px-5 pt-6 lg:px-7 lg:pt-7">
         <h1 className="text-[17px] font-semibold tracking-tight text-ink">
           {t('nav.webCrawl', { ns: 'common' })}
         </h1>
-        <div
-          className="inline-flex rounded-lg border border-line bg-app-surface-2 p-0.5"
-          role="tablist"
-          aria-label={t('webTab.label')}
-        >
-          {WEB_TABS.map((tab) => {
-            const active = webTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setWebTab(tab.id)}
-                className={cn(
-                  'rounded-[6px] px-3 py-1.5 text-[12.5px] transition-colors',
-                  active
-                    ? 'bg-app-surface-3 font-medium text-ink'
-                    : 'text-ink-muted hover:text-ink',
-                )}
-              >
-                {t(tab.labelKey)}
-              </button>
-            )
-          })}
-        </div>
+        <PageTabs
+          ariaLabel={t('webTab.label')}
+          value={webTab}
+          onChange={setWebTab}
+          items={WEB_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }))}
+        />
       </header>
 
       {webTab === 'media' ? (

@@ -18,8 +18,6 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import jieba
-
 from . import highlights as analysis
 from . import highlights_platforms as platforms
 from . import highlights_render as render
@@ -65,6 +63,8 @@ def _source_title(raw: str, limit: Optional[int] = None) -> str:
 
 def keywords_of(texts: List[str], limit: int = 5) -> List[str]:
     """高频实词。词长 2–6 字，去掉口语虚词，按出现次数排序。"""
+    import jieba
+
     counts: Dict[str, int] = {}
     for text in texts:
         for word in jieba.cut(str(text or "")):

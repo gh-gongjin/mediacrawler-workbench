@@ -320,6 +320,11 @@ export interface LiveRoomSearchResponse {
   items: LiveRoomSearchCandidate[]
 }
 
+export interface LiveCategoryItem {
+  id: string
+  name: string
+}
+
 export interface LiveRecommendItem {
   platform: string
   room_id: string

@@ -22,6 +22,7 @@ import {
   Loader2,
   Music2,
   Play,
+  Plug,
   Plus,
   Radio,
   RefreshCw,
@@ -74,6 +75,8 @@ import { usePublishStore } from '@/store/publishStore'
 import type { Material, MaterialQuery, MaterialSort } from '@/types/library'
 import { MaterialCard, MaterialDetailPanel, MaterialRow } from './MaterialViews'
 import { DuplicatesDialog, LocalImportDialog, RecreateDialog } from './LibraryExtensionDialogs'
+import { McpConfigDialog, SemanticSearchDialog } from './SemanticAndMcpDialogs'
+import { semanticApi, triggerBlobDownload } from '@/lib/semanticMcpApi'
 import { WatermarkDrawer } from '@/components/download/WatermarkDrawer'
 import { SearchableSelect } from '@/components/ui/searchable-select'
 import type { WatermarkTarget } from '@/types/download'
@@ -247,6 +250,8 @@ export function LibraryPage({
   const selectByItemId = useInspectorStore((s) => s.selectByItemId)
   const selectByNoteId = useInspectorStore((s) => s.selectByNoteId)
   const [readingEbook, setReadingEbook] = useState<EbookItem | null>(null)
+  const [semanticOpen, setSemanticOpen] = useState(false)
+  const [mcpOpen, setMcpOpen] = useState(false)
 
   const openMaterialDetail = (item: Material) => {
     setDetail(item)
@@ -1275,6 +1280,22 @@ export function LibraryPage({
           <Button
             variant="outline"
             size="sm"
+            onClick={() => setSemanticOpen(true)}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            语义搜索
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setMcpOpen(true)}
+          >
+            <Plug className="h-3.5 w-3.5" />
+            MCP 接入
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setImportOpen(true)}
           >
             <FolderPlus className="h-3.5 w-3.5" />
@@ -1551,12 +1572,19 @@ export function LibraryPage({
           </Select>
         )}
 
-        <Select value={sort} onValueChange={(value) => setSort(value as MaterialSort)}>
+        <Select
+          value={sort}
+          onValueChange={(value) => {
+            setSort(value as MaterialSort)
+            setPage(1)
+          }}
+        >
           <SelectTrigger className="h-9 w-[124px] text-[12.5px]" aria-label={t('filter.sort')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="time">{t('filter.sortTime')}</SelectItem>
+            <SelectItem value="published">{t('filter.sortPublished')}</SelectItem>
             <SelectItem value="likes">{t('filter.sortLikes')}</SelectItem>
             <SelectItem value="size">{t('filter.sortSize')}</SelectItem>
           </SelectContent>
@@ -1774,6 +1802,32 @@ export function LibraryPage({
                       >
                         <Archive className="h-3.5 w-3.5" />
                         打包 ZIP
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2.5 text-[11.5px]"
+                        onClick={async () => {
+                          try {
+                            const { blob, filename } = await semanticApi.exportMarkdown({
+                              item_ids: pickedList.map((i) => i.id),
+                              as_zip: pickedList.length > 1,
+                              include_frontmatter: true,
+                            })
+                            triggerBlobDownload(blob, filename)
+                            toast.success(
+                              pickedList.length > 1
+                                ? `已导出 ${pickedList.length} 条素材至 Obsidian ZIP`
+                                : `已导出 ${filename}`,
+                            )
+                          } catch {
+                            toast.error('导出 Obsidian Markdown 失败')
+                          }
+                        }}
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        导出 Obsidian
                       </Button>
                       <Button
                         type="button"
@@ -2120,6 +2174,8 @@ export function LibraryPage({
       )}
       <DuplicatesDialog open={dupOpen} onOpenChange={setDupOpen} />
       <LocalImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      <SemanticSearchDialog open={semanticOpen} onOpenChange={setSemanticOpen} />
+      <McpConfigDialog open={mcpOpen} onOpenChange={setMcpOpen} />
       <RecreateDialog
         materialId={recreateTarget?.id ?? null}
         materialTitle={recreateTarget?.title ?? ''}

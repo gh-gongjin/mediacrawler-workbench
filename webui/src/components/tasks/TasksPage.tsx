@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Dialog,
   DialogContent,
@@ -2100,38 +2101,16 @@ function DownloadQueuePanel({
             </div>
           </div>
 
-          <div className="mt-3 flex items-center gap-1 border-b border-line">
-            {(
-              [
-                { key: 'run' as const, label: t('queue.tabRunning'), count: data.running.length },
-                { key: 'queue' as const, label: t('queue.tabQueued'), count: data.queued.length },
-                {
-                  key: 'rejected' as const,
-                  label: t('queue.tabRejected'),
-                  count: data.rejected.length,
-                },
-              ]
-            ).map((item) => {
-              const active = tab === item.key
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setTab(item.key)}
-                  aria-pressed={active}
-                  className={cn(
-                    '-mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-2 text-[12px] transition-colors',
-                    active
-                      ? 'border-ink font-medium text-ink'
-                      : 'border-transparent text-ink-muted hover:text-ink',
-                  )}
-                >
-                  {item.label}
-                  <span className="num text-[10.5px] tabular-nums text-ink-faint">{item.count}</span>
-                </button>
-              )
-            })}
-          </div>
+          <PageTabs
+            className="mt-3"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { id: 'run', label: t('queue.tabRunning'), count: data.running.length },
+              { id: 'queue', label: t('queue.tabQueued'), count: data.queued.length },
+              { id: 'rejected', label: t('queue.tabRejected'), count: data.rejected.length },
+            ]}
+          />
 
           <div className="mt-1">
             {list.length === 0 ? (
@@ -2868,55 +2847,45 @@ export function TasksPage({
           </div>
         </div>
 
-        <div className="mt-2 flex items-center gap-1 border-b border-line">
-          {FILTERS.map((value) => {
-            const active = filter === value
-            return (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setFilter(value)}
-                aria-pressed={active}
-                className={cn(
-                  '-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-[12.5px] transition-colors',
-                  active
-                    ? 'border-ink font-medium text-ink'
-                    : 'border-transparent text-ink-muted hover:text-ink',
-                )}
+        <PageTabs
+          className="mt-2"
+          value={filter}
+          onChange={setFilter}
+          items={FILTERS.map((value) => ({
+            id: value,
+            label: t(`filter.${value}`),
+            count: counts[value],
+          }))}
+          rightSlot={
+            module === 'social' ? (
+              <div
+                role="group"
+                aria-label={t('source.label')}
+                className="flex items-center gap-0.5 rounded-lg bg-app-surface-3 p-0.5"
               >
-                {t(`filter.${value}`)}
-                <span className="num text-[10.5px] tabular-nums text-ink-faint">{counts[value]}</span>
-              </button>
-            )
-          })}
-          {module === 'social' && (
-            <div
-              role="group"
-              aria-label={t('source.label')}
-              className="mb-1.5 ml-auto flex items-center gap-0.5 rounded-lg bg-app-surface-3 p-0.5"
-            >
-              {SOURCE_FILTERS.map((value) => {
-                const active = source === value
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setSource(value)}
-                    className={cn(
-                      'h-6 rounded-md px-2.5 text-[11px] transition-colors',
-                      active
-                        ? 'bg-app-surface font-medium text-ink shadow-card'
-                        : 'text-ink-muted hover:text-ink',
-                    )}
-                  >
-                    {t(`source.${value}`)}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
+                {SOURCE_FILTERS.map((value) => {
+                  const active = source === value
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSource(value)}
+                      className={cn(
+                        'h-6 rounded-md px-2.5 text-[11px] transition-colors',
+                        active
+                          ? 'bg-app-surface font-medium text-ink shadow-card'
+                          : 'text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      {t(`source.${value}`)}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : undefined
+          }
+        />
 
         {isLoading ? (
           <div className="flex items-center justify-center gap-2 py-16 text-[12px] text-ink-muted">

@@ -204,7 +204,7 @@ export function PrivateTasksTab({
                         取消
                       </Button>
                     )}
-                    {isFailed && (
+                    {(isFailed || isCancelled) && (
                       <Button
                         size="sm"
                         disabled={retryingId === task.task_id}

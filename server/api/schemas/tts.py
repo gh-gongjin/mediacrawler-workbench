@@ -397,6 +397,11 @@ class TtsVideoDubPayload(BaseModel):
     original_volume: float = Field(default=0.15, ge=0.0, le=1.0)
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     title: str = Field(default="", max_length=120)
+    use_llm_refine: bool = True
+    separate_bgm: bool = True
+    burn_subtitles: bool = True
+    bilingual_subtitles: bool = True
+    custom_glossary: Dict[str, str] = Field(default_factory=dict)
 
 
 class TtsRuntimeInstallRequest(BaseModel):

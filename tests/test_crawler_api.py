@@ -296,6 +296,42 @@ def test_homefeed_preview_marks_collected_candidates(tmp_path, monkeypatch):
     assert body["totals"] == {"fetched": 2, "collected": 1, "skipped": 0}
 
 
+def test_homefeed_preview_proxies_remote_cover_to_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(crawler_router, "RUNTIME_DIR", tmp_path)
+    path = tmp_path / "homefeed_preview_dy_cov123.json"
+    path.write_text(
+        json.dumps(
+            {
+                "platform": "dy",
+                "candidates": [
+                    {
+                        "aweme_id": "a1",
+                        "title": "one",
+                        "cover": "https://p9-pc-sign.douyinpic.com/cover.jpg?x-expires=1",
+                    },
+                    {"aweme_id": "a2", "title": "two", "cover": ""},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(crawler_router, "_run_notes_index", lambda: ({}, {}))
+    monkeypatch.setattr(crawler_router, "_live_states", lambda status: {})
+    monkeypatch.setattr(
+        crawler_router.crawler_manager,
+        "get_status",
+        lambda: {"status": "idle", "platforms": {}},
+    )
+    monkeypatch.setattr(crawler_router, "_find_run", lambda run_id: {})
+    monkeypatch.setattr(crawler_router, "_latest_preview_run", lambda platform: {})
+
+    response = _client().get("/api/crawler/homefeed/preview", params={"platform": "dy"})
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert candidates[0]["cover"].startswith("/api/data/cover-cache/dy/a1?u=")
+    assert candidates[1]["cover"] == ""
+
+
 def test_homefeed_collect_starts_detail_run_with_picked_ids(tmp_path, monkeypatch):
     monkeypatch.setattr(crawler_router, "RUNTIME_DIR", tmp_path)
     _write_preview(tmp_path)

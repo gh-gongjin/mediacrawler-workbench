@@ -244,6 +244,40 @@ export const sourcePluginsApi = {
     )
     return data
   },
+  exportBundle: async (includeConfigs = true, includeCookies = false) => {
+    const res = await extApi.get<Blob>('/sources/export-bundle', {
+      params: { include_configs: includeConfigs, include_cookies: includeCookies },
+      responseType: 'blob',
+    })
+    const disposition = String(res.headers['content-disposition'] || '')
+    const match = disposition.match(/filename="?([^"]+)"?/)
+    const filename = match?.[1] || 'shiliu-source-plugins.zip'
+    return { blob: res.data, filename }
+  },
+  importBundle: async (file: File, restoreConfigs = true, restoreCookies = false) => {
+    const buffer = await file.arrayBuffer()
+    const bytes = new Uint8Array(buffer)
+    let binary = ''
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i])
+    }
+    const { data } = await extApi.post<{
+      ok: boolean
+      imported_count: number
+      failed_count: number
+      config_restored_count: number
+      failed: Array<{ id: string; error: string }>
+    }>(
+      '/sources/import-bundle',
+      {
+        archive_b64: btoa(binary),
+        restore_configs: restoreConfigs,
+        restore_cookies: restoreCookies,
+      },
+      { timeout: 120000 },
+    )
+    return data
+  },
   remove: async (id: string) => {
     await extApi.delete(`/sources/${encodeURIComponent(id)}`)
   },
@@ -289,6 +323,8 @@ export const sourcePluginsApi = {
     const { data } = await extApi.get<{
       primary_url: string
       urls: string[]
+      mdns_url?: string
+      mdns_display?: string
       port: number
       token_required?: boolean
     }>('/sources/lan-access')
@@ -456,16 +492,26 @@ export interface PrivateHistoryItem {
   viewed_at: string
 }
 
+export interface ReadingProgressRecord {
+  page: number
+  total_pages: number
+  mode: 'single' | 'double' | 'webtoon'
+  chapter_index?: number
+  scroll_ratio?: number
+  updated_at: string
+}
+
 export const galleryApi = {
+  listAllProgress: async (): Promise<Record<string, ReadingProgressRecord>> => {
+    const { data } = await extApi.get<{ items: Record<string, ReadingProgressRecord> }>(
+      '/gallery/progress',
+    )
+    return data.items ?? {}
+  },
   getProgress: async (itemKey: string) => {
-    const { data } = await extApi.get<{
-      page: number
-      total_pages: number
-      mode: 'single' | 'double' | 'webtoon'
-      chapter_index?: number
-      scroll_ratio?: number
-      updated_at: string
-    }>(`/gallery/progress/${encodeURIComponent(itemKey)}`)
+    const { data } = await extApi.get<ReadingProgressRecord>(
+      `/gallery/progress/${encodeURIComponent(itemKey)}`,
+    )
     return data
   },
   saveProgress: async (
@@ -615,6 +661,7 @@ export const galleryApi = {
     source_id?: string
     source_name?: string
     item_id?: string
+    episode_id?: string
     urls?: string[]
     media_url?: string
     stream_headers?: Record<string, string>
@@ -626,6 +673,21 @@ export const galleryApi = {
       payload,
     )
     return data.task
+  },
+  enqueueSeriesMediaTasks: async (payload: {
+    source_id: string
+    source_name?: string
+    item_id: string
+    title: string
+    media_kind: 'video' | 'audio'
+    episodes: Array<{ id: string; title?: string; url?: string }>
+  }): Promise<{ tasks: OfflineDownloadTask[]; count: number }> => {
+    const { data } = await extApi.post<{
+      ok: boolean
+      tasks: OfflineDownloadTask[]
+      count: number
+    }>('/gallery/tasks/media-series', payload)
+    return { tasks: data.tasks ?? [], count: data.count ?? 0 }
   },
   retryTask: async (taskId: string): Promise<OfflineDownloadTask> => {
     const { data } = await extApi.post<{ ok: boolean; task: OfflineDownloadTask }>(

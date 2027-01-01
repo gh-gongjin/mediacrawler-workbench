@@ -245,6 +245,12 @@ def detect_sidecar_binaries(
 
     browsers = detect_local_cdp_browsers()
     out_of_the_box = mode in ("macos_sidecar", "windows_sidecar", "ios_companion")
+    from media_downloader.m3u8dl import m3u8dl_path
+    from tools.stealth_http import active_http_engine
+    from tools.stealth_playwright import active_engine_name
+    from .image_ocr import ocr_available
+
+    n_m3u8dl_bin = m3u8dl_path()
     return {
         "runtime_mode": mode,
         "out_of_the_box": out_of_the_box,
@@ -260,6 +266,14 @@ def detect_sidecar_binaries(
         "ffprobe": _find_tool("ffprobe"),
         "yt_dlp": _find_tool("yt-dlp"),
         "gallery_dl": _find_tool("gallery-dl"),
+        "n_m3u8dl_re": {
+            "available": bool(n_m3u8dl_bin),
+            "source": "detected" if n_m3u8dl_bin else "missing",
+            "path": n_m3u8dl_bin,
+        },
+        "browser_engine": active_engine_name(),
+        "http_engine": active_http_engine(),
+        "rapidocr_available": ocr_available(),
         "cdp_browsers": browsers,
         "preferred_cdp_browser": browsers[0] if browsers else None,
         "cdp_reuse_enabled": len(browsers) > 0,

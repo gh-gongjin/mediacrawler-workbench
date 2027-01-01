@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Dialog,
   DialogContent,
@@ -46,6 +47,8 @@ import type { MediaEpisodeOption, MediaStreamOption } from './PrivateMediaPlayer
 import { PrivateOfflineTab } from './PrivateOfflineTab'
 import { PrivatePluginsTab } from './PrivatePluginsTab'
 import { PrivateTasksTab } from './PrivateTasksTab'
+import { usePrivateHealth } from './hooks/usePrivateHealth'
+import { usePrivateOfflineTasks } from './hooks/usePrivateOfflineTasks'
 
 const BackupArchiveDialog = lazy(() =>
   import('@/components/favorites/BackupArchiveDialog').then((m) => ({
@@ -237,6 +240,7 @@ export function PrivateContentPage() {
     clearSensitiveResults,
   } = usePrivateContentStore()
 
+  const [hasMore, setHasMore] = useState(true)
   const [blurCovers, setBlurCovers] = useState<boolean>(() => {
     try {
       return localStorage.getItem(BLUR_STORAGE_KEY) === '1'
@@ -279,6 +283,7 @@ export function PrivateContentPage() {
     episodes: MediaEpisodeOption[]
     sourceId?: string
     itemId?: string
+    initialEpisodeIdx?: number
     localMediaPath?: string
   } | null>(null)
   const [gamePlayer, setGamePlayer] = useState<{
@@ -293,17 +298,31 @@ export function PrivateContentPage() {
   const [searching, setSearching] = useState(false)
   const [activeFeedKey, setActiveFeedKey] = useState('')
 
-  // Global default proxy & health check state
-  const [globalProxyInput, setGlobalProxyInput] = useState('')
-  const [detectedSystemProxy, setDetectedSystemProxy] = useState('')
-  const [detectingProxy, setDetectingProxy] = useState(false)
-  const [savingGlobalProxy, setSavingGlobalProxy] = useState(false)
-  const [testingProxy, setTestingProxy] = useState(false)
-  const [healthIntervalSec, setHealthIntervalSec] = useState('1800')
-  const [checkingAllHealth, setCheckingAllHealth] = useState(false)
-  const [testingPluginId, setTestingPluginId] = useState<string | null>(null)
-  const wasHealthCheckingRef = useRef(false)
-  const lastHealthCompletedRef = useRef(-1)
+  // Global default proxy, health check & plugin bundle state
+  const {
+    globalProxyInput,
+    setGlobalProxyInput,
+    detectedSystemProxy,
+    setDetectedSystemProxy,
+    detectingProxy,
+    savingGlobalProxy,
+    testingProxy,
+    healthIntervalSec,
+    setHealthIntervalSec,
+    checkingAllHealth,
+    testingPluginId,
+    healthStatus,
+    exportingBundle,
+    importingBundle,
+    handleTestPlugin,
+    handleCheckAllHealth,
+    handleSaveGlobalProxy,
+    handleDetectSystemProxy,
+    handleTestProxy,
+    handleHealthIntervalChange,
+    handleExportBundle,
+    handleImportBundle,
+  } = usePrivateHealth(locked)
 
   // Reverse image search state
   const [reverseOpen, setReverseOpen] = useState(false)
@@ -313,54 +332,35 @@ export function PrivateContentPage() {
   const [reverseResults, setReverseResults] = useState<Array<Record<string, unknown>>>([])
   const reverseFileRef = useRef<HTMLInputElement>(null)
 
-  // Offline / CBZ state
+  // Offline / CBZ / tasks / translate jobs / synced reading progress
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null)
-  const [exportingKey, setExportingKey] = useState<string | null>(null)
-  const [deletingOfflineId, setDeletingOfflineId] = useState<string | null>(null)
-  const [importingCbz, setImportingCbz] = useState(false)
-  const completedTranslateJobIdsRef = useRef<Set<string>>(new Set())
-
   const {
-    data: translateJobs = [],
-    isError: translateJobsError,
-    error: translateJobsQueryError,
-  } = useQuery({
-    queryKey: ['comicTranslateJobs'],
-    queryFn: galleryApi.listTranslateJobs,
-    enabled: !locked,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    refetchInterval: (query) => {
-      if (query.state.status === 'error') {
-        return isPrivateAccessError(query.state.error) ? false : 3000
-      }
-      const jobs = query.state.data ?? []
-      return jobs.some((j) => j.status === 'running') ? 2000 : false
-    },
-  })
-
-  useEffect(() => {
-    for (const job of translateJobs) {
-      if (job.status === 'completed' && !completedTranslateJobIdsRef.current.has(job.id)) {
-        completedTranslateJobIdsRef.current.add(job.id)
-        toast.success(`《${job.title}》全本 AI 汉化完成（共 ${job.translated_regions} 处气泡），已保存到本地书库`)
-        void queryClient.invalidateQueries({ queryKey: ['offlineGalleries'] })
-      } else if (job.status === 'failed' && !completedTranslateJobIdsRef.current.has(job.id)) {
-        completedTranslateJobIdsRef.current.add(job.id)
-        toast.error(`《${job.title}》AI 汉化失败：${job.error || '未知错误'}`)
-      }
-    }
-  }, [translateJobs, queryClient])
-
-  const handleTranslateOfflineBook = async (item: OfflineGalleryItem) => {
-    try {
-      await galleryApi.translateBook({ offline_item_id: item.id })
-      toast.success(`已启动《${item.title}》全本 AI 汉化任务（共 ${item.page_count} 页）`)
-      void queryClient.invalidateQueries({ queryKey: ['comicTranslateJobs'] })
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    }
-  }
+    translateJobs,
+    translateJobsError,
+    translateJobsQueryError,
+    offlineItems,
+    offlineLoaded,
+    offlineError,
+    offlineQueryError,
+    progressMap,
+    offlineTasksData,
+    offlineTasks,
+    activeOfflineTaskCount,
+    tasksLoaded,
+    tasksError,
+    tasksQueryError,
+    exportingKey,
+    deletingOfflineId,
+    importingCbz,
+    handleTranslateOfflineBook,
+    handleExportOffline,
+    handleDeleteOffline,
+    handleImportCbz,
+    handleRetryTask,
+    handleCancelTask,
+    handleDeleteTask,
+    handleClearFinishedTasks,
+  } = usePrivateOfflineTasks(locked)
 
   // Immersive comic / gallery reader state
   const [comicReader, setComicReader] = useState<ComicReaderState | null>(null)
@@ -394,80 +394,7 @@ export function PrivateContentPage() {
     refetchInterval: (query) =>
       query.state.status === 'error' && !isPrivateAccessError(query.state.error) ? 3000 : false,
   })
-  const { data: healthStatus } = useQuery({
-    queryKey: ['sourceHealthStatus'],
-    queryFn: sourcePluginsApi.getHealthStatus,
-    enabled: !locked,
-    refetchInterval: (query) => (checkingAllHealth || query.state.data?.checking_now ? 1200 : false),
-  })
-
-  useEffect(() => {
-    if (!healthStatus) return
-    if (healthStatus.checking_now) {
-      wasHealthCheckingRef.current = true
-      if (!checkingAllHealth) {
-        setCheckingAllHealth(true)
-      }
-      if (healthStatus.completed !== lastHealthCompletedRef.current) {
-        lastHealthCompletedRef.current = healthStatus.completed
-        void queryClient.invalidateQueries({ queryKey: ['sourcePlugins'] })
-      }
-    } else if (wasHealthCheckingRef.current) {
-      wasHealthCheckingRef.current = false
-      lastHealthCompletedRef.current = -1
-      setCheckingAllHealth(false)
-      void queryClient.invalidateQueries({ queryKey: ['sourcePlugins'] })
-      toast.success(
-        `检测完成：连通 ${healthStatus.ok_count} 个，不通 ${healthStatus.fail_count} 个（已自动跳过）`,
-      )
-    }
-  }, [healthStatus, checkingAllHealth, queryClient])
-  const {
-    data: offlineItems = [],
-    isSuccess: offlineLoaded,
-    isError: offlineError,
-    error: offlineQueryError,
-  } = useQuery({
-    queryKey: ['privateOffline'],
-    queryFn: galleryApi.listOffline,
-    enabled: !locked,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    refetchOnMount: 'always',
-    refetchInterval: (query) =>
-      query.state.status === 'error' && !isPrivateAccessError(query.state.error) ? 3000 : false,
-  })
-  const {
-    data: offlineTasksData,
-    isSuccess: tasksLoaded,
-    isError: tasksError,
-    error: tasksQueryError,
-  } = useQuery({
-    queryKey: ['privateOfflineTasks'],
-    queryFn: galleryApi.listTasks,
-    enabled: !locked,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    refetchOnMount: 'always',
-    refetchInterval: (query) => {
-      if (query.state.status === 'error') {
-        return isPrivateAccessError(query.state.error) ? false : 3000
-      }
-      return (query.state.data?.active_count ?? 0) > 0 ? 1000 : false
-    },
-  })
-  const offlineTasks = offlineTasksData?.tasks ?? []
-  const activeOfflineTaskCount = offlineTasksData?.active_count ?? 0
-  const lastCompletedTaskCountRef = useRef(0)
   const searchSeqRef = useRef(0)
-
-  useEffect(() => {
-    const completed = offlineTasksData?.completed_count ?? 0
-    if (completed > lastCompletedTaskCountRef.current) {
-      void queryClient.invalidateQueries({ queryKey: ['privateOffline'] })
-    }
-    lastCompletedTaskCountRef.current = completed
-  }, [offlineTasksData?.completed_count, queryClient])
   const {
     data: privateFavorites = [],
     isSuccess: favoritesLoaded,
@@ -744,11 +671,16 @@ export function PrivateContentPage() {
     }
     setSearching(true)
     setLastQuery(query)
-    setCurrentPage(page)
     if (!append) {
+      setCurrentPage(page)
+      setHasMore(true)
       setResults([])
       setFilteredCount(0)
     }
+    const existingResults = append ? usePrivateContentStore.getState().results : []
+    const seenKeys = new Set(existingResults.map((x) => `${x.sourceId}:${x.id}`))
+    let addedCount = 0
+    let anyPluginHasMore = false
     try {
       const queue = [...targets].sort(
         (a, b) => (b.popularity_score ?? 0) - (a.popularity_score ?? 0),
@@ -767,7 +699,13 @@ export function PrivateContentPage() {
               query,
               page,
               ...(!query && effFeedKey ? { feedKey: effFeedKey } : {}),
-            })) as { items?: Array<Record<string, unknown>> } | null
+            })) as {
+              items?: Array<Record<string, unknown>>
+              hasNext?: boolean
+              hasMore?: boolean
+              has_more?: boolean
+              totalPages?: number
+            } | null
             if (isStale()) break
             const list = Array.isArray(res?.items) ? res.items : []
             if (!list.length) continue
@@ -791,21 +729,41 @@ export function PrivateContentPage() {
             if (filteredRes.filtered_count > 0) {
               setFilteredCount((c) => c + filteredRes.filtered_count)
             }
-            if (kept.length > 0) {
+            const fresh = kept.filter((x) => {
+              const k = `${x.sourceId}:${x.id}`
+              if (seenKeys.has(k)) return false
+              seenKeys.add(k)
+              return true
+            })
+            if (fresh.length > 0) {
+              addedCount += fresh.length
               setResults((prev) => {
                 const seen = new Set(prev.map((x) => `${x.sourceId}:${x.id}`))
-                const fresh = kept.filter((x) => {
+                const uniqueFresh = fresh.filter((x) => {
                   const k = `${x.sourceId}:${x.id}`
                   if (seen.has(k)) return false
                   seen.add(k)
                   return true
                 })
-                if (!fresh.length) return prev
-                const merged = [...prev, ...fresh]
+                if (!uniqueFresh.length) return prev
+                const merged = [...prev, ...uniqueFresh]
                 return effSource === 'all' && !append
                   ? interleaveBySource(merged, scoreBySource)
                   : merged
               })
+            }
+            const explicitFlag =
+              typeof res?.hasNext === 'boolean'
+                ? res.hasNext
+                : typeof res?.hasMore === 'boolean'
+                  ? res.hasMore
+                  : typeof res?.has_more === 'boolean'
+                    ? res.has_more
+                    : typeof res?.totalPages === 'number' && res.totalPages > 0
+                      ? page < res.totalPages
+                      : undefined
+            if (explicitFlag === true || (explicitFlag === undefined && fresh.length > 0)) {
+              anyPluginHasMore = true
             }
           } catch {
             // Skip failed plugin in batch aggregate search
@@ -813,6 +771,19 @@ export function PrivateContentPage() {
         }
       })
       await Promise.all(workers)
+      if (!isStale()) {
+        if (append) {
+          if (addedCount > 0) {
+            setCurrentPage(page)
+            setHasMore(anyPluginHasMore)
+          } else {
+            setHasMore(false)
+            toast.info('已经到底了，没有更多内容')
+          }
+        } else {
+          setHasMore(addedCount > 0 && anyPluginHasMore)
+        }
+      }
     } catch (err) {
       if (!isStale()) toast.error(getApiErrorMessage(err))
     } finally {
@@ -1156,13 +1127,29 @@ export function PrivateContentPage() {
       toast.error('未找到本地小说文件地址')
       return
     }
-    const progressKey = `offline:${item.id}`
-    setNovelReader({ progressKey, title: item.title, content: '', mediaUrl: item.media_url, loading: true })
+    const isFromSource = item.id.includes(':')
+    const progressKey = isFromSource ? `online:${item.id}` : `offline:${item.id}`
+    const fallbackProgressKey = isFromSource ? `offline:${item.id}` : undefined
+    setNovelReader({
+      progressKey,
+      fallbackProgressKey,
+      title: item.title,
+      content: '',
+      mediaUrl: item.media_url,
+      loading: true,
+    })
     try {
       const resp = await fetch(item.media_url)
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const text = await resp.text()
-      setNovelReader({ progressKey, title: item.title, content: text, mediaUrl: item.media_url, loading: false })
+      setNovelReader({
+        progressKey,
+        fallbackProgressKey,
+        title: item.title,
+        content: text,
+        mediaUrl: item.media_url,
+        loading: false,
+      })
     } catch (err) {
       setNovelReader(null)
       toast.error(`读取本地小说失败：${getApiErrorMessage(err)}`)
@@ -1252,55 +1239,6 @@ export function PrivateContentPage() {
     }
   }
 
-  const handleExportOffline = async (item: OfflineGalleryItem, format: 'cbz' | 'pdf') => {
-    setExportingKey(`${item.id}:${format}`)
-    try {
-      const blob = await galleryApi.exportArchive({
-        title: item.title,
-        image_paths: item.image_paths,
-        format,
-      })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${item.title}.${format}`
-      a.click()
-      URL.revokeObjectURL(url)
-      toast.success(`已导出 ${format.toUpperCase()}`)
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    } finally {
-      setExportingKey(null)
-    }
-  }
-
-  const handleDeleteOffline = async (item: OfflineGalleryItem) => {
-    setDeletingOfflineId(item.id)
-    try {
-      await galleryApi.deleteOffline(item.id)
-      toast.success(`已删除离线内容：${item.title}`)
-      void queryClient.invalidateQueries({ queryKey: ['privateOffline'] })
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    } finally {
-      setDeletingOfflineId(null)
-    }
-  }
-
-  const handleImportCbz = async (file: File) => {
-    setImportingCbz(true)
-    try {
-      const title = file.name.replace(/\.cbz$/i, '').replace(/\.zip$/i, '') || '导入图集'
-      await galleryApi.importCbz(title, file)
-      toast.success(`已导入 CBZ：${title}`)
-      void queryClient.invalidateQueries({ queryKey: ['privateOffline'] })
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    } finally {
-      setImportingCbz(false)
-    }
-  }
-
   const handleReverseSearch = async () => {
     const pid = reversePluginId || reversePlugins[0]?.id || ''
     if (!pid) {
@@ -1363,41 +1301,6 @@ export function PrivateContentPage() {
     }
   }
 
-  const handleTestPlugin = async (plugin: SourcePluginInfo) => {
-    setTestingPluginId(plugin.id)
-    try {
-      const health = await sourcePluginsApi.checkOneHealth(plugin.id)
-      void queryClient.invalidateQueries({ queryKey: ['sourcePlugins'] })
-      if (health.status === 'ok') {
-        toast.success(`插件 ${plugin.manifest.name || plugin.id} 连通正常 (${health.latency_ms}ms)`)
-      } else {
-        toast.error(`插件 ${plugin.manifest.name || plugin.id} 不通：${health.error || '请求失败'}`)
-      }
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    } finally {
-      setTestingPluginId(null)
-    }
-  }
-
-  const handleCheckAllHealth = async () => {
-    setCheckingAllHealth(true)
-    lastHealthCompletedRef.current = -1
-    try {
-      const res = await sourcePluginsApi.checkAllHealth(true, true)
-      wasHealthCheckingRef.current = true
-      if (res.busy) {
-        toast.info('后台正在巡检中，已接入实时进度')
-      } else {
-        toast.info('已开始后台批量检测，进度将实时更新')
-      }
-      void queryClient.invalidateQueries({ queryKey: ['sourceHealthStatus'] })
-    } catch (err) {
-      setCheckingAllHealth(false)
-      toast.error(getApiErrorMessage(err))
-    }
-  }
-
   const handleImportManifest = async () => {
     const url = manifestUrl.trim()
     if (!url) {
@@ -1440,65 +1343,6 @@ export function PrivateContentPage() {
       toast.error(getApiErrorMessage(err))
     } finally {
       setCheckingUpdates(false)
-    }
-  }
-
-  const handleSaveGlobalProxy = async () => {
-    setSavingGlobalProxy(true)
-    try {
-      await sourcePluginsApi.saveGlobalConfig({
-        default_proxy_url: globalProxyInput,
-        health_interval_sec: Number(healthIntervalSec),
-      })
-      toast.success('全局代理与巡检配置已保存')
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    } finally {
-      setSavingGlobalProxy(false)
-    }
-  }
-
-  const handleDetectSystemProxy = async () => {
-    setDetectingProxy(true)
-    try {
-      const res = await sourcePluginsApi.detectSystemProxy()
-      setDetectedSystemProxy(res.proxy_url || '')
-      if (res.proxy_url) {
-        setGlobalProxyInput(res.proxy_url)
-        toast.success(`已读取系统代理：${res.proxy_url}`)
-      } else {
-        toast.info('未检测到系统代理，请确认代理软件已开启系统代理或手动填写')
-      }
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    } finally {
-      setDetectingProxy(false)
-    }
-  }
-
-  const handleTestProxy = async () => {
-    setTestingProxy(true)
-    try {
-      const res = await sourcePluginsApi.testProxy(globalProxyInput)
-      if (res.ok) {
-        toast.success(`代理连通正常 (${res.latency_ms}ms, HTTP ${res.status})`)
-      } else {
-        toast.error(`代理不通：${res.error || `HTTP ${res.status}`}`)
-      }
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
-    } finally {
-      setTestingProxy(false)
-    }
-  }
-
-  const handleHealthIntervalChange = async (val: string) => {
-    setHealthIntervalSec(val)
-    try {
-      await sourcePluginsApi.saveGlobalConfig({ health_interval_sec: Number(val) })
-      toast.success(val === '0' ? '已关闭后台自动巡检' : `巡检周期已更新为每 ${Number(val) / 60} 分钟`)
-    } catch (err) {
-      toast.error(getApiErrorMessage(err))
     }
   }
 
@@ -1635,98 +1479,41 @@ export function PrivateContentPage() {
         </div>
       )}
 
-      <div className="mb-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-3 pb-1 sm:mb-4 sm:flex-wrap sm:gap-2 sm:overflow-visible sm:px-5 sm:pb-0 lg:px-7">
-        <button
-          type="button"
-          onClick={() => setActiveTab('discover')}
-          className={cn(
-            'h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors',
-            activeTab === 'discover'
-              ? 'bg-ink text-app-surface'
-              : 'border border-line bg-app-surface text-ink-secondary hover:text-ink',
-          )}
-        >
-          聚合检索与榜单
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('offline')}
-          className={cn(
-            'h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors',
-            activeTab === 'offline'
-              ? 'bg-ink text-app-surface'
-              : 'border border-line bg-app-surface text-ink-secondary hover:text-ink',
-          )}
-        >
-          本地书库与阅读 ({offlineTabCount})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('tasks')}
-          className={cn(
-            'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors',
-            activeTab === 'tasks'
-              ? 'bg-ink text-app-surface'
-              : 'border border-line bg-app-surface text-ink-secondary hover:text-ink',
-          )}
-        >
-          {activeTasksTabCount > 0 && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          <span>缓存任务 ({tasksTabCount})</span>
-          {activeTasksTabCount > 0 && (
-            <span
-              className={cn(
-                'rounded px-1.5 py-0.5 text-[10px] font-semibold',
-                activeTab === 'tasks'
-                  ? 'bg-app-surface/20 text-app-surface'
-                  : 'bg-warn-soft text-warn',
-              )}
-            >
-              {activeTasksTabCount} 进行中
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('favorites')}
-          className={cn(
-            'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors',
-            activeTab === 'favorites'
-              ? 'bg-ink text-app-surface'
-              : 'border border-line bg-app-surface text-ink-secondary hover:text-ink',
-          )}
-        >
-          <span>私密收藏 ({favoritesTabCount})</span>
-          {totalUnreadUpdates > 0 && (
-            <span className="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn">
-              +{totalUnreadUpdates}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('history')}
-          className={cn(
-            'h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors',
-            activeTab === 'history'
-              ? 'bg-ink text-app-surface'
-              : 'border border-line bg-app-surface text-ink-secondary hover:text-ink',
-          )}
-        >
-          浏览历史 ({historyTabCount})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('plugins')}
-          className={cn(
-            'h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors',
-            activeTab === 'plugins'
-              ? 'bg-ink text-app-surface'
-              : 'border border-line bg-app-surface text-ink-secondary hover:text-ink',
-          )}
-        >
-          外部 JS 插件源 ({pluginsTabCount})
-        </button>
-      </div>
+      <PageTabs
+        scrollable
+        className="mb-3 px-3 sm:mb-4 sm:px-5 lg:px-7"
+        value={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: 'discover', label: '聚合检索与榜单' },
+          { id: 'offline', label: '本地书库与阅读', count: offlineTabCount },
+          {
+            id: 'tasks',
+            label: '缓存任务',
+            count: tasksTabCount,
+            prefix: activeTasksTabCount > 0 ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : undefined,
+            badge:
+              activeTasksTabCount > 0 ? (
+                <span className="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn">
+                  {activeTasksTabCount} 进行中
+                </span>
+              ) : undefined,
+          },
+          {
+            id: 'favorites',
+            label: '私密收藏',
+            count: favoritesTabCount,
+            badge:
+              totalUnreadUpdates > 0 ? (
+                <span className="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn">
+                  +{totalUnreadUpdates}
+                </span>
+              ) : undefined,
+          },
+          { id: 'history', label: '浏览历史', count: historyTabCount },
+          { id: 'plugins', label: '外部 JS 插件源', count: pluginsTabCount },
+        ]}
+      />
 
       {!locked && (
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-5 lg:px-7 lg:pb-7">
@@ -1769,6 +1556,7 @@ export function PrivateContentPage() {
               visibleResults={visibleResults}
               lastQuery={lastQuery}
               currentPage={currentPage}
+              hasMore={hasMore}
               blurCovers={blurCovers}
               favoriteKeys={favoriteKeys}
               downloadingKey={downloadingKey}
@@ -1788,6 +1576,7 @@ export function PrivateContentPage() {
             <PrivateOfflineTab
               offlineItems={offlineItems}
               sourceNameMap={sourceNameMap}
+              progressMap={progressMap}
               importingCbz={importingCbz}
               exportingKey={exportingKey}
               deletingOfflineId={deletingOfflineId}
@@ -1810,7 +1599,11 @@ export function PrivateContentPage() {
               }}
               onReadOfflineNovel={(item) => void handleReadOfflineNovel(item)}
               onReadOfflineGallery={(item) =>
-                void openReader(`offline:${item.id}`, item.title, item.preview_urls)
+                void openReader(
+                  item.id.includes(':') ? item.id : `offline:${item.id}`,
+                  item.title,
+                  item.preview_urls,
+                )
               }
               onTranslateOfflineBook={(item) => void handleTranslateOfflineBook(item)}
               onExportOffline={(item, fmt) => void handleExportOffline(item, fmt)}
@@ -1823,41 +1616,10 @@ export function PrivateContentPage() {
               queuedCount={offlineTasksData?.queued_count ?? 0}
               completedCount={offlineTasksData?.completed_count ?? 0}
               failedCount={offlineTasksData?.failed_count ?? 0}
-              onRetryTask={(taskId) =>
-                galleryApi
-                  .retryTask(taskId)
-                  .then(() => {
-                    toast.success('已重新加入离线缓存队列')
-                    void queryClient.invalidateQueries({ queryKey: ['privateOfflineTasks'] })
-                  })
-                  .catch((err) => {
-                    toast.error(getApiErrorMessage(err))
-                  })
-              }
-              onCancelTask={(taskId) => {
-                void galleryApi
-                  .cancelTask(taskId)
-                  .then(() => {
-                    toast.info('已取消缓存任务')
-                    void queryClient.invalidateQueries({ queryKey: ['privateOfflineTasks'] })
-                  })
-                  .catch((err) => toast.error(getApiErrorMessage(err)))
-              }}
-              onDeleteTask={(taskId) => {
-                void galleryApi
-                  .deleteTask(taskId)
-                  .then(() => queryClient.invalidateQueries({ queryKey: ['privateOfflineTasks'] }))
-                  .catch((err) => toast.error(getApiErrorMessage(err)))
-              }}
-              onClearFinished={() => {
-                void galleryApi
-                  .clearFinishedTasks()
-                  .then((removed) => {
-                    toast.success(`已清理 ${removed} 条已结束任务`)
-                    void queryClient.invalidateQueries({ queryKey: ['privateOfflineTasks'] })
-                  })
-                  .catch((err) => toast.error(getApiErrorMessage(err)))
-              }}
+              onRetryTask={handleRetryTask}
+              onCancelTask={handleCancelTask}
+              onDeleteTask={handleDeleteTask}
+              onClearFinished={handleClearFinishedTasks}
               onGoToOfflineLibrary={() => setActiveTab('offline')}
             />
           ) : activeTab === 'favorites' ? (
@@ -1951,6 +1713,10 @@ export function PrivateContentPage() {
               onOpenPluginConfig={(plugin) => void openPluginConfig(plugin)}
               onTestPlugin={(plugin) => void handleTestPlugin(plugin)}
               onDeletePlugin={(plugin) => void handleDeletePlugin(plugin)}
+              exportingBundle={exportingBundle}
+              importingBundle={importingBundle}
+              onExportBundle={() => void handleExportBundle()}
+              onImportBundle={(file) => void handleImportBundle(file)}
             />
           )}
         </div>
@@ -2375,6 +2141,7 @@ export function PrivateContentPage() {
           episodes={mediaPlayer.episodes}
           sourceId={mediaPlayer.sourceId}
           itemId={mediaPlayer.itemId}
+          initialEpisodeIdx={mediaPlayer.initialEpisodeIdx}
           localMediaPath={mediaPlayer.localMediaPath}
           incognito={incognito}
           onOfflineSaved={() => {

@@ -21,6 +21,7 @@ from ..schemas.model_settings import (
     ModelSettingsTestRequest,
     ModelSettingsTestResponse,
     ModelSettingsUpdate,
+    SavedModelUpsertRequest,
 )
 from ..services import model_settings
 
@@ -56,3 +57,24 @@ async def test_connection(request: ModelSettingsTestRequest):
         if value is not None and str(value).strip() != ""
     }
     return await model_settings.test_connection(override or None)
+
+
+@router.post("/saved", response_model=ModelSettings)
+async def upsert_saved_model(request: SavedModelUpsertRequest):
+    try:
+        return await asyncio.to_thread(model_settings.upsert_saved_model, request.model_dump())
+    except model_settings.ModelSettingsError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.delete("/saved/{model_id}", response_model=ModelSettings)
+async def delete_saved_model(model_id: str):
+    return await asyncio.to_thread(model_settings.delete_saved_model, model_id)
+
+
+@router.post("/saved/{model_id}/activate", response_model=ModelSettings)
+async def activate_saved_model(model_id: str):
+    try:
+        return await asyncio.to_thread(model_settings.activate_saved_model, model_id)
+    except model_settings.ModelSettingsError as exc:
+        raise _http_error(exc) from exc

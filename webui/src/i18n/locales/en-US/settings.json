@@ -1,6 +1,6 @@
 {
   "page": {
-    "title": "Download settings",
+    "title": "General Settings",
     "description": "Control the concurrency slots and queue policy of the download channel shared by video content and web content. Media from social content is downloaded by the source process and is not controlled here. Live queue state and actions are under Tasks → Download queue.",
     "dirty": "Unsaved",
     "reset": "Restore defaults",

@@ -49,6 +49,7 @@ from gallery_dl import config as gallery_dl_config
 from gallery_dl import util as gallery_dl_util
 
 import config
+from media_downloader import m3u8dl
 from media_downloader.ffmpeg import (
     SOFTWARE_ENCODER,
     encoder_args,
@@ -5005,6 +5006,49 @@ class LinkDownloadManager:
             raise RuntimeError("缺少下载地址")
         job["phase"] = "parsing"
 
+        # 优先使用 N_m3u8DL-RE 下载 HLS/DASH 分片流，失败时平滑回退到 yt-dlp
+        if (
+            is_stream
+            and m3u8dl.is_stream_manifest_url(url)
+            and m3u8dl.is_m3u8dl_enabled()
+            and m3u8dl.m3u8dl_path()
+        ):
+            base_path = Path(base)
+            proxy_url = _media_proxy()
+            merged_headers = dict(request.get("headers") or {})
+            try:
+                job["phase"] = "downloading"
+                job["status"] = "downloading"
+
+                def _on_m3u8_progress(percent: float, speed_bps: float) -> None:
+                    job["progress"] = max(int(job.get("progress") or 0), min(99, int(percent)))
+                    job["speed_bps"] = int(speed_bps)
+                    self._persist_throttled(job)
+
+                output_path = await m3u8dl.download_stream(
+                    url,
+                    save_dir=base_path.parent,
+                    save_name=base_path.name,
+                    headers=merged_headers,
+                    proxy=proxy_url,
+                    ffmpeg_bin=ffmpeg_path(),
+                    on_progress=_on_m3u8_progress,
+                    should_cancel=lambda: bool(job.get("_cancel")),
+                    should_pause=lambda: bool(job.get("_pause")),
+                    cancel_exc=DownloadCanceled,
+                    pause_exc=DownloadPaused,
+                )
+                job["_output"] = str(output_path)
+                job["filename"] = output_path.name
+                job["progress"] = 100
+                return
+            except (DownloadCanceled, DownloadPaused):
+                raise
+            except Exception as exc:  # noqa: BLE001 - N_m3u8DL-RE 失败平滑回退 yt-dlp
+                utils.logger.warning(
+                    "[LinkDownload] N_m3u8DL-RE 下载失败，回退 yt-dlp: %s", exc
+                )
+
         # yt-dlp 对 HLS 只能给出总大小估算（total_bytes_estimate），早期会偏大很多，
         # 拿它当"文件大小"展示会出现「下载中 228MB、下完 88MB」的错觉。估算值只用来算进度，
         # size 只在拿到精确 total_bytes 时更新，最终由合并后的真实文件大小覆盖。
@@ -6592,7 +6636,7 @@ class LinkSniffer:
             except Exception:  # noqa: BLE001
                 utils.logger.info("[LinkSniffer] 现有浏览器上下文已失效，重新创建")
                 await self.close()
-        from playwright.async_api import async_playwright
+        from tools.stealth_playwright import async_playwright
 
         if self._playwright is None:
             try:

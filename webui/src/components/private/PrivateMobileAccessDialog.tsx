@@ -38,6 +38,8 @@ export function PrivateMobileAccessDialog({
   const [mode, setMode] = useState<'tunnel' | 'lan'>('tunnel')
   const [loadingLan, setLoadingLan] = useState(false)
   const [urls, setUrls] = useState<string[]>([])
+  const [mdnsUrl, setMdnsUrl] = useState('')
+  const [mdnsDisplay, setMdnsDisplay] = useState('')
   const [selectedLanUrl, setSelectedLanUrl] = useState('')
 
   const [tunnel, setTunnel] = useState<MobileTunnelStatus | null>(null)
@@ -55,6 +57,8 @@ export function PrivateMobileAccessDialog({
       const res = await sourcePluginsApi.getLanAccess()
       const list = res.urls.length > 0 ? res.urls : [res.primary_url]
       setUrls(list)
+      setMdnsUrl(res.mdns_url || '')
+      setMdnsDisplay(res.mdns_display || '')
       setSelectedLanUrl(res.primary_url || list[0] || '')
     } catch (err) {
       toast.error(`获取局域网地址失败：${getApiErrorMessage(err)}`)
@@ -336,7 +340,11 @@ export function PrivateMobileAccessDialog({
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {urls.map((u) => {
-                    const hostLabel = u.replace(/^https?:\/\//, '').replace(/\/#.*$/, '')
+                    const hostLabel = u.replace(/^https?:\/\//, '').replace(/[/?#].*$/, '')
+                    const label =
+                      mdnsUrl && u === mdnsUrl
+                        ? `${mdnsDisplay || hostLabel} · 固定域名`
+                        : hostLabel
                     return (
                       <button
                         key={u}
@@ -349,7 +357,7 @@ export function PrivateMobileAccessDialog({
                             : 'border border-line bg-app-surface-2 text-ink-secondary hover:text-ink',
                         )}
                       >
-                        {hostLabel}
+                        {label}
                       </button>
                     )
                   })}
@@ -359,6 +367,9 @@ export function PrivateMobileAccessDialog({
 
             <div className="space-y-1 rounded-md border border-line bg-app-surface-2 px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-muted">
               <div>• 需手机与电脑在同一 Wi-Fi 网段，且 Windows 防火墙放行当前端口。</div>
+              <div>
+                • 若局域网 IP 经常变化，可切换到「.local 固定域名」扫码添加到桌面（iOS / Windows / 新版 Android 均支持）。
+              </div>
               <div>
                 • 隐私提示：访问链接已内置本机访问令牌，扫码即可免密进入，令牌等同密码，请勿外传；PIN 锁仅对当前浏览器本机有效。
               </div>

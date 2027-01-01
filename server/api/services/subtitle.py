@@ -2046,6 +2046,29 @@ class SubtitleManager:
             source=LANG_NAMES.get(source_lang, source_lang),
             target=LANG_NAMES.get(target_lang, target_lang),
         )
+        glossary: Dict[str, str] = {}
+        try:
+            from . import engine_settings, subtitle_refine
+
+            if engine_settings.get_settings().get("subtitle_refine_mode") in ("auto", "netflix_3step"):
+                full_text = "\n".join(text for _s, _e, text in cues if text)
+
+                def _ask_glossary_raw(cfg: Any, sys_prompt: str, user_text: str) -> Optional[str]:
+                    res = model_settings.chat_complete(
+                        cfg,
+                        [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_text}],
+                    )
+                    return str(res) if res is not None else None
+
+                glossary = subtitle_refine.extract_glossary(
+                    _ask_glossary_raw,
+                    config,
+                    full_text,
+                    source_lang=LANG_NAMES.get(source_lang, source_lang),
+                    target_lang=LANG_NAMES.get(target_lang, target_lang),
+                )
+        except Exception:  # noqa: BLE001 - 术语表提取失败不影响正常翻译
+            glossary = {}
         total = len(cues)
         outputs: List[Tuple[float, float, str]] = []
         for offset in range(0, total, LLM_BATCH_SIZE):
@@ -2075,6 +2098,21 @@ class SubtitleManager:
                     )
                 )
                 return outputs
+            try:
+                from . import engine_settings, subtitle_refine
+
+                if engine_settings.get_settings().get("subtitle_refine_mode") in ("auto", "netflix_3step"):
+                    translated = subtitle_refine.refine_batch_three_step(
+                        self._ask_llm_translation,
+                        config,
+                        [text for _start, _end, text in chunk],
+                        translated,
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                        glossary=glossary,
+                    )
+            except Exception:  # noqa: BLE001 - 精修失败不影响正常初稿翻译
+                pass
             for (start, end, _text), text in zip(chunk, translated):
                 if text:
                     outputs.append((start, end, text))

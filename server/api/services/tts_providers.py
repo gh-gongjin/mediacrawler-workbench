@@ -27,6 +27,7 @@ _LOCK = threading.RLock()
 
 PROVIDER_IDS = (
     "cosyvoice3",
+    "kokoro_onnx",
     "edge_tts",
     "openai_compat",
     "elevenlabs",
@@ -35,6 +36,13 @@ PROVIDER_IDS = (
     "volcengine",
     "azure",
 )
+
+KOKORO_VOICES: List[Dict[str, str]] = [
+    {"id": "zf_xiaoxiao", "name": "晓晓（女 · 离线中文）", "lang": "cmn"},
+    {"id": "zm_yunxi", "name": "云希（男 · 离线中文）", "lang": "cmn"},
+    {"id": "af_heart", "name": "Heart（女 · 离线英文）", "lang": "en-us"},
+    {"id": "am_adam", "name": "Adam（男 · 离线英文）", "lang": "en-us"},
+]
 
 EDGE_TTS_VOICES: List[Dict[str, str]] = [
     {"id": "zh-CN-XiaoxiaoNeural", "name": "晓晓（女 · 温暖自然）", "lang": "zh-CN"},
@@ -56,6 +64,12 @@ PROVIDER_META: List[Dict[str, str]] = [
         "name": "CosyVoice 3（本地）",
         "category": "local",
         "description": "本地独立运行时，支持零样本音色克隆、语气指令与单句重读",
+    },
+    {
+        "id": "kokoro_onnx",
+        "name": "Kokoro-ONNX（离线轻量）",
+        "category": "local",
+        "description": "82M 纯 ONNX 离线神经语音合成，无 torch 依赖，断网可用",
     },
     {
         "id": "edge_tts",
@@ -102,6 +116,11 @@ PROVIDER_META: List[Dict[str, str]] = [
 ]
 
 _DEFAULT_PROVIDERS_CONFIG: Dict[str, Dict[str, Any]] = {
+    "kokoro_onnx": {
+        "voice": "zf_xiaoxiao",
+        "lang": "cmn",
+        "model_dir": "",
+    },
     "edge_tts": {"voice": "zh-CN-XiaoxiaoNeural"},
     "openai_compat": {
         "base_url": "https://api.openai.com/v1",
@@ -211,6 +230,8 @@ def is_external_active() -> bool:
 def validate_provider_config(provider_id: str, pcfg: Dict[str, Any]) -> Tuple[bool, str]:
     pid = (provider_id or "cosyvoice3").strip()
     if pid == "cosyvoice3":
+        return True, ""
+    if pid == "kokoro_onnx":
         return True, ""
     if pid == "edge_tts":
         return True, ""
@@ -455,6 +476,41 @@ async def _synth_azure(text: str, out_mp3: Path, pcfg: Dict[str, Any], speed: fl
         out_mp3.write_bytes(resp.content)
 
 
+def kokoro_available() -> bool:
+    try:
+        import kokoro_onnx  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+async def _synth_kokoro_onnx(text: str, out_wav: Path, pcfg: Dict[str, Any], speed: float) -> None:
+    if not kokoro_available():
+        raise RuntimeError("未安装 kokoro-onnx，无法使用离线 Kokoro 语音合成")
+    import wave
+    import numpy as np
+    from kokoro_onnx import Kokoro  # type: ignore[import-untyped]
+
+    model_dir = Path(str(pcfg.get("model_dir") or "").strip()) if pcfg.get("model_dir") else (paths.MODELS_DIR / "kokoro-onnx")
+    model_file = model_dir / "kokoro-v1.0.onnx"
+    voices_file = model_dir / "voices-v1.0.bin"
+    if not model_file.is_file() or not voices_file.is_file():
+        raise RuntimeError(
+            f"请将 kokoro-v1.0.onnx 与 voices-v1.0.bin 放到 {model_dir}"
+        )
+    kokoro = Kokoro(str(model_file), str(voices_file))
+    voice = str(pcfg.get("voice") or "zf_xiaoxiao")
+    lang = str(pcfg.get("lang") or "cmn")
+    samples, sample_rate = kokoro.create(text, voice=voice, speed=float(speed or 1.0), lang=lang)
+    pcm = np.clip(np.asarray(samples, dtype=np.float32) * 32767.0, -32768, 32767).astype(np.int16)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(pcm.tobytes())
+
+
 async def synthesize_external_wav(
     text: str,
     out_wav: Path,
@@ -480,6 +536,15 @@ async def synthesize_external_wav(
 
     tmp_dir = Path(paths.RUNTIME_DIR) / "tts_ext_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
+    if pid == "kokoro_onnx":
+        raw_wav = tmp_dir / f"{uuid.uuid4().hex[:12]}.wav"
+        try:
+            await _synth_kokoro_onnx(text, raw_wav, pcfg, speed)
+            _convert_to_wav(raw_wav, out_wav, ffmpeg_bin=ffmpeg_bin)
+        finally:
+            with contextlib.suppress(OSError):
+                raw_wav.unlink()
+        return
     raw_mp3 = tmp_dir / f"{uuid.uuid4().hex[:12]}.mp3"
     try:
         if pid == "edge_tts":

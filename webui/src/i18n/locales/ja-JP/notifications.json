@@ -103,6 +103,14 @@
     "publishFailed": {
       "title": "「{{platform}}」投稿失敗",
       "body": "{{title}} · {{reason}}"
+    },
+    "briefingReady": {
+      "title": "「{{name}}」ブリーフィング完了",
+      "body": "厳選 {{count}} 件"
+    },
+    "briefingVideoReady": {
+      "title": "「{{name}}」ショート動画完了",
+      "body": "全 {{count}} シーン"
     }
   },
   "panel": {

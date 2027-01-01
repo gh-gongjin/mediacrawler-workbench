@@ -57,6 +57,13 @@ dependencies = [
     "pillow-heif>=1.8.1",
     "trafilatura>=2.3.1",
     "scrapling[fetchers]>=0.5",
+    "sqlite-vec>=0.1.6",
+    "markitdown>=0.1.1",
+    "patchright>=1.50.0",
+    "rapidocr-onnxruntime>=1.4.0",
+    "curl-cffi>=0.10.0",
+    "kokoro-onnx>=0.4.0",
+    "fastembed>=0.5.0",
 ]
 
 # 桌面端 sidecar 用 `uv export --no-dev` 导出运行依赖，测试/提交钩子不随包分发

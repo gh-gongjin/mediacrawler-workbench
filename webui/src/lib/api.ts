@@ -194,6 +194,7 @@ import type {
   LiveDanmakuDensity,
   LiveM3uChannel,
   LivePatrolSnapshot,
+  LiveCategoryItem,
   LivePlatformsResponse,
   LiveProbePatrolSnapshot,
   LiveRecommendItem,
@@ -546,6 +547,16 @@ export const creatorApi = {
       creator_id: creatorId,
       tags,
     }),
+  rebindFavorite: (payload: {
+    platform: string
+    old_creator_id: string
+    new_creator_id: string
+    nickname?: string
+    unique_id?: string
+    avatar?: string
+    source?: string
+    creator_hash?: string
+  }) => api.post<CreatorFavorite>('/creators/favorites/rebind', payload),
   importFavorites: (platform: string, entries: string[], tags: string[] = []) =>
     api.post<{ saved: number; failed: number; favorites: CreatorFavorite[] }>(
       '/creators/favorites/import',
@@ -700,7 +711,7 @@ export const libraryApi = {
   reveal: (path: string) =>
     api.post<{ status: string; path: string }>('/library/reveal', { path }),
   remove: (ids: string[]) =>
-    api.post<MaterialActionResult>('/library/delete', { ids }),
+    api.post<MaterialActionResult>('/library/delete', { ids }, { timeout: 180000 }),
   hide: (ids: string[], hidden: boolean) =>
     api.post<{ changed: number; hidden_total: number }>('/library/hide', { ids, hidden }),
   hiddenIds: () => api.get<{ ids: string[] }>('/library/hidden'),
@@ -716,7 +727,7 @@ export const libraryApi = {
   // 只重下这一条作品的封面；同样要开浏览器，超时跟创作者反查对齐
   refreshCover: (payload: { platform: string; note_id: string }) =>
     api.post<MaterialCoverRefresh>('/library/refresh-cover', payload, { timeout: 120000 }),
-  duplicates: () => api.get<DuplicatesScanResponse>('/library/duplicates'),
+  duplicates: () => api.get<DuplicatesScanResponse>('/library/duplicates', { timeout: 120000 }),
   localImport: (paths: string[], tags: string[] = []) =>
     api.post<{ added: number; skipped: number; errors: string[]; ids: string[] }>(
       '/library/local-import',
@@ -1198,10 +1209,15 @@ export const liveApi = {
     api.post<{ channels: LiveM3uChannel[]; total: number }>('/live/iptv/parse-m3u', payload, {
       timeout: 20000,
     }),
-  getRecommend: (platform: string, page = 1) =>
-    api.get<{ platform: string; page: number; items: LiveRecommendItem[] }>(
+  getCategories: (platform: string) =>
+    api.get<{ platform: string; items: LiveCategoryItem[] }>(
+      `/live/platforms/${encodeURIComponent(platform)}/categories`,
+      { timeout: 15000 },
+    ),
+  getRecommend: (platform: string, page = 1, category = '') =>
+    api.get<{ platform: string; page: number; category?: string; has_more?: boolean; items: LiveRecommendItem[] }>(
       `/live/platforms/${encodeURIComponent(platform)}/recommend`,
-      { params: { page }, timeout: 15000 },
+      { params: { page, ...(category ? { category } : {}) }, timeout: 15000 },
     ),
   getDanmakuDensity: (sid: string, bucketSeconds = 10) =>
     api.get<LiveDanmakuDensity>(`/live/sessions/${encodeURIComponent(sid)}/danmaku-density`, {
@@ -1441,6 +1457,19 @@ export const modelSettingsApi = {
     api.put<ModelSettings>('/model-settings', payload),
   test: (payload: Partial<ModelSettingsUpdate>) =>
     api.post<ModelSettingsTestResponse>('/model-settings/test', payload, { timeout: 60000 }),
+  upsertSaved: (payload: {
+    id?: string
+    label?: string
+    provider: string
+    base_url: string
+    model: string
+    api_key: string
+    activate?: boolean
+  }) => api.post<ModelSettings>('/model-settings/saved', payload),
+  deleteSaved: (modelId: string) =>
+    api.delete<ModelSettings>(`/model-settings/saved/${encodeURIComponent(modelId)}`),
+  activateSaved: (modelId: string) =>
+    api.post<ModelSettings>(`/model-settings/saved/${encodeURIComponent(modelId)}/activate`),
 }
 
 export const audioExtractApi = {

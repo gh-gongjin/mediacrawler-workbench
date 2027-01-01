@@ -60,6 +60,7 @@ class DouyuSite:
     ) -> None:
         self._transport = transport
         self._rng = rng or random.Random()
+        self._categories_cache: List[Dict[str, str]] = []
 
     @property
     def transport(self) -> AsyncTransport:
@@ -183,9 +184,30 @@ class DouyuSite:
         """返回斗鱼弹幕服的实时弹幕异步迭代器（满足 DanmakuProvider）。"""
         return stream_douyu_danmaku(room_id, stop_event=stop_event)
 
-    async def get_recommend_rooms(self, page: int = 1) -> List[Dict[str, Any]]:
-        """获取斗鱼热门直播间列表。"""
-        url = f"https://www.douyu.com/gapi/rkc/directory/mixList/0_0/{max(1, int(page))}"
+    async def get_categories(self) -> List[Dict[str, str]]:
+        """获取斗鱼一级分区分类列表（满足 CategoryProvider 协议）。"""
+        if self._categories_cache:
+            return list(self._categories_cache)
+        response = await self.transport.get("https://m.douyu.com/api/cate/list", headers=_HEADERS)
+        if response.status_code >= 500:
+            raise NetworkFailure(f"douyu categories HTTP {response.status_code}")
+        if response.status_code >= 400:
+            raise ApiChanged(f"douyu categories HTTP {response.status_code}")
+        payload = _json(response)
+        items = (payload.get("data") or {}).get("cate1Info") or []
+        result = [
+            {"id": str(item.get("cate1Id")), "name": str(item.get("cate1Name") or "").strip()}
+            for item in items
+            if isinstance(item, dict) and item.get("cate1Id") and item.get("cate1Name")
+        ]
+        self._categories_cache = result
+        return list(result)
+
+    async def get_recommend_rooms(self, page: int = 1, category_id: str = "") -> List[Dict[str, Any]]:
+        """获取斗鱼热门直播间列表，支持按一级分类筛选。"""
+        cat = str(category_id or "").strip()
+        cate_path = f"1_{cat}" if cat.isdigit() else "0_0"
+        url = f"https://www.douyu.com/gapi/rkc/directory/mixList/{cate_path}/{max(1, int(page))}"
         response = await self.transport.get(url, headers=_HEADERS)
         if response.status_code >= 500:
             raise NetworkFailure(f"douyu recommend HTTP {response.status_code}")

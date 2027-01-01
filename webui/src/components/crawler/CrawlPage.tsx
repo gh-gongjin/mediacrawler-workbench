@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useConfigOptions, usePlatforms, useRetryCrawlRun, useStartCrawler } from '@/hooks/useCrawler'
 import { usePlatformAuthList, useStartScanLogin } from '@/hooks/usePlatformAuth'
 import { useCrawlerStore } from '@/store/crawlerStore'
+import { PageTabs } from '@/components/ui/page-tabs'
 import {
   Select,
   SelectContent,
@@ -719,33 +720,17 @@ export function CrawlPage({
           </div>
         </header>
 
-        <div
-          className="mb-4 inline-flex flex-wrap items-center gap-1 rounded-lg bg-app-surface-3 p-1"
-          role="tablist"
-          aria-label={t('nav.crawl', { ns: 'common' })}
-        >
-          {CRAWL_SCOPES.map(({ id, labelKey }) => {
-            const active = scope === id
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setCrawlScope(id)}
-                className={cn(
-                  'flex items-center gap-1.5 whitespace-nowrap rounded-[7px] px-3 py-1.5 text-[12.5px] transition-colors',
-                  active
-                    ? 'bg-app-surface font-medium text-ink shadow-sm'
-                    : 'text-ink-muted hover:text-ink',
-                )}
-              >
-                {t(labelKey)}
-                <span className="num text-[11px] text-ink-faint">{scopeCounts[id]}</span>
-              </button>
-            )
-          })}
-        </div>
+        <PageTabs
+          className="mb-4"
+          ariaLabel={t('nav.crawl', { ns: 'common' })}
+          value={scope}
+          onChange={setCrawlScope}
+          items={CRAWL_SCOPES.map(({ id, labelKey }) => ({
+            id,
+            label: t(labelKey),
+            count: scopeCounts[id],
+          }))}
+        />
 
         {/* 平台切换永远可用：其他平台没在跑就能直接操作，这是跨平台并发的入口 */}
         <div className="flex flex-wrap items-center justify-between gap-2">

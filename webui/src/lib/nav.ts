@@ -1,6 +1,7 @@
 export type AppTab =
   | 'library'
   | 'discover'
+  | 'briefing'
   | 'crawl'
   | 'video'
   | 'web'
@@ -30,6 +31,7 @@ export type AppTab =
 export const APP_TABS: AppTab[] = [
   'library',
   'discover',
+  'briefing',
   'crawl',
   'video',
   'web',

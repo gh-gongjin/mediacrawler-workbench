@@ -28,6 +28,7 @@ from ..schemas import (
     PlatformEnum,
 )
 from ..services import (
+    cover_cache,
     crawler_manager,
     creator_favorites,
     creator_resolver,
@@ -251,6 +252,9 @@ async def get_homefeed_preview(
             continue
         row = dict(item)
         aweme_id = str(row.get("aweme_id") or "").strip()
+        raw_cover = str(row.get("cover") or "").strip()
+        if aweme_id and raw_cover.startswith(("http://", "https://")):
+            row["cover"] = cover_cache.cache_url(platform, aweme_id, raw_cover)
         row["collected"] = bool(aweme_id and aweme_id in collected_ids)
         if row["collected"]:
             collected_count += 1
@@ -480,6 +484,9 @@ async def get_search_preview(
             continue
         row = dict(item)
         aweme_id = str(row.get("aweme_id") or "").strip()
+        raw_cover = str(row.get("cover") or "").strip()
+        if aweme_id and raw_cover.startswith(("http://", "https://")):
+            row["cover"] = cover_cache.cache_url(platform, aweme_id, raw_cover)
         row["collected"] = bool(aweme_id and aweme_id in collected_ids)
         if row["collected"]:
             collected_count += 1

@@ -81,6 +81,7 @@
     "likes": "{{count}} likes",
     "previewNote": "Previews only fetch titles and covers; unselected items are never saved",
     "lastRunLabel": "Last preview {{time}} · {{count}} items",
+    "coverExpiredHint": "{{count}} preview cover(s) expired (likely from an older snapshot). Click \"Fetch feed\" to refresh.",
     "goLibrary": "Open library ↗",
     "emptyPreview": "No preview yet. Fetch the feed to see this round, then pick what to collect.",
     "notSupported": "Soon",

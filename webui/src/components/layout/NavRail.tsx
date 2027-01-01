@@ -18,6 +18,7 @@ import {
   ListChecks,
   Lock,
   Music,
+  Newspaper,
   Radio,
   Search,
   Settings,
@@ -65,6 +66,7 @@ function Badge({ value, muted }: { value: string; muted?: boolean }) {
 
 const SEEN_FEATURES_KEY = 'mw.nav.seenFeatures.v1'
 const NEW_FEATURE_TABS: Partial<Record<AppTab, string>> = {
+  briefing: 'briefing_v1',
   live: 'live_v2',
   workflows: 'workflows_v2',
 }
@@ -246,6 +248,12 @@ export function NavRail({ tab, onTabChange, mobileOpen = false, onCloseMobile }:
       tab: 'discover',
       label: t('nav.discover'),
       icon: Flame,
+    },
+    {
+      tab: 'briefing',
+      label: 'AI 简报',
+      icon: Newspaper,
+      badge: renderNewBadge('briefing'),
     },
     {
       tab: 'crawl',

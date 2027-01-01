@@ -4,12 +4,12 @@ import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { PageTabs } from '@/components/ui/page-tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { crawlerApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { normalizeStartConfig } from '@/lib/startConfig'
-import { cn } from '@/lib/utils'
 import { useHotList } from '@/hooks/useDiscover'
 import { useNavTabsStore } from '@/store/navTabsStore'
 import { useCrawlerStore } from '@/store/crawlerStore'
@@ -261,35 +261,14 @@ export function DiscoverPage({ onGoPlatformConfig, onGoLibrary }: DiscoverPagePr
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center gap-3 px-5 pt-3 lg:px-7">
-        <div
-          className="inline-flex rounded-lg border border-line bg-app-surface-2 p-0.5"
-          role="tablist"
-          aria-label={t('scopeNote')}
-        >
-          {SCOPES.map((value) => {
-            const active = scope === value
-            return (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleScopeChange(value)}
-                className={cn(
-                  'rounded-[6px] px-3 py-1.5 text-[12.5px] transition-colors',
-                  active
-                    ? 'bg-app-surface-3 font-medium text-ink'
-                    : 'text-ink-muted hover:text-ink',
-                )}
-              >
-                {t(`scope.${value}`)}
-              </button>
-            )
-          })}
-        </div>
-        <span className="text-[11.5px] text-ink-muted">{t('scopeNote')}</span>
-      </div>
+      <PageTabs
+        className="px-5 pt-3 lg:px-7"
+        ariaLabel={t('scopeNote')}
+        value={scope}
+        onChange={handleScopeChange}
+        items={SCOPES.map((value) => ({ id: value, label: t(`scope.${value}`) }))}
+        rightSlot={<span className="text-[11.5px] text-ink-muted">{t('scopeNote')}</span>}
+      />
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto px-5 pb-6 pt-3.5 lg:px-7 xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] xl:overflow-hidden">
         <HotPanel

@@ -103,6 +103,14 @@
     "publishFailed": {
       "title": "「{{platform}}」發布失敗",
       "body": "{{title}} · {{reason}}"
+    },
+    "briefingReady": {
+      "title": "「{{name}}」簡報已生成",
+      "body": "共精選 {{count}} 條資訊"
+    },
+    "briefingVideoReady": {
+      "title": "「{{name}}」短影片已生成",
+      "body": "共 {{count}} 個分鏡"
     }
   },
   "panel": {

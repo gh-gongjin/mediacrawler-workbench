@@ -28,7 +28,14 @@ function formatClock(value: string | null | undefined): string {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  const now = new Date()
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  const hhmm = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  if (sameDay) return hhmm
+  return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${hhmm}`
 }
 
 function formatDuration(ms: number): string {
@@ -125,6 +132,7 @@ export function FeedPanel({
   const [enableMedia, setEnableMedia] = useState(true)
   const [enableComments, setEnableComments] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [failedCovers, setFailedCovers] = useState<Set<string>>(new Set())
   const [collectRunId, setCollectRunId] = useState<string | null>(null)
 
   const { data: platformAuth } = usePlatformAuthList()
@@ -165,8 +173,18 @@ export function FeedPanel({
   const candidateSignature = candidates.map((item) => item.aweme_id).join(',')
   useEffect(() => {
     setPicked(new Set(candidates.filter((item) => !item.collected).map((item) => item.aweme_id)))
+    setFailedCovers(new Set())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview?.run_id, candidateSignature])
+
+  const markCoverFailed = (awemeId: string) => {
+    setFailedCovers((current) => {
+      if (current.has(awemeId)) return current
+      const next = new Set(current)
+      next.add(awemeId)
+      return next
+    })
+  }
 
   const selectable = useMemo(
     () => candidates.filter((item) => !item.collected),
@@ -260,10 +278,11 @@ export function FeedPanel({
           ? 'feed.estimateComments'
           : 'feed.estimate'
 
-  const meta = preview?.finished_at
+  const metaTime = preview?.finished_at || preview?.fetched_at
+  const meta = metaTime
     ? t('feed.lastRunLabel', {
-        time: formatClock(preview.finished_at),
-        count: preview.totals.fetched,
+        time: formatClock(metaTime),
+        count: preview?.totals.fetched ?? candidates.length,
       })
     : ''
 
@@ -500,10 +519,16 @@ export function FeedPanel({
                         : t('feed.collectSelected')}
                   </Button>
                 </div>
+                {failedCovers.size > 0 && (
+                  <div className="mb-2.5 rounded-lg border border-warn/25 bg-warn-soft px-2.5 py-1.5 text-[11.5px] text-warn">
+                    {t('feed.coverExpiredHint', { count: failedCovers.size })}
+                  </div>
+                )}
                 <div className="grid grid-cols-3 gap-2.5">
                   {candidates.map((item) => {
                     const isPicked = picked.has(item.aweme_id)
                     const duration = formatDuration(item.duration_ms)
+                    const showCover = Boolean(item.cover) && !failedCovers.has(item.aweme_id)
                     return (
                       <div
                         key={item.aweme_id}
@@ -518,16 +543,17 @@ export function FeedPanel({
                         <span
                           className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg"
                           style={{
-                            background: item.cover
+                            background: showCover
                               ? undefined
                               : `linear-gradient(135deg, ${platformColor(platform)}d9, ${platformColor(platform)}59)`,
                           }}
                         >
-                          {item.cover ? (
+                          {showCover ? (
                             <img
                               src={item.cover}
                               alt=""
                               referrerPolicy="no-referrer"
+                              onError={() => markCoverFailed(item.aweme_id)}
                               className="h-full w-full object-cover"
                             />
                           ) : (
