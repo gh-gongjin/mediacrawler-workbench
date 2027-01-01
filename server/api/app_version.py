@@ -14,6 +14,6 @@
 `/api/health` 的 app_version 字段、WebUI 顶栏显示都从这里取。
 """
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "2.0.0"
 
 __all__ = ["APP_VERSION"]
